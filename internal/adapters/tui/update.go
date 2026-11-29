@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -13,7 +14,7 @@ import (
 )
 
 // Update processes keyboard interactions, window resizes, and 0.5-second polling ticks.
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m controlTower) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -41,7 +42,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m controlTower) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 
 	// Always allow quitting
@@ -67,10 +68,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Handoff reference viewer overlay takes precedence while active
-	if m.handoffMode == handoffViewRefViewer {
+	if m.handoffMode == HandoffViewRefViewer {
 		switch key {
 		case "esc", "v", "V":
-			m.handoffMode = handoffViewSummary
+			m.handoffMode = HandoffViewSummary
 			return m, nil
 		case "tab", "right", "l":
 			m.switchActiveHandoffRef(1)
@@ -85,7 +86,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Handoff summary approval modal
-	if m.handoffMode == handoffViewSummary && m.activeHandoff != nil {
+	if m.handoffMode == HandoffViewSummary && m.activeHandoff != nil {
 		switch key {
 		case "enter":
 			m.approveActiveHandoff()
@@ -176,17 +177,28 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) approveActiveHandoff() {
-	if m.activeHandoff == nil || m.handoffMgr == nil {
+func (m *controlTower) approveActiveHandoff() {
+	if m.activeHandoff == nil {
 		return
 	}
 	id := m.activeHandoff.ID
-	res, err := handoff.ApproveAndRoute(m.handoffMgr, m.sessMgr, m.workspaceRoot, id)
+	var (
+		res handoff.ApproveResult
+		err error
+	)
+	switch {
+	case m.coord != nil:
+		res, err = m.coord.Approve(context.Background(), id, "user")
+	case m.handoffMgr != nil:
+		res, err = handoff.ApproveAndRoute(m.handoffMgr, m.sessMgr, m.workspaceRoot, id)
+	default:
+		return
+	}
 	if err != nil {
 		m.setToast(i18n.T("tui.handoff.toast.approve_failed", id, err), true)
 		return
 	}
-	m.handoffMode = handoffViewNone
+	m.handoffMode = HandoffViewNone
 	m.activeHandoff = nil
 	m.reloadSessions()
 	m.reloadHandoffs()
@@ -198,33 +210,42 @@ func (m *Model) approveActiveHandoff() {
 	m.setToast(i18n.T("tui.handoff.toast.approved_delivered", id, session.ShortID(res.SessionID)), false)
 }
 
-func (m *Model) rejectActiveHandoff() {
-	if m.activeHandoff == nil || m.handoffMgr == nil {
+func (m *controlTower) rejectActiveHandoff() {
+	if m.activeHandoff == nil {
 		return
 	}
 	id := m.activeHandoff.ID
-	if _, err := m.handoffMgr.UpdateStatus(id, handoff.StatusRejected, "rejected via TUI"); err != nil {
+	var err error
+	switch {
+	case m.coord != nil:
+		_, err = m.coord.Reject(context.Background(), id, "rejected via TUI", "user")
+	case m.handoffMgr != nil:
+		_, err = m.handoffMgr.UpdateStatus(id, handoff.StatusRejected, "rejected via TUI")
+	default:
+		return
+	}
+	if err != nil {
 		m.setToast(i18n.T("tui.handoff.toast.reject_failed", id, err), true)
 		return
 	}
-	m.handoffMode = handoffViewNone
+	m.handoffMode = HandoffViewNone
 	m.activeHandoff = nil
 	m.reloadHandoffs()
 	m.setToast(i18n.T("tui.handoff.toast.rejected", id), false)
 }
 
-func (m *Model) dismissActiveHandoff() {
+func (m *controlTower) dismissActiveHandoff() {
 	if m.activeHandoff != nil {
 		if m.dismissedHandoffs == nil {
 			m.dismissedHandoffs = make(map[string]bool)
 		}
 		m.dismissedHandoffs[m.activeHandoff.ID] = true
 	}
-	m.handoffMode = handoffViewNone
+	m.handoffMode = HandoffViewNone
 	m.activeHandoff = nil
 }
 
-func (m *Model) openActiveHandoffRef() {
+func (m *controlTower) openActiveHandoffRef() {
 	if m.activeHandoff == nil {
 		return
 	}
@@ -235,7 +256,7 @@ func (m *Model) openActiveHandoffRef() {
 	m.loadActiveHandoffRef(0)
 }
 
-func (m *Model) switchActiveHandoffRef(delta int) {
+func (m *controlTower) switchActiveHandoffRef(delta int) {
 	if m.activeHandoff == nil || len(m.activeHandoff.References) <= 1 {
 		return
 	}
@@ -244,7 +265,7 @@ func (m *Model) switchActiveHandoffRef(delta int) {
 	m.loadActiveHandoffRef(next)
 }
 
-func (m *Model) loadActiveHandoffRef(idx int) {
+func (m *controlTower) loadActiveHandoffRef(idx int) {
 	if m.activeHandoff == nil || idx < 0 || idx >= len(m.activeHandoff.References) {
 		return
 	}
@@ -259,10 +280,10 @@ func (m *Model) loadActiveHandoffRef(idx int) {
 	m.refViewerTitle = ref
 	m.viewport.SetContent(content)
 	m.viewport.GotoTop()
-	m.handoffMode = handoffViewRefViewer
+	m.handoffMode = HandoffViewRefViewer
 }
 
-func (m *Model) switchSelectedMode(mode string) {
+func (m *controlTower) switchSelectedMode(mode string) {
 	sess := m.selectedSession()
 	if sess == nil {
 		m.setToast(i18n.T("tui.toast.no_session_for_mode"), true)
@@ -276,7 +297,7 @@ func (m *Model) switchSelectedMode(mode string) {
 	m.setToast(i18n.T("tui.toast.mode_changed", session.ShortID(sess.ID), mode), false)
 }
 
-func (m *Model) cycleSelectedMode() {
+func (m *controlTower) cycleSelectedMode() {
 	sess := m.selectedSession()
 	if sess == nil {
 		m.setToast(i18n.T("tui.toast.no_session_for_mode"), true)
@@ -298,7 +319,7 @@ func (m *Model) cycleSelectedMode() {
 	m.switchSelectedMode(modes[nextIdx])
 }
 
-func (m *Model) resetSelectedViolations() {
+func (m *controlTower) resetSelectedViolations() {
 	sess := m.selectedSession()
 	if sess == nil {
 		m.setToast(i18n.T("tui.toast.no_session_for_reset"), true)

@@ -44,7 +44,7 @@ func formatEventsFull(sess *session.Session, maxWidth int) string {
 	return strings.Join(lines, "\n")
 }
 
-func renderModal(m Model) string {
+func renderModal(m controlTower) string {
 	sess := m.selectedSession()
 	title := i18n.T("tui.modal.title_default")
 	if sess != nil {
@@ -67,7 +67,7 @@ func renderModal(m Model) string {
 	return modalBorderStyle.Width(boxWidth).Render(body)
 }
 
-func renderHelp(m Model) string {
+func renderHelp(m controlTower) string {
 	var b strings.Builder
 	b.WriteString(panelTitleStyle.Render(i18n.T("tui.help.title")))
 	b.WriteString("\n\n")

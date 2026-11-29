@@ -37,7 +37,6 @@ rules:
     patterns:
       - "**/model.go"
       - "**/contract.go"
-      - "**/contract_check_test.go"
     message: "[CONTRACT LOCK] 이 파일은 PLAN 소유 계약 파일이므로 DEV 모드에서 수정할 수 없습니다. 유사 struct·래퍼를 구현 파일에 새로 만들어 우회하지 마시고, 계약에 부족한 항목이 있다면 즉시 구현을 중단하고 `guard handoff send --to plan --type review`로 PLAN에 계약 변경을 요청하십시오."
 
   # 1-3. DEV 모드 (Cleanroom): 테스트 명령어 실행 차단 (출력 기반 땜빵 코드 방지)
@@ -59,10 +58,9 @@ rules:
     exclude_patterns:
       - "**/model.go"
       - "**/contract.go"
-      - "**/contract_check_test.go"
-    message: "[POLICY VIOLATION] 설계(PLAN) 모드에서는 계약 파일(model.go, contract.go, contract_check_test.go) 외의 구현 소스 코드를 수정할 수 없습니다. 문서 및 계약 파일만 작성하십시오."
+    message: "[POLICY VIOLATION] 설계(PLAN) 모드에서는 계약 파일(model.go, contract.go) 외의 구현 소스 코드를 수정할 수 없습니다. 문서 및 계약 파일만 작성하십시오."
 
-  # 3. TEST 모드: doc/, test/ 디렉토리 및 테스트 파일(*_test.go) 외 모든 파일 접근(읽기/쓰기) 차단
+  # 3. TEST 모드: doc/, test/, 계약 파일(model.go, contract.go) 및 테스트 파일(*_test.go) 외 열람 차단
   - name: "guard-test-mode-read"
     mode: "TEST"
     type: "read"
@@ -72,7 +70,9 @@ rules:
       - "doc/**"
       - "test/**"
       - "*_test.go"
-    message: "[POLICY VIOLATION] TEST 모드에서는 doc/, test/ 디렉토리와 테스트 파일(*_test.go)만 열람할 수 있습니다. 다른 파일에는 접근할 수 없습니다."
+      - "**/model.go"
+      - "**/contract.go"
+    message: "[POLICY VIOLATION] TEST 모드에서는 doc/, test/ 디렉토리와 계약 파일(model.go, contract.go), 테스트 파일(*_test.go)만 열람할 수 있습니다. 다른 파일에는 접근할 수 없습니다."
 
   - name: "guard-test-mode-write"
     mode: "TEST"

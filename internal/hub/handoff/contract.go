@@ -1,6 +1,10 @@
 package handoff
 
-import "context"
+import (
+	"context"
+
+	"guard/internal/hub/session"
+)
 
 // Store defines the SQLite(WAL)-backed Control Plane storage contract for ticket state
 // and audit transition history. Concrete implementations must remain unexported.
@@ -53,3 +57,23 @@ type TemplateRenderer interface {
 	RenderBoardEntry(entry BoardEntry) (string, error)
 	Validate() []TemplateIssue
 }
+
+// Compile-time constructor and pure-function contract locks (verified on go build).
+var (
+	// Constructor signature locks (must return interfaces; concrete structs stay unexported)
+	_ func(string) (Store, error)                                                                                      = NewSQLiteStore
+	_ func(string) (BoardWriter, error)                                                                                = NewMarkdownBoardWriter
+	_ func(string, TemplateRenderer) (BoardWriter, error)                                                              = NewMarkdownBoardWriterWithRenderer
+	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy) (Coordinator, error)                   = NewCoordinator
+	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy, TemplateRenderer) (Coordinator, error) = NewCoordinatorWithRenderer
+	_ func(Coordinator, string) (Watcher, error)                                                                       = NewWatcher
+	_ func([]string) (TemplateRenderer, error)                                                                         = NewTemplateRenderer
+
+	// Package-level pure function signature locks
+	_ func(HandoffStatus, HandoffStatus) error                       = ValidateStatusTransition
+	_ func(HandoffStatus, bool) HandoffStatus                        = NormalizeLegacyStatus
+	_ func(HandoffItem, bool) (string, error)                        = FormatEnvelope
+	_ func(HandoffItem, string, []string) bool                       = ShouldApplyScopeLock
+	_ func(context.Context, string, Store, BoardWriter) (int, error) = MigrateLegacyQueue
+	_ func() map[string]string                                       = DefaultTemplateFiles
+)

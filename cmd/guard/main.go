@@ -99,12 +99,17 @@ func (a *cliApp) run(args []string) int {
 		return 0
 
 	case "top", "ui":
-		hMgr, err := a.ensureHandoffManager()
+		coord, cleanup, err := a.openHandoffCoordinator()
 		if err != nil {
-			fmt.Fprintf(a.stderr, "error: initialize handoff manager: %v\n", err)
+			fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
 			return 1
 		}
-		if err := tui.StartWithHandoff(a.sessMgr, hMgr, a.workspaceRoot); err != nil {
+		defer cleanup()
+		if err := tui.StartControlTower(tui.ControlTowerConfig{
+			SessionManager: a.sessMgr,
+			Coordinator:    coord,
+			WorkspaceRoot:  a.workspaceRoot,
+		}); err != nil {
 			fmt.Fprint(a.stderr, i18n.T("cli.tui.failed", err))
 			return 1
 		}

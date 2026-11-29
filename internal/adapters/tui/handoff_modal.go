@@ -51,7 +51,7 @@ func loadReferenceContent(workspace, refPath string) (string, error) {
 	return content, nil
 }
 
-func renderHandoffSummaryModal(m Model) string {
+func renderHandoffSummaryModal(m controlTower) string {
 	item := m.activeHandoff
 	if item == nil {
 		return ""
@@ -174,7 +174,7 @@ func wrapLines(text string, maxLen int, contIndent string) []string {
 	return out
 }
 
-func renderHandoffRefViewer(m Model) string {
+func renderHandoffRefViewer(m controlTower) string {
 	scrollPct := fmt.Sprintf("%3.0f%%", m.viewport.ScrollPercent()*100)
 	refBadge := ""
 	hasMultiRefs := m.activeHandoff != nil && len(m.activeHandoff.References) > 1
@@ -201,7 +201,7 @@ func renderHandoffRefViewer(m Model) string {
 	return modalBorderStyle.Width(boxWidth).Render(body)
 }
 
-func renderHandoffQueuePanel(m Model, width int, panelHeight int) string {
+func renderHandoffQueuePanel(m controlTower, width int, panelHeight int) string {
 	innerWidth := width - 4
 	if innerWidth < 50 {
 		innerWidth = 50

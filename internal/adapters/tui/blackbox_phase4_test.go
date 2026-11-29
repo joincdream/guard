@@ -14,9 +14,8 @@ import (
 	"guard/internal/i18n"
 )
 
-func sendKey(m tui.Model, msg tea.KeyMsg) (tui.Model, tea.Cmd) {
-	updated, cmd := m.Update(msg)
-	return updated.(tui.Model), cmd
+func sendKey(m tea.Model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	return m.Update(msg)
 }
 
 func runeKey(r rune) tea.KeyMsg {
@@ -30,10 +29,9 @@ func TestPhase4_TUI_EmptySessionListHandlesAllKeysSafely(t *testing.T) {
 	i18n.SetLang("en")
 
 	mgr := session.NewManager(t.TempDir())
-	m := tui.NewModel(mgr)
+	var m tea.Model = tui.NewControlTower(tui.ControlTowerConfig{SessionManager: mgr})
 
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	m = updated.(tui.Model)
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
 	keys := []tea.KeyMsg{
 		{Type: tea.KeyUp},
@@ -101,7 +99,7 @@ func TestPhase4_TUI_CursorNavigationModeSwitchAndResetPersist(t *testing.T) {
 		t.Fatalf("Save sess-second: %v", err)
 	}
 
-	m := tui.NewModel(mgr)
+	var m tea.Model = tui.NewControlTower(tui.ControlTowerConfig{SessionManager: mgr})
 
 	// Move cursor down to index 1 (sess-second), and test lower bound clamping with extra down presses
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyDown})
@@ -163,7 +161,7 @@ func TestPhase4_TUI_ModalsRefreshAndQuitCommands(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	m := tui.NewModel(mgr)
+	var m tea.Model = tui.NewControlTower(tui.ControlTowerConfig{SessionManager: mgr})
 	baseView := m.View()
 
 	// Space opens modal, Esc closes it
@@ -239,9 +237,8 @@ func TestPhase4_TUI_NarrowTerminalSingleLineAndNoPIDOrActive(t *testing.T) {
 				t.Fatalf("Create: %v", err)
 			}
 
-			m := tui.NewModel(mgr)
-			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-			m = updated.(tui.Model)
+			var m tea.Model = tui.NewControlTower(tui.ControlTowerConfig{SessionManager: mgr})
+			m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 
 			view := m.View()
 			if strings.Contains(view, "PID") {

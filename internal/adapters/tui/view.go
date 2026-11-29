@@ -11,17 +11,17 @@ import (
 )
 
 // View renders the complete Guard TUI Control Tower screen.
-func (m Model) View() string {
+func (m controlTower) View() string {
 	if m.showHelp {
 		return renderHelp(m)
 	}
 	if m.showModal {
 		return renderModal(m)
 	}
-	if m.handoffMode == handoffViewRefViewer {
+	if m.handoffMode == HandoffViewRefViewer {
 		return renderHandoffRefViewer(m)
 	}
-	if m.handoffMode == handoffViewSummary && m.activeHandoff != nil {
+	if m.handoffMode == HandoffViewSummary && m.activeHandoff != nil {
 		return renderHandoffSummaryModal(m)
 	}
 
@@ -65,7 +65,7 @@ func (m Model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, header, sessionsPanel, bottomPanel, footer)
 }
 
-func renderHeader(m Model, width int) string {
+func renderHeader(m controlTower, width int) string {
 	totalViolations := 0
 	for _, s := range m.sessions {
 		totalViolations += s.ViolationCount
@@ -84,7 +84,7 @@ func renderHeader(m Model, width int) string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
-func renderSessionsPanel(m Model, width int, panelHeight int) string {
+func renderSessionsPanel(m controlTower, width int, panelHeight int) string {
 	innerWidth := width - 4
 	if innerWidth < 50 {
 		innerWidth = 50
@@ -159,7 +159,7 @@ func renderSessionsPanel(m Model, width int, panelHeight int) string {
 	return panelBorderStyle.Width(width - 2).Height(panelHeight - 2).Render(content)
 }
 
-func renderEventsPanel(m Model, width int, panelHeight int) string {
+func renderEventsPanel(m controlTower, width int, panelHeight int) string {
 	innerWidth := width - 4
 	if innerWidth < 50 {
 		innerWidth = 50
@@ -219,7 +219,7 @@ func renderEventsPanel(m Model, width int, panelHeight int) string {
 	return panelBorderStyle.Width(width - 2).Height(panelHeight - 2).Render(content)
 }
 
-func renderFooter(m Model) string {
+func renderFooter(m controlTower) string {
 	toastLine := ""
 	if m.toast.text != "" {
 		if m.toast.isErr {
