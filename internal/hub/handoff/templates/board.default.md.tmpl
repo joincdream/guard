@@ -1,0 +1,31 @@
+---
+## [{{ formatTime .Timestamp "2006-01-02 15:04" }}] {{ .EventLabel }} | {{ .FromLabel }} -> {{ .ToLabel }} (`{{ .Item.ID }}`{{ if .Item.ParentID }}, parent: `{{ .Item.ParentID }}`{{ end }}{{ if and .Item.Resolution .Item.Resolution.Outcome }}, outcome: `{{ .Item.Resolution.Outcome }}`{{ end }})
+{{- if trim .Item.Summary }}
+- **요약**: {{ trim .Item.Summary }}
+{{- end }}
+{{- range .DetailLines }}
+{{ . }}
+{{- end }}
+{{- if .Item.Resolution }}
+{{- if trim .Item.Resolution.Summary }}
+- **결정/결과**: {{ trim .Item.Resolution.Summary }}
+{{- end }}
+{{- if .Item.Resolution.Artifacts }}
+- **산출물**: {{ join .Item.Resolution.Artifacts ", " }}
+{{- end }}
+{{- if trim .Item.Resolution.NextRecommendedAction }}
+- **다음 권장 액션**: {{ trim .Item.Resolution.NextRecommendedAction }}
+{{- end }}
+{{- end }}
+{{- if .Item.References }}
+- **참조**: {{ range $i, $r := .Item.References }}{{ if $i }}, {{ end }}`{{ atRef $r }}`{{ end }}
+{{- end }}
+{{- if .Item.Targets }}
+- **대상**: {{ range $i, $t := .Item.Targets }}{{ if $i }}, {{ end }}`{{ trim $t }}`{{ end }}
+{{- end }}
+{{- if trim .Item.RejectReason }}
+- **사유**: {{ trim .Item.RejectReason }}
+{{- end }}
+{{- if trim .Note }}
+- **메모**: {{ trim .Note }}
+{{- end }}

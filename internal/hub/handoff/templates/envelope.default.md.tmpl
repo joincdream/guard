@@ -1,0 +1,58 @@
+{{- if ne .ToLabel "UNKNOWN" -}}
+### 🎫 [Ticket: {{ .Item.ID }}] {{ upper (printf "%s" .Item.Type) }} | {{ .FromLabel }} → {{ .ToLabel }}
+{{- else -}}
+### 🎫 [Ticket: {{ .Item.ID }}] {{ upper (printf "%s" .Item.Type) }} | from {{ .FromLabel }}
+{{- end }}
+
+**요약**: {{ trim .Item.Summary }}
+{{- if .DetailLines }}
+
+**구조화 상세**:
+{{- range .DetailLines }}
+{{ . }}
+{{- end }}
+{{- end }}
+{{- if .Item.Resolution }}
+
+**완료 결과**:
+{{- if .Item.Resolution.Outcome }}
+- **Outcome**: `{{ .Item.Resolution.Outcome }}`
+{{- end }}
+{{- if trim .Item.Resolution.Summary }}
+- **결과 요약**: {{ trim .Item.Resolution.Summary }}
+{{- end }}
+{{- if .Item.Resolution.Artifacts }}
+- **산출물**: {{ join .Item.Resolution.Artifacts ", " }}
+{{- end }}
+{{- if trim .Item.Resolution.NextRecommendedAction }}
+- **다음 권장 액션**: {{ trim .Item.Resolution.NextRecommendedAction }}
+{{- end }}
+{{- end }}
+{{- if or .BoardRef .Item.References }}
+
+**참조 문서 (Read-Only)**:
+{{- if .BoardRef }}
+- {{ .BoardRef }} *(전체 핑퐁 작업 로그 보드)*
+{{- end }}
+{{- range .Item.References }}
+{{- if trim . }}
+- {{ atRef . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Item.Targets }}
+
+**{{ if .ScopeLocked }}수정 허용 대상 (Scope Locked){{ else }}작업 대상{{ end }}**:
+{{- range .Item.Targets }}
+- `{{ trim . }}`
+{{- end }}
+{{- end }}
+{{- if trim .Item.Payload }}
+
+{{ trim .Item.Payload }}
+{{- end }}
+
+> **다음 액션**:
+> - 작업 착수: `guard handoff start {{ .Item.ID }}` *(훅 자동 주입 시 생략)*
+> - 질의 필요 시: `guard handoff ask {{ .Item.ID }} --to plan -m "<질의>"`
+> - 완료 및 회신: `guard handoff reply {{ .Item.ID }} --outcome completed -m "<요약>"` (또는 `guard handoff resolve {{ .Item.ID }}`)

@@ -229,4 +229,32 @@ type TrustPolicy struct {
 	DefaultApproval          string            `yaml:"default_approval,omitempty"` // "manual" (default) | "auto"
 	AutoApproveRules         []AutoApproveRule `yaml:"auto_approve_rules,omitempty"`
 	RequireManualIfScopeLock bool              `yaml:"require_manual_if_scope_lock,omitempty"`
+	TemplateDir              string            `yaml:"template_dir,omitempty"` // Optional user template directory override
+}
+
+// EnvelopeTemplateData is the canonical read-only context passed to envelope templates.
+type EnvelopeTemplateData struct {
+	Item        HandoffItem
+	ScopeLocked bool
+	FromLabel   string
+	ToLabel     string
+	BoardRef    string
+	DetailLines []string
+}
+
+// BoardTemplateData is the canonical read-only context passed to board entry templates.
+type BoardTemplateData struct {
+	Item        HandoffItem
+	EventLabel  string
+	FromLabel   string
+	ToLabel     string
+	Note        string
+	Timestamp   time.Time
+	DetailLines []string
+}
+
+// TemplateIssue describes a parse or execution error detected during template validation.
+type TemplateIssue struct {
+	Path    string
+	Message string
 }

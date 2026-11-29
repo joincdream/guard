@@ -43,26 +43,56 @@ func (a *cliApp) knownModes() []string {
 }
 
 func (a *cliApp) loadTrustPolicy() handoff.TrustPolicy {
-	polRes := policy.LoadDetailed(a.workspaceRoot)
-	if polRes.Source == "" || polRes.Source == "builtin" {
-		return handoff.TrustPolicy{RequireManualIfScopeLock: true}
+	candidates := a.policyCandidatePaths()
+	for _, p := range candidates {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var raw struct {
+			Handoff *handoff.TrustPolicy `yaml:"handoff"`
+		}
+		if err := yaml.Unmarshal(data, &raw); err != nil || raw.Handoff == nil {
+			continue
+		}
+		tp := *raw.Handoff
+		if !strings.Contains(string(data), "require_manual_if_scope_lock") {
+			tp.RequireManualIfScopeLock = true
+		}
+		return tp
 	}
-	data, err := os.ReadFile(polRes.Source)
-	if err != nil {
-		return handoff.TrustPolicy{RequireManualIfScopeLock: true}
+	return handoff.TrustPolicy{RequireManualIfScopeLock: true}
+}
+
+func (a *cliApp) policyCandidatePaths() []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(p string) {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			return
+		}
+		cleaned := filepath.Clean(trimmed)
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			out = append(out, cleaned)
+		}
 	}
-	var raw struct {
-		Handoff *handoff.TrustPolicy `yaml:"handoff"`
+
+	if envPath := os.Getenv(policy.EnvPolicyPath); envPath != "" {
+		add(envPath)
 	}
-	if err := yaml.Unmarshal(data, &raw); err != nil || raw.Handoff == nil {
-		return handoff.TrustPolicy{RequireManualIfScopeLock: true}
+	if ws := strings.TrimSpace(a.workspaceRoot); ws != "" {
+		add(filepath.Join(ws, policy.PolicyFileName))
+		add(filepath.Join(ws, ".agents", policy.PolicyFileName))
 	}
-	tp := *raw.Handoff
-	// Check if require_manual_if_scope_lock was explicitly omitted -> default true
-	if !strings.Contains(string(data), "require_manual_if_scope_lock") {
-		tp.RequireManualIfScopeLock = true
+	if cwd, err := os.Getwd(); err == nil && strings.TrimSpace(cwd) != "" {
+		add(filepath.Join(cwd, policy.PolicyFileName))
 	}
-	return tp
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		add(filepath.Join(home, ".config", "guard", policy.PolicyFileName))
+	}
+	return out
 }
 
 func (a *cliApp) ensureHandoffManager() (*handoff.Manager, error) {
@@ -78,6 +108,40 @@ func (a *cliApp) ensureHandoffManager() (*handoff.Manager, error) {
 	return mgr, nil
 }
 
+func (a *cliApp) resolveTemplateSearchDirs(overrideDir string) []string {
+	var dirs []string
+	seen := make(map[string]bool)
+	addDir := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		resolved := trimmed
+		if !filepath.IsAbs(resolved) && strings.TrimSpace(a.workspaceRoot) != "" {
+			resolved = filepath.Join(a.workspaceRoot, resolved)
+		}
+		cleaned := filepath.Clean(resolved)
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			dirs = append(dirs, cleaned)
+		}
+	}
+
+	if strings.TrimSpace(overrideDir) != "" {
+		addDir(overrideDir)
+	}
+	if tp := a.loadTrustPolicy(); strings.TrimSpace(tp.TemplateDir) != "" {
+		addDir(tp.TemplateDir)
+	}
+	if strings.TrimSpace(a.workspaceRoot) != "" {
+		addDir(filepath.Join(a.workspaceRoot, ".agents", "templates", "handoff"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		addDir(filepath.Join(home, ".guard", "templates", "handoff"))
+	}
+	return dirs
+}
+
 func (a *cliApp) openHandoffCoordinator() (handoff.Coordinator, func(), error) {
 	if a.handoffCoord != nil {
 		return a.handoffCoord, func() {}, nil
@@ -89,7 +153,17 @@ func (a *cliApp) openHandoffCoordinator() (handoff.Coordinator, func(), error) {
 	if err != nil {
 		return nil, func() {}, err
 	}
-	board, err := handoff.NewMarkdownBoardWriter(boardDir)
+	trust := a.loadTrustPolicy()
+	renderer, err := handoff.NewTemplateRenderer(a.resolveTemplateSearchDirs(""))
+	if err != nil {
+		// Fall back to built-in renderer if configured template_dir is invalid
+		renderer, err = handoff.NewTemplateRenderer(nil)
+		if err != nil {
+			_ = store.Close()
+			return nil, func() {}, err
+		}
+	}
+	board, err := handoff.NewMarkdownBoardWriterWithRenderer(boardDir, renderer)
 	if err != nil {
 		_ = store.Close()
 		return nil, func() {}, err
@@ -101,7 +175,7 @@ func (a *cliApp) openHandoffCoordinator() (handoff.Coordinator, func(), error) {
 		_, _ = handoff.MigrateLegacyQueue(context.Background(), legacyPath, store, board)
 	}
 
-	coord, err := handoff.NewCoordinator(store, board, a.sessMgr, a.workspaceRoot, a.knownModes(), a.loadTrustPolicy())
+	coord, err := handoff.NewCoordinatorWithRenderer(store, board, a.sessMgr, a.workspaceRoot, a.knownModes(), trust, renderer)
 	if err != nil {
 		_ = store.Close()
 		return nil, func() {}, err
@@ -141,6 +215,8 @@ func (a *cliApp) runHandoff(args []string) int {
 		return a.runHandoffShow(args[1:])
 	case "watch":
 		return a.runHandoffWatch(args[1:])
+	case "templates":
+		return a.runHandoffTemplates(args[1:])
 	case "help", "-h", "--help":
 		a.printHandoffHelp()
 		return 0
@@ -901,21 +977,199 @@ func formatHandoffNode(n handoff.HandoffNode) string {
 	}
 }
 
+func (a *cliApp) runHandoffTemplates(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(a.stderr, "usage: guard handoff templates <init|list|validate> [flags]")
+		return 1
+	}
+	switch strings.ToLower(strings.TrimSpace(args[0])) {
+	case "init":
+		return a.runHandoffTemplatesInit(args[1:])
+	case "list":
+		return a.runHandoffTemplatesList(args[1:])
+	case "validate":
+		return a.runHandoffTemplatesValidate(args[1:])
+	default:
+		fmt.Fprintf(a.stderr, "unknown templates subcommand: %s\n", args[0])
+		fmt.Fprintln(a.stderr, "usage: guard handoff templates <init|list|validate> [flags]")
+		return 1
+	}
+}
+
+func (a *cliApp) runHandoffTemplatesInit(args []string) int {
+	fs := flag.NewFlagSet("handoff templates init", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var (
+		dir   string
+		force bool
+	)
+	fs.StringVar(&dir, "dir", "", "Target template directory (default: .agents/templates/handoff)")
+	fs.BoolVar(&force, "force", false, "Overwrite existing template files")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	targetDir := strings.TrimSpace(dir)
+	if targetDir == "" {
+		targetDir = filepath.Join(a.workspaceRoot, ".agents", "templates", "handoff")
+	} else if !filepath.IsAbs(targetDir) && strings.TrimSpace(a.workspaceRoot) != "" {
+		targetDir = filepath.Join(a.workspaceRoot, targetDir)
+	}
+
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		fmt.Fprintf(a.stderr, "error: create template dir %s: %v\n", targetDir, err)
+		return 1
+	}
+
+	defaults := handoff.DefaultTemplateFiles()
+	names := make([]string, 0, len(defaults))
+	for name := range defaults {
+		names = append(names, name)
+	}
+	sortStrings(names)
+
+	created := 0
+	skipped := 0
+	for _, name := range names {
+		dst := filepath.Join(targetDir, name)
+		if !force {
+			if _, err := os.Stat(dst); err == nil {
+				fmt.Fprintf(a.stdout, "Skipped (exists): %s\n", dst)
+				skipped++
+				continue
+			}
+		}
+		if err := os.WriteFile(dst, []byte(defaults[name]), 0o644); err != nil {
+			fmt.Fprintf(a.stderr, "error: write template %s: %v\n", dst, err)
+			return 1
+		}
+		fmt.Fprintf(a.stdout, "Created: %s\n", dst)
+		created++
+	}
+	fmt.Fprintf(a.stdout, "Templates initialized in %s (created=%d, skipped=%d)\n", targetDir, created, skipped)
+	return 0
+}
+
+func (a *cliApp) runHandoffTemplatesList(args []string) int {
+	fs := flag.NewFlagSet("handoff templates list", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var dir string
+	fs.StringVar(&dir, "dir", "", "Override template directory")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	searchDirs := a.resolveTemplateSearchDirs(dir)
+	homeDir, _ := os.UserHomeDir()
+	wsDir := filepath.Clean(filepath.Join(a.workspaceRoot, ".agents", "templates", "handoff"))
+	globalDir := ""
+	if homeDir != "" {
+		globalDir = filepath.Clean(filepath.Join(homeDir, ".guard", "templates", "handoff"))
+	}
+
+	classifySource := func(d string) string {
+		cleaned := filepath.Clean(d)
+		if cleaned == wsDir {
+			return "workspace"
+		}
+		if globalDir != "" && cleaned == globalDir {
+			return "global"
+		}
+		return "policy"
+	}
+
+	types := []handoff.HandoffType{
+		handoff.TypeTask, handoff.TypeVerify, handoff.TypeFix, handoff.TypeReview, handoff.TypeReply,
+	}
+	kinds := []string{"envelope", "board"}
+
+	fmt.Fprintf(a.stdout, "%-10s %-8s %-10s %s\n", "KIND", "TYPE", "SOURCE", "PATH")
+	fmt.Fprintln(a.stdout, strings.Repeat("-", 76))
+	for _, kind := range kinds {
+		for _, t := range types {
+			foundPath := "(embedded)"
+			foundSource := "embedded"
+			candidates := []string{
+				fmt.Sprintf("%s.%s.md.tmpl", kind, t),
+				fmt.Sprintf("%s.default.md.tmpl", kind),
+			}
+			for _, d := range searchDirs {
+				matched := false
+				for _, c := range candidates {
+					p := filepath.Join(d, c)
+					if info, err := os.Stat(p); err == nil && !info.IsDir() {
+						foundPath = p
+						foundSource = classifySource(d)
+						matched = true
+						break
+					}
+				}
+				if matched {
+					break
+				}
+			}
+			fmt.Fprintf(a.stdout, "%-10s %-8s %-10s %s\n", kind, string(t), foundSource, foundPath)
+		}
+	}
+	return 0
+}
+
+func (a *cliApp) runHandoffTemplatesValidate(args []string) int {
+	fs := flag.NewFlagSet("handoff templates validate", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var dir string
+	fs.StringVar(&dir, "dir", "", "Override template directory")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	searchDirs := a.resolveTemplateSearchDirs(dir)
+	renderer, err := handoff.NewTemplateRenderer(searchDirs)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize template renderer: %v\n", err)
+		return 1
+	}
+
+	issues := renderer.Validate()
+	if len(issues) == 0 {
+		fmt.Fprintln(a.stdout, "All handoff templates are valid.")
+		return 0
+	}
+
+	fmt.Fprintf(a.stderr, "Found %d template validation error(s):\n", len(issues))
+	for _, issue := range issues {
+		fmt.Fprintf(a.stderr, "  - %s: %s\n", issue.Path, issue.Message)
+	}
+	return 1
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j-1] > s[j]; j-- {
+			s[j-1], s[j] = s[j], s[j-1]
+		}
+	}
+}
+
 func (a *cliApp) printHandoffHelp() {
 	fmt.Fprintln(a.stdout, `Usage: guard handoff <subcommand> [flags]
 
 Subcommands:
-  send     --to <mode|sessionId> [--type <task|verify|fix|review>] -m "<summary>"
-           [--ref <file>...] [--targets <glob>...] [--targets-from-git] [--parent <id>]
-  start    <id>
-  ask      <parent-id> --to <mode|sessionId> -m "<summary>" [--question "<text>"...]
-  reply    <id> [--outcome <outcome>] -m "<summary>" [--ref <file>...] [--forward-to <mode> --type <type>]
-  resolve  <id> [--outcome <outcome>] [-m "<summary>"] [--ref <file>...]
-  ack      <id>
-  cancel   <id> [-m "<reason>"]
-  approve  <id>
-  reject   <id> [-m "<reason>"]
-  inbox    [--all] [--status <status>] [--mode <mode>] [--session <id>] [--json]
-  show     <id> [--json]
-  watch    [--session <id>] [--mode <mode>] [--timeout <dur>]`)
+  send      --to <mode|sessionId> [--type <task|verify|fix|review>] -m "<summary>"
+            [--ref <file>...] [--targets <glob>...] [--targets-from-git] [--parent <id>]
+  start     <id>
+  ask       <parent-id> --to <mode|sessionId> -m "<summary>" [--question "<text>"...]
+  reply     <id> [--outcome <outcome>] -m "<summary>" [--ref <file>...] [--forward-to <mode> --type <type>]
+  resolve   <id> [--outcome <outcome>] [-m "<summary>"] [--ref <file>...]
+  ack       <id>
+  cancel    <id> [-m "<reason>"]
+  approve   <id>
+  reject    <id> [-m "<reason>"]
+  inbox     [--all] [--status <status>] [--mode <mode>] [--session <id>] [--json]
+  show      <id> [--json]
+  watch     [--session <id>] [--mode <mode>] [--timeout <dur>]
+  templates <init|list|validate> [--dir <path>] [--force]`)
 }

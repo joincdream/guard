@@ -6,22 +6,39 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 type markdownBoardWriter struct {
 	boardDir string
+	renderer TemplateRenderer
 }
 
 var _ BoardWriter = (*markdownBoardWriter)(nil)
 
-// NewMarkdownBoardWriter creates an append-only Markdown shared work-log board writer under boardDir.
+// NewMarkdownBoardWriter creates an append-only Markdown shared work-log board writer under boardDir
+// using the built-in default TemplateRenderer.
 func NewMarkdownBoardWriter(boardDir string) (BoardWriter, error) {
+	return NewMarkdownBoardWriterWithRenderer(boardDir, nil)
+}
+
+// NewMarkdownBoardWriterWithRenderer creates an append-only Markdown shared work-log board writer
+// using the provided TemplateRenderer (falling back to the built-in default when renderer is nil).
+func NewMarkdownBoardWriterWithRenderer(boardDir string, renderer TemplateRenderer) (BoardWriter, error) {
 	trimmed := strings.TrimSpace(boardDir)
 	if trimmed == "" {
 		return nil, fmt.Errorf("%w: boardDir is required", ErrInvalidItem)
 	}
-	return &markdownBoardWriter{boardDir: trimmed}, nil
+	if renderer == nil {
+		var err error
+		renderer, err = getDefaultTemplateRenderer()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &markdownBoardWriter{
+		boardDir: trimmed,
+		renderer: renderer,
+	}, nil
 }
 
 func (w *markdownBoardWriter) BoardPath(rootID string) (string, error) {
@@ -39,6 +56,11 @@ func (w *markdownBoardWriter) Append(entry BoardEntry) (string, error) {
 	boardPath, err := w.BoardPath(rootID)
 	if err != nil {
 		return "", err
+	}
+
+	renderedEntry, err := w.renderer.RenderBoardEntry(entry)
+	if err != nil {
+		return "", fmt.Errorf("%w: render board entry: %v", ErrBoardWriteFailed, err)
 	}
 
 	lockPath := filepath.Join(w.boardDir, "."+rootID+".md.lock")
@@ -62,7 +84,7 @@ func (w *markdownBoardWriter) Append(entry BoardEntry) (string, error) {
 		if info.Size() == 0 {
 			fmt.Fprintf(&b, "# Ticket Board: %s\n", rootID)
 		}
-		b.WriteString(formatBoardEntry(entry))
+		b.WriteString(renderedEntry)
 
 		if _, err := f.WriteString(b.String()); err != nil {
 			return fmt.Errorf("%w: write board entry: %v", ErrBoardWriteFailed, err)
@@ -79,93 +101,4 @@ func (w *markdownBoardWriter) Append(entry BoardEntry) (string, error) {
 		return "", err
 	}
 	return boardPath, nil
-}
-
-func formatBoardEntry(entry BoardEntry) string {
-	ts := entry.Timestamp
-	if ts.IsZero() {
-		ts = time.Now().UTC()
-	}
-	label := strings.TrimSpace(entry.EventLabel)
-	if label == "" {
-		label = strings.ToUpper(string(entry.Ticket.Type))
-	}
-
-	fromLabel := formatNodeLabel(entry.Ticket.From)
-	toLabel := formatNodeLabel(entry.Ticket.To)
-
-	var meta []string
-	if entry.Ticket.ID != "" {
-		meta = append(meta, fmt.Sprintf("`%s`", entry.Ticket.ID))
-	}
-	if entry.Ticket.ParentID != "" {
-		meta = append(meta, fmt.Sprintf("parent: `%s`", entry.Ticket.ParentID))
-	}
-	if entry.Ticket.Resolution != nil && entry.Ticket.Resolution.Outcome != "" {
-		meta = append(meta, fmt.Sprintf("outcome: `%s`", entry.Ticket.Resolution.Outcome))
-	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "\n---\n## [%s] %s | %s -> %s (%s)\n",
-		ts.UTC().Format("2006-01-02 15:04"),
-		label,
-		fromLabel,
-		toLabel,
-		strings.Join(meta, ", "),
-	)
-
-	if strings.TrimSpace(entry.Ticket.Summary) != "" {
-		fmt.Fprintf(&b, "- **요약**: %s\n", strings.TrimSpace(entry.Ticket.Summary))
-	}
-	if entry.Ticket.Details != nil {
-		for _, line := range renderDetailsLines(entry.Ticket.Details) {
-			b.WriteString(line)
-			b.WriteString("\n")
-		}
-	}
-	if entry.Ticket.Resolution != nil {
-		if strings.TrimSpace(entry.Ticket.Resolution.Summary) != "" {
-			fmt.Fprintf(&b, "- **결정/결과**: %s\n", strings.TrimSpace(entry.Ticket.Resolution.Summary))
-		}
-		if len(entry.Ticket.Resolution.Artifacts) > 0 {
-			fmt.Fprintf(&b, "- **산출물**: %s\n", strings.Join(entry.Ticket.Resolution.Artifacts, ", "))
-		}
-		if strings.TrimSpace(entry.Ticket.Resolution.NextRecommendedAction) != "" {
-			fmt.Fprintf(&b, "- **다음 권장 액션**: %s\n", strings.TrimSpace(entry.Ticket.Resolution.NextRecommendedAction))
-		}
-	}
-	if len(entry.Ticket.References) > 0 {
-		refs := make([]string, 0, len(entry.Ticket.References))
-		for _, r := range entry.Ticket.References {
-			trimmed := strings.TrimSpace(r)
-			if trimmed == "" {
-				continue
-			}
-			if !strings.HasPrefix(trimmed, "@") {
-				trimmed = "@" + trimmed
-			}
-			refs = append(refs, "`"+trimmed+"`")
-		}
-		if len(refs) > 0 {
-			fmt.Fprintf(&b, "- **참조**: %s\n", strings.Join(refs, ", "))
-		}
-	}
-	if len(entry.Ticket.Targets) > 0 {
-		targets := make([]string, 0, len(entry.Ticket.Targets))
-		for _, t := range entry.Ticket.Targets {
-			if trimmed := strings.TrimSpace(t); trimmed != "" {
-				targets = append(targets, "`"+trimmed+"`")
-			}
-		}
-		if len(targets) > 0 {
-			fmt.Fprintf(&b, "- **대상**: %s\n", strings.Join(targets, ", "))
-		}
-	}
-	if strings.TrimSpace(entry.Ticket.RejectReason) != "" {
-		fmt.Fprintf(&b, "- **사유**: %s\n", strings.TrimSpace(entry.Ticket.RejectReason))
-	}
-	if strings.TrimSpace(entry.Note) != "" {
-		fmt.Fprintf(&b, "- **메모**: %s\n", strings.TrimSpace(entry.Note))
-	}
-	return b.String()
 }

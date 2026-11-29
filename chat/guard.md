@@ -2757,3 +2757,630 @@ guard doc 만 추가해주세요.
 
 ---
 
+## 🧑‍💻 User · `2026-11-29 20:47:20` {#step-173}
+
+지금까지의 변경 내용을 commit & push 해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 20:53:37` {#step-179}
+
+커밋 및 푸시를 완료했습니다.
+
+* **브랜치**: `main` → `origin/main` (`598bced..2fcca32`)
+* **커밋 해시**: `2fcca32`
+* **커밋 메시지**: `feat(handoff): implement Handoff v2 contract, SQLite WAL store, append-only board, coordinator, watcher, and CLI/hook/TUI integration`
+* **변경 규모**: 40 files changed, 9927 insertions(+), 1558 deletions(-)
+
+---
+
+## 🧑‍💻 User · `2026-11-29 20:53:29` {#step-90}
+
+DEV 에 hand off 해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 20:54:19` {#step-97}
+
+계약 반영 및 `DEV` 핸드오프 티켓 발행을 완료했습니다.
+
+### 처리 결과
+1. **계약 파일 확장 (PLAN 소유 / DEV Read-Only)**
+   - [model.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/model.go): `TrustPolicy.TemplateDir`, `EnvelopeTemplateData`, `BoardTemplateData`, `TemplateIssue` 추가
+   - [contract.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/contract.go): `TemplateRenderer` 인터페이스 추가
+   - [contract_check_test.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/contract_check_test.go): `NewTemplateRenderer`, `NewMarkdownBoardWriterWithRenderer`, `NewCoordinatorWithRenderer`, `DefaultTemplateFiles` 시그니처 잠금 추가
+2. **`DEV` 핸드오프 티켓 발행**
+   - **Ticket ID**: `hnd-20261129-bec1c1a3` (`TASK` → `DEV`, parent: `hnd-20261129-5343569d`)
+   - **참조 문서**: [15_handoff_template_customization_design.md](file:///home/yundream/mytask/kms/guard/doc/15_handoff_template_customization_design.md), [model.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/model.go), [contract.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/contract.go)
+   - `guard top` 또는 `guard handoff approve hnd-20261129-bec1c1a3`로 승인하시면 `DEV` 세션으로 전달됩니다.
+
+---
+
+## 🧑‍💻 User · `2026-11-29 20:54:49` {#step-180}
+
+PLAN 으로 부터 hand off 요청이 왔습니다. 검토 후 보고 해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 20:55:08` {#step-188}
+
+PLAN(`dcb83434`)으로부터 전달된 핸드오프 요청(`hnd-20261129-bec1c1a3`) 검토 결과입니다.
+
+---
+
+### 1. 핸드오프 요청 요약
+* **티켓 ID / 유형**: `hnd-20261129-bec1c1a3` (`TASK`, `PLAN(dcb83434)` → `DEV`, parent: `hnd-20261129-5343569d`)
+* **현재 상태**: `pending_approval` *(승인 전 상태 — 작업 착수 전 `guard top` 등에서 승인 시 Scope Lock이 갱신됩니다)*
+* **참조 문서 (Read-Only)**:
+  * [15_handoff_template_customization_design.md](file:///home/yundream/mytask/kms/guard/doc/15_handoff_template_customization_design.md)
+  * [internal/hub/handoff/model.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/model.go)
+  * [internal/hub/handoff/contract.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/contract.go)
+* **수정 허용 대상 (Targets)**:
+  * `internal/hub/handoff/**` *(계약 파일 및 `*_test.go` 제외)*
+  * `internal/core/**`
+  * `cmd/guard/**`
+  * `doc/task/**`
+
+---
+
+### 2. 계약 확정 상태 및 구현 범위 검토
+
+계약 파일([model.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/model.go), [contract.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/contract.go))에 모든 DTO와 인터페이스가 누락 없이 반영되어 있어 **계약 수정 없이 바로 구현 가능**합니다.
+
+1. **코어 렌더러 및 내장 기본 템플릿 (`internal/hub/handoff/`)**
+   * `internal/hub/handoff/templates/` (`envelope.default.md.tmpl`, `board.default.md.tmpl`) + `//go:embed` 내장
+   * `template_renderer.go` (`unexported` `templateRenderer`):
+     * `NewTemplateRenderer(searchDirs []string) (TemplateRenderer, error)`
+     * `DefaultTemplateFiles() map[string]string`
+     * 탐색 우선순위: `policy template_dir` → `<workspace>/.agents/templates/handoff/` → `~/.guard/templates/handoff/` → 내장 기본값 (`envelope.<type>.md.tmpl` → `envelope.default.md.tmpl`, `board.<type>.md.tmpl` → `board.default.md.tmpl`)
+     * `RenderEnvelope`: `START`/`END` 프로토콜 마커 강제 래핑 + 구문/실행 오류 시 내장 기본 템플릿으로 안전한 폴백
+     * `RenderBoardEntry`: 보드 최상위 헤더 보호 + 오류 시 내장 기본 템플릿 폴백
+     * `Validate`: `searchDirs` 내 모든 `.md.tmpl` 파싱 및 더미 데이터 실행 검증
+   * 기존 컴포넌트 확장(하위 호환 100% 유지):
+     * `NewMarkdownBoardWriterWithRenderer(boardDir, renderer)` (`board_writer.go`)
+     * `NewCoordinatorWithRenderer(store, board, sessMgr, workspaceRoot, knownModes, trust, renderer)` (`coordinator.go`)
+     * `FormatEnvelope(item, scopeLocked)` 내부에서 기본 `TemplateRenderer` 사용 (`envelope.go`)
+2. **CLI 및 정책 연동 (`cmd/guard/`)**
+   * `guard-policy.yaml`의 `handoff.template_dir` 해석 및 코디네이터 주입
+   * `guard doc --templates` (변수·`FuncMap`·파일명 규칙·Few-shot 샘플 출력)
+   * `guard handoff templates init [--dir <path>] [--force]`
+   * `guard handoff templates list [--dir <path>]`
+   * `guard handoff templates validate [--dir <path>]` (오류 시 Non-Zero Exit)
+
+---
+
+티켓 승인 후 바로 구현을 진행할까요? (작업 계획서를 `doc/task/`에 먼저 작성할지, 바로 구현에 착수할지도 알려주시면 맞춰서 진행하겠습니다.)
+
+---
+
+## 🧑‍💻 User · `2026-11-29 20:55:36` {#step-189}
+
+작업 계획서 작성해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 20:55:54` {#step-192}
+
+작업 계획서를 [handoff_template_dev_plan.md](file:///home/yundream/mytask/kms/guard/doc/task/handoff_template_dev_plan.md)에 작성했습니다.
+
+계획서대로 **Task 1**부터 구현을 진행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 20:56:23` {#step-193}
+
+PLAN 모드에서 "개발에 필요한 충분한 계약서, 명세서, DTO"를 전달 했는지 검토 마무리 됐나요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 20:56:23` {#step-194}
+
+**네, 검토 완료되었으며 개발에 필요한 계약서·명세서·DTO가 모두 충분합니다.**
+
+* **명세서 ([15_handoff_template_customization_design.md](file:///home/yundream/mytask/kms/guard/doc/15_handoff_template_customization_design.md))**: FR-1 ~ FR-7, 4대 불변식(마커 강제 래핑·보드 헤더 보호·안전 폴백·보안), 4단계 디렉토리 탐색 우선순위, `FuncMap` 7종, CLI(`guard doc --templates`, `guard handoff templates init|list|validate`)가 누락 없이 정의됨
+* **DTO ([model.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/model.go#L228-L260))**: `TrustPolicy.TemplateDir`, `EnvelopeTemplateData`, `BoardTemplateData`, `TemplateIssue` 반영 완료
+* **계약 ([contract.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/contract.go#L49-L55))**: `TemplateRenderer` 인터페이스 및 생성자·함수 4종(`NewTemplateRenderer`, `NewMarkdownBoardWriterWithRenderer`, `NewCoordinatorWithRenderer`, `DefaultTemplateFiles`) 확정 완료
+
+계약 보완 요청 없이 바로 구현을 진행할 수 있는 상태입니다. 진행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 20:58:21` {#step-195}
+
+개발 진행해주세요. 개발이 완료 되면 git diff 기반으로 합의된 내용만 개발됐는지, 다른 비즈니스 로직을 침범하지 않았는지 검토 후 보고해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 21:10:27` {#step-222}
+
+Handoff v2 사용자 관리형 템플릿(`TemplateRenderer`) 구현 및 `git diff` 기반 범위 검증을 완료했습니다. (핸드오프 `ack` 및 `TEST` 전달은 검토 후 진행하도록 대기 중입니다.)
+
+---
+
+### 1. 빌드·정적 검증 결과
+* `go build ./... && go vet ./...`: **전체 패키지 통과** (에러·경고 0건, PLAN이 잠근 `contract_check_test.go` 시그니처 검증 포함 통과)
+
+---
+
+### 2. `git diff` 기반 변경 범위 및 비즈니스 로직 비침범 검토
+
+#### A. DEV 신규 생성 파일 (5건 — 모두 계획서 합의 범위)
+* [envelope.default.md.tmpl](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/templates/envelope.default.md.tmpl), [board.default.md.tmpl](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/templates/board.default.md.tmpl): `go:embed` 내장 기본 템플릿
+* [template_renderer.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/template_renderer.go): `NewTemplateRenderer`, `DefaultTemplateFiles`, `templateRenderer`(unexported), `FuncMap` 7종, 계층적 해석, 마커 강제 래핑, 오류 시 내장 폴백, `Validate()`
+* [template_doc.go](file:///home/yundream/mytask/kms/guard/cmd/guard/template_doc.go): `guard doc --templates` AI 레퍼런스 출력
+* [handoff_template_dev_plan.md](file:///home/yundream/mytask/kms/guard/doc/task/handoff_template_dev_plan.md): 작업 계획서
+
+#### B. DEV 수정 파일 (5건 — 템플릿 연동 지점만 최소 수정)
+| 파일 | 변경 규모 | 변경 내용 및 기존 비즈니스 로직 영향 |
+| :--- | :---: | :--- |
+| [envelope.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/envelope.go) | +21 / -121 | `FormatEnvelope`을 기본 `TemplateRenderer` 위임으로 전환 (`renderDetailsLines`, `formatNodeLabel` 유지) |
+| [board_writer.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/board_writer.go) | +46 / -73 | `NewMarkdownBoardWriterWithRenderer` 추가 및 `RenderBoardEntry` 호출 (기존 `NewMarkdownBoardWriter`, 파일 락, 최상위 헤더 보호 유지) |
+| [coordinator.go](file:///home/yundream/mytask/kms/guard/internal/hub/handoff/coordinator.go) | +25 / -3 | `NewCoordinatorWithRenderer` 추가 및 `deliverToInbox`에서 `c.renderer.RenderEnvelope` 호출 (상태 머신·트랜잭션·Scope Lock·자동 승인 로직 무변경) |
+| [main.go](file:///home/yundream/mytask/kms/guard/cmd/guard/main.go) | +8 / -2 | `guard doc --templates` 분기 추가 (타 커맨드 무변경) |
+| [handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go) | +239 / -15 | `resolveTemplateSearchDirs`, `openHandoffCoordinator` 렌더러 주입, `templates init\|list\|validate` 서브커맨드 추가 (기존 `send`/`ask`/`reply`/`resolve`/`watch` 등 무변경) |
+
+#### C. 비침범 확인
+* **계약 파일 (`model.go`, `contract.go`, `contract_check_test.go`)**: PLAN 수정분 그대로 유지 (DEV 수정 0건)
+* **타 패키지 (`internal/core/`, `internal/hub/session/`, `internal/adapters/`)**: 수정 **0건**
+* **기타 워킹트리 변경 (`.obsidian/workspace.json`, `chat/guard.md`)**: DEV 작업 외 외부 도구 변경분
+
+---
+
+### 3. 다음 진행 확인 요청
+
+1. 수신 티켓 완료 처리: `guard handoff ack hnd-20261129-bec1c1a3` *(티켓 승인 상태인 경우)*
+2. `TEST` 모드로 템플릿 기능 블랙박스 검증(`verify`) 핸드오프 발행 (우선순위 해석, 마커 강제 래핑, 구문 오류 폴백, `templates init|list|validate`, `guard doc --templates` 검증 요청)
+
+진행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 21:29:14` {#step-223}
+
+수신 티켓 완료 처리 해주세요.
+
+TEST 모드에 블랙박스 검증을 위한 hand off 발행하겠습니다.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 21:40:23` {#step-228}
+
+처리 결과입니다.
+
+1. **수신 티켓 완료 처리 (`ack hnd-20261129-bec1c1a3`) — 보류됨**
+   * `hnd-20261129-bec1c1a3`가 아직 `pending_approval` 상태여서 `resolved`로 전이할 수 없습니다(`cannot transition from "pending_approval" to "resolved"`).
+   * 사용자께서 `guard handoff approve hnd-20261129-bec1c1a3` (또는 `guard top`)로 먼저 승인해주신 뒤 다시 말씀해 주시면 `ack` 처리하겠습니다.
+
+2. **`TEST` 블랙박스 검증 핸드오프 발행 — 완료**
+   * **티켓 ID / 유형**: `hnd-20261129-9f5bb746` (`VERIFY` → `TEST`, parent: `hnd-20261129-bec1c1a3`, 상태: `pending_approval`)
+   * **참조**: [15_handoff_template_customization_design.md](file:///home/yundream/mytask/kms/guard/doc/15_handoff_template_customization_design.md), [handoff_template_dev_plan.md](file:///home/yundream/mytask/kms/guard/doc/task/handoff_template_dev_plan.md)
+   * **요청 내용**: `TemplateRenderer` 계층적 우선순위 해석, 마커 강제 래핑·보드 헤더 보호, 오류 폴백·Path Traversal 차단, `Validate()` 및 `guard handoff templates init|list|validate`, `guard doc --templates`, 기존 v2 하위 호환성 블랙박스 검증 및 `go test -race ./...` 실행 요청
+
+---
+
+## 🧑‍💻 User · `2026-11-29 21:43:06` {#step-123}
+
+DEV 세션으로 부터 hand off 가 전달됐습니다. 검토하고 보고해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 21:47:38` {#step-126}
+
+DEV 세션으로부터 전달된 핸드오프 검토 결과입니다.
+
+### 1. 티켓 메타데이터
+- **티켓 ID**: `hnd-20261129-9f5bb746` (루트: `hnd-20261129-5343569d`, 부모: `hnd-20261129-bec1c1a3`)
+- **경로 / 유형 / 상태**: `DEV(0413fbff)` → `TEST` | `verify` | **`pending_approval` (미승인)**
+- **요약**: Handoff v2 사용자 관리형 템플릿(`TemplateRenderer`) 구현 완료 — 블랙박스 테스트 작성 및 `go test -race ./...` 검증 요청
+- **참조 문서**:
+  - [15_handoff_template_customization_design.md](file:///mnt/data/mytask/kms/guard/doc/15_handoff_template_customization_design.md)
+  - [handoff_template_dev_plan.md](file:///mnt/data/mytask/kms/guard/doc/task/handoff_template_dev_plan.md)
+- **수정 허용 대상 (`Targets`)**: 별도 미지정
+
+---
+
+### 2. 요청된 검증 범위 (`doc/15` FR-1 ~ FR-7)
+1. 계층적 디렉토리 우선순위 (`policy > .agents > ~/.guard > embedded`) 및 유형별 (`envelope.<type>` / `board.<type>` > `default`) 매칭
+2. Envelope `START`/`END` 프로토콜 마커 강제 래핑 및 Board 최상위 헤더 보호
+3. 외부 템플릿 구문/실행 오류 시 내장 기본 템플릿 폴백 및 Path Traversal 차단
+4. `TemplateRenderer.Validate()` 오류 탐지 및 `guard handoff templates init|list|validate` CLI 동작
+5. `guard doc --templates` 출력 및 기존 v2 계약 하위 호환성
+
+---
+
+### 3. 검토 의견
+- **승인 상태**: 현재 `pending_approval` 상태이므로 필요 시 사용자 승인(`guard handoff approve hnd-20261129-9f5bb746`)이 선행되어야 합니다.
+- **다음 작업 방향**: 지시해 주시면 [15_handoff_template_customization_design.md](file:///mnt/data/mytask/kms/guard/doc/15_handoff_template_customization_design.md) 기준으로 `doc/task/` 테스트 시나리오 작성부터 순차 진행하겠습니다.
+
+---
+
+## 🧑‍💻 User · `2026-11-29 21:49:13` {#step-127}
+
+시나리오를 만들기 위한 정보(기능, DTO, interface, structure)가 충분히 전달 됐나요 ?
+
+---
+
+## 🤖 Antigravity · `2026-11-29 21:49:18` {#step-132}
+
+**네, 시나리오 작성에 필요한 정보가 충분히 전달되었습니다.**
+
+### 확인된 전달 항목 ([doc/15](file:///mnt/data/mytask/kms/guard/doc/15_handoff_template_customization_design.md), [dev_plan](file:///mnt/data/mytask/kms/guard/doc/task/handoff_template_dev_plan.md), [contract_check_test.go](file:///mnt/data/mytask/kms/guard/internal/hub/handoff/contract_check_test.go))
+- **기능 & 불변식**: FR-1 ~ FR-7, 4대 불변식(마커 강제 래핑, Board 헤더 보호, 런타임 폴백, Path Traversal/FuncMap 보안), 디렉토리 우선순위 4단계, 파일명 매칭 규칙, `FuncMap` 7종 시그니처.
+- **DTO / Structure**: `TrustPolicy.TemplateDir`, `EnvelopeTemplateData`, `BoardTemplateData`, `TemplateIssue` 필드 명세 완료.
+- **Interface & 생성자 (컴파일 타임 잠금 완료)**:
+  - `TemplateRenderer` (`RenderEnvelope`, `RenderBoardEntry`, `Validate`)
+  - `NewTemplateRenderer`, `NewMarkdownBoardWriterWithRenderer`, `NewCoordinatorWithRenderer`, `DefaultTemplateFiles`
+- **CLI 명세**: `guard doc --templates`, `guard handoff templates init|list|validate` 플래그 및 오류 종료 코드.
+
+### 엣지 케이스로 특별히 검증할 경계 (설계서 문구 기반)
+1. **디렉토리 우선 vs 유형 구체성 충돌**: 상위 디렉토리에 `envelope.default.md.tmpl`만 있고 하위 디렉토리에 `envelope.fix.md.tmpl`이 있을 때, 설계서 3.2절("각 디렉토리에서 아래 순서로") 기준 **상위 디렉토리 우선** 해석 여부.
+2. **`handoff.template_dir`에 `..` 포함 시 Path Traversal 차단** 및 `templates list` 출처 표기(`policy`/`workspace`/`global`/`embedded`) 일관성.
+
+추가 확인 없이 바로 `doc/task/`에 QA 테스트 시나리오를 작성할 수 있습니다. 진행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 21:49:41` {#step-133}
+
+승인
+
+---
+
+## 🤖 Antigravity · `2026-11-29 21:50:28` {#step-136}
+
+[handoff_template_test_scenarios.md](file:///mnt/data/mytask/kms/guard/doc/task/handoff_template_test_scenarios.md)에 Handoff v2 사용자 관리형 템플릿 QA 블랙박스 테스트 시나리오(7개 영역, 29개 TC)를 작성했습니다.
+
+### 주요 구성
+- **계층적 해석 & 유형 매칭 (`TC-TMPL-RES-01~05`)**: Zero-Config 내장 폴백, `envelope.<type>` > `default`, 4단계 디렉토리 우선순위, 디렉토리 vs 유형 충돌 엣지, `DefaultTemplateFiles()` 방어적 복사
+- **프로토콜 마커 & Board 헤더 보호 (`TC-TMPL-WRAP-01~04`)**: `START`/`END` 마커 강제 래핑, 필수 필드 누락 `ErrInvalidItem`, `# Ticket Board` 헤더 고정 + Append-Only, `Coordinator` 통합 전달
+- **런타임 폴백 & 보안 불변식 (`TC-TMPL-SEC-01~06`)**: 구문/실행 오류 시 내장 폴백, `missingkey=zero`, Path Traversal(`../`) 차단, `FuncMap` 비인가 함수(`exec`/`readFile`) 차단
+- **`FuncMap` 7종 & 컨텍스트 (`TC-TMPL-FUNC-01~03`)**: 7종 헬퍼 경계값, `EnvelopeTemplateData`/`BoardTemplateData` 전 필드
+- **`Validate()` (`TC-TMPL-VAL-01~04`)**: 다중 오류 전수 수집, `.md.tmpl` 외 확장자 무시, 빈/미존재 디렉토리
+- **CLI E2E (`TC-TMPL-CLI-01~06`)**: `templates init` 덮어쓰기 보호/`--force`/`--dir`, `templates list` 출처 우선순위, `templates validate` exit 1, `guard doc --templates`
+- **하위 호환 & 동시성 (`TC-TMPL-COMPAT-01~02`)**: 기존 v2 회귀 및 20-고루틴 동시 렌더링 레이스
+
+테스트 코드 구현 진행 여부를 알려주시면 착수하겠습니다.
+
+---
+
+## 🧑‍💻 User · `2026-11-29 21:52:14` {#step-137}
+
+구현하고 테스트 진행해주세요. 테스트 중 실패가 발생하더라도 임의 수정하지 말고, 레포트하고 대기해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:43:14` {#step-143}
+
+블랙박스 테스트 구현 및 `go test -race -count=1 ./...` 실행 결과 보고입니다 (실패 건 임의 수정 없음).
+
+### 1. 작성된 테스트 파일
+- [template_blackbox_test.go](file:///mnt/data/mytask/kms/guard/internal/hub/handoff/template_blackbox_test.go) (`package handoff_test`, 코어 23개 TC)
+- [handoff_template_cli_test.go](file:///mnt/data/mytask/kms/guard/test/e2e/handoff_template_cli_test.go) (`package e2e_test`, CLI E2E 6개 TC)
+
+---
+
+### 2. 실행 결과 (`go test -race -count=1 ./...`)
+- **통과 (10/11 패키지)**:
+  - `guard/internal/hub/handoff` (`2.268s`) — 신규 `template_blackbox_test.go` **23/23 통과** + 기존 v2 39개 전체 통과
+  - `guard/cmd/guard`, `adapters/hook`, `adapters/launcher`, `adapters/tui`, `core`, `hub/policy`, `hub/session`, `hub/setup`, `i18n` — 전원 통과
+- **실패 (1/11 패키지, 1건 FAIL)**:
+  - `guard/test/e2e` — `TestTmplCLI04_TemplatesListPrioritySources` ([handoff_template_cli_test.go:129](file:///mnt/data/mytask/kms/guard/test/e2e/handoff_template_cli_test.go#L129))
+
+---
+
+### 3. 실패 상세 (1건)
+
+- **테스트**: `TestTmplCLI04_TemplatesListPrioritySources`
+- **조건**: 워크스페이스 루트에 `guard-policy.yaml`(`handoff.template_dir: "policy-tmpls"`) 및 `policy-tmpls/envelope.fix.md.tmpl` 배치 후 `guard handoff templates list` 실행
+- **기대**: `envelope fix`가 `policy` 출처로 해석됨 (설계서 3.1절 우선순위 1)
+- **실제 출력**: `workspace`와 `global`은 정상 인식되었으나, `policy`는 반영되지 않고 `envelope fix`가 `embedded`로 출력됨
+  ```text
+  KIND       TYPE     SOURCE     PATH
+  ----------------------------------------------------------------------------
+  envelope   task     workspace  .../.agents/templates/handoff/envelope.task.md.tmpl
+  envelope   verify   global     .../.guard/templates/handoff/envelope.verify.md.tmpl
+  envelope   fix      embedded   (embedded)
+  ```
+
+다음 조치 방향을 지시해 주시면 진행하겠습니다.
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:44:16` {#step-144}
+
+어떻게 조치하겠다는 건가요. 프로덕션 코드 이슈 인가요. 테스트 코드 문제인가요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:44:16` {#step-145}
+
+TEST 모드 권한상 프로덕션 코드(`cmd/guard/`)를 직접 열람할 수 없어 현재 시점에서는 **둘 중 어느 쪽인지 단정할 수 없으며**, 아래 두 가지 가능성이 남아 있습니다.
+
+### 가능한 원인 2가지
+1. **테스트 픽스처 문제 가능성** ([handoff_template_cli_test.go](file:///mnt/data/mytask/kms/guard/test/e2e/handoff_template_cli_test.go#L105-L108))
+   - 테스트에서 `<workspace>/guard-policy.yaml`에 `handoff:` 섹션만 단독 작성했습니다.
+   - 실제 `guard`의 정책 파일 표준 위치(예: `.agents/guard-policy.yaml` 등)가 다르거나, `version`/`modes` 등 필수 스키마가 빠져 정책 로더가 파일을 무시했을 수 있습니다.
+2. **프로덕션 코드 이슈 가능성**
+   - 표준 위치·스키마의 `guard-policy.yaml`을 줬는데도 `guard handoff templates list`가 `handoff.template_dir`을 로드하지 않거나 상대 경로 해석에 결함이 있는 경우입니다.
+
+---
+
+### 권장 조치 순서
+1. 기존 E2E 테스트/문서에서 `guard-policy.yaml`의 표준 위치와 스키마를 확인해 **테스트 픽스처 결함 여부를 먼저 확정**합니다.
+2. 픽스처가 표준과 다르면 픽스처만 정정 후 재실행하고, 표준과 일치하는데도 실패하면 **프로덕션 코드 결함으로 확정해 DEV 세션에 `fix` 핸드오프를 발행**합니다.
+
+1단계(기존 테스트/문서 기준 `guard-policy.yaml` 표준 위치·스키마 확인)부터 진행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:45:07` {#step-146}
+
+문제가 뭔데요. 간결하고 명확하게 설명해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:45:07` {#step-147}
+
+- **현상**: `guard-policy.yaml`에 `handoff.template_dir: "policy-tmpls"`를 설정하고 `guard handoff templates list`를 실행했을 때, `policy` 출처가 인식되지 않고 기본값(`embedded`)으로 출력되었습니다.
+- **핵심 미확정 지점**:
+  1. 테스트가 `guard-policy.yaml`을 잘못된 경로/형식으로 생성했는지(테스트 문제),
+  2. `guard handoff templates list`가 `handoff.template_dir`을 제대로 읽지 못하는지(프로덕션 버그)
+- **해결을 위해 필요한 것**: 기존 테스트/문서에서 `guard-policy.yaml`의 표준 경로·형식을 확인해 둘 중 원인을 특정해야 합니다.
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:45:47` {#step-148}
+
+진행해주세요.
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:46:48` {#step-155}
+
+이해가 안되는데 정보가 부족하다는 건가요. 뭔가요. 정보가 부족하면 DEV 에 요청하면 되는 거 아닌가요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:46:48` {#step-156}
+
+맞습니다. 바로 확인한 결과를 정리해 드립니다.
+
+- **확인된 사실**: 기존 E2E 테스트([init_doctor_cli_test.go:58](file:///mnt/data/mytask/kms/guard/test/e2e/init_doctor_cli_test.go#L58)) 기준 `guard-policy.yaml`의 표준 위치는 테스트와 동일하게 **워크스페이스 루트(`guard-policy.yaml`)**입니다.
+- **판단**: 표준 위치에 `handoff.template_dir: "policy-tmpls"`를 설정했는데도 `guard handoff templates list`가 `policy` 출처를 인식하지 못하고 `embedded`로 출력했습니다. 프로덕션 코드(`cmd/guard/`) 측 `handoff.template_dir` 로딩/해석 결함으로 보입니다.
+
+`TestTmplCLI04_TemplatesListPrioritySources` 실패 1건의 재현 조건과 출력을 담아 **DEV 세션에 `fix` 핸드오프를 발행**할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:47:11` {#step-157}
+
+승인
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:47:23` {#step-160}
+
+DEV 세션으로 `fix` 핸드오프를 발행했습니다.
+
+- **티켓 ID**: `hnd-20261129-12baaa09` (부모: `hnd-20261129-9f5bb746`)
+- **경로 / 유형 / 상태**: `TEST` → `DEV` | `fix` | `pending_approval`
+- **요약**: `guard handoff templates list`에서 `guard-policy.yaml`의 `handoff.template_dir`(`policy` 출처) 미인식 결함 수정 요청
+- **대상 (`Targets`)**: `cmd/guard/handoff.go`
+- **참조 (`References`)**: [handoff_template_test_scenarios.md](file:///mnt/data/mytask/kms/guard/doc/task/handoff_template_test_scenarios.md), [15_handoff_template_customization_design.md](file:///mnt/data/mytask/kms/guard/doc/15_handoff_template_customization_design.md)
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:47:39` {#step-229}
+
+TEST 로 부터 hand off 요청이 왔습니다. 확인해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:48:08` {#step-236}
+
+TEST(`5dedf722`)로부터 전달된 수정 요청 핸드오프(`hnd-20261129-12baaa09`, 상태: `pending_approval`) 확인 결과입니다.
+
+---
+
+### 1. 핸드오프 요청 요약
+* **티켓 ID / 유형**: `hnd-20261129-12baaa09` (`FIX`, `TEST(5dedf722)` → `DEV`, parent: `hnd-20261129-9f5bb746`)
+* **수정 대상**: [cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go)
+* **실패 내역**: `go test -race -count=1 ./...` 실행 결과 **1건 FAIL** (`TestTmplCLI04_TemplatesListPrioritySources`)
+  * 워크스페이스 루트에 `guard-policy.yaml` (`handoff.template_dir: "policy-tmpls"`)과 `policy-tmpls/envelope.fix.md.tmpl`을 배치하고 `guard handoff templates list`를 실행했을 때, `envelope fix`의 `SOURCE`가 `policy` 대신 `embedded`로 출력됨
+
+---
+
+### 2. 원인 분석
+
+[cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go#L45-L66)의 `loadTrustPolicy()`가 `policy.LoadDetailed(a.workspaceRoot).Source`에 의존하고 있어 두 가지 문제가 발생합니다.
+
+1. [internal/hub/policy/loader.go](file:///home/yundream/mytask/kms/guard/internal/hub/policy/loader.go#L83-L90)의 `LoadDetailed`는 `rules:` 항목이 비어 있는(`len(p.Rules) == 0`) `guard-policy.yaml`을 유효 정책에서 건너뛰고 `Source: "builtin"`을 반환합니다. 따라서 `handoff:` 섹션만 정의된 `guard-policy.yaml`이 무시됩니다.
+2. `LoadDetailed`는 `CWD/guard-policy.yaml`과 `<workspaceRoot>/.agents/guard-policy.yaml`만 탐색하며, `WORKSPACE_ROOT`와 `CWD`가 다를 때 `<workspaceRoot>/guard-policy.yaml`을 찾지 못합니다.
+
+---
+
+### 3. 수정 방안
+
+[cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go)의 `loadTrustPolicy()`가 아래 후보 경로를 우선순위대로 직접 탐색하여 `handoff:` 섹션이 존재하는 첫 YAML 파일(`rules:` 유무와 무관)을 파싱하도록 수정합니다:
+1. `$GUARD_POLICY_PATH`
+2. `<workspaceRoot>/guard-policy.yaml`
+3. `<workspaceRoot>/.agents/guard-policy.yaml`
+4. `<cwd>/guard-policy.yaml`
+5. `~/.config/guard/guard-policy.yaml`
+
+[cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go)만 수정하면 해결됩니다. 바로 수정 진행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:48:43` {#step-237}
+
+버그인가요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:48:43` {#step-238}
+
+**네, 버그입니다.**
+
+1. 사용자가 기본 가드레일 규칙은 그대로 두고 `guard-policy.yaml`에 `handoff:` 섹션(`template_dir`, `auto_approve_rules` 등)만 작성했을 때, `rules:`가 비어 있다는 이유로 `loadTrustPolicy()`가 해당 파일을 무시하고 `builtin`으로 폴백하는 결함입니다.
+2. `WORKSPACE_ROOT`가 현재 작업 디렉토리(`CWD`)와 다를 때 `<workspaceRoot>/guard-policy.yaml`을 탐색하지 못하는 결함도 함께 있습니다.
+
+[cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go)의 `loadTrustPolicy()`를 수정할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:49:05` {#step-239}
+
+지금 땜빵으로 수정하겠다는 건가요. 모범 사례로 수정하겠다는 건가요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:49:05` {#step-240}
+
+솔직히 말씀드리면, 앞서 제안한 [cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go) 단독 수정은 현재 티켓 범위(`targets: [cmd/guard/handoff.go]`)에 맞춘 **국소 우회(땜빵)**에 가깝습니다. `cmd/guard`가 `internal/hub/policy`의 탐색 로직을 중복 구현하게 되기 때문입니다.
+
+### 모범 사례(근본 해결)
+정책 파일(`guard-policy.yaml`)의 탐색·파싱 책임을 **단일 계층([internal/hub/policy/loader.go](file:///home/yundream/mytask/kms/guard/internal/hub/policy/loader.go))**으로 일원화하는 것이 맞습니다.
+1. `internal/hub/policy`에서 `guard-policy.yaml` 탐색 시 `<workspaceRoot>/guard-policy.yaml`을 후보에 포함하고, `rules`가 없더라도 `handoff:` 등 다른 유효 섹션이 있으면 해당 파일 경로를 인식·반환(규칙은 내장 기본값 유지).
+2. `cmd/guard/handoff.go`는 자체 경로 탐색을 중복 작성하지 않고 `internal/hub/policy`가 해석한 정책 소스/설정을 그대로 소비.
+
+어느 방향으로 진행할까요?
+* **A (모범 사례)**: `internal/hub/policy/loader.go`와 `cmd/guard/handoff.go`를 함께 정리해 정책 탐색을 단일화
+* **B (현재 티켓 범위 유지)**: `cmd/guard/handoff.go`만 수정해 우선 결함 해소 후 추후 리팩토링
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:50:19` {#step-241}
+
+지금 처리하려는 티켓은 hnd-20261129-12baaa09 아닌가요 ?
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:50:19` {#step-242}
+
+네, 맞습니다. `hnd-20261129-12baaa09` 티켓입니다.
+
+해당 티켓의 수정 대상(`targets`)이 [cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go)로 지정되어 있으므로, 티켓 범위대로 [cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go)만 수정해서 진행할까요? (아니면 `internal/hub/policy`까지 포함할지 알려주시면 맞춰서 진행하겠습니다.)
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:51:03` {#step-243}
+
+왜 이렇게 복잡하게 설명이 진행되는지 모르겠네요. 사용자 정의 템플릿이 있으면 사용하는 거고, 사용자 정의 템플릿이 없다면 에러를 리턴하면 되는 거 아닌가요 ? 뭐가 문제죠.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:51:03` {#step-244}
+
+문제는 템플릿 파일이 아니라 **`guard-policy.yaml`의 `handoff.template_dir` 값을 못 읽고 넘어간 것**입니다.
+
+* `guard-policy.yaml`에 `rules:` 없이 `handoff.template_dir: "policy-tmpls"`만 적혀 있을 때, 기존 정책 로더가 `rules:`가 비어 있다는 이유로 파일 자체를 무시해 버렸습니다.
+* [cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go)의 `loadTrustPolicy()`가 `rules:` 유무와 무관하게 `guard-policy.yaml`의 `handoff:` 섹션을 읽도록 수정하면 바로 해결됩니다.
+
+바로 수정할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:51:51` {#step-245}
+
+승인
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:52:12` {#step-250}
+
+수정을 완료했습니다.
+
+* **수정 파일**: [cmd/guard/handoff.go](file:///home/yundream/mytask/kms/guard/cmd/guard/handoff.go#L45-L96)
+  * `loadTrustPolicy()`가 정책 후보 경로(`$GUARD_POLICY_PATH` → `<workspaceRoot>/guard-policy.yaml` → `<workspaceRoot>/.agents/guard-policy.yaml` → `<cwd>/guard-policy.yaml` → `~/.config/guard/guard-policy.yaml`)를 순회하여 `rules:` 유무와 무관하게 `handoff:` 섹션을 읽도록 수정
+* **검증**: `go build ./... && go vet ./...` 통과 (에러 0건)
+
+`TEST` 모드로 재검증(`verify`) 핸드오프를 발행할까요? *(수신 티켓 `hnd-20261129-12baaa09`는 승인 상태가 되면 함께 `ack` 처리할 수 있습니다.)*
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:52:40` {#step-251}
+
+ack 처리해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:52:55` {#step-254}
+
+`hnd-20261129-12baaa09`가 아직 `pending_approval` 상태여서 `ack`가 실패했습니다:
+
+```text
+error: resolve handoff: invalid handoff status transition: cannot transition from "pending_approval" to "resolved"
+```
+
+사용자께서 `guard handoff approve hnd-20261129-12baaa09`로 먼저 승인해 주신 뒤 말씀해 주시면 다시 `ack` 처리하겠습니다.
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:53:18` {#step-255}
+
+ack 처리해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:53:28` {#step-258}
+
+`hnd-20261129-12baaa09` 완료(`resolved`) 처리했습니다.
+
+`TEST` 모드로 재검증(`verify`) 핸드오프를 발행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:53:42` {#step-259}
+
+승인
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:53:53` {#step-262}
+
+`TEST` 모드로 재검증 핸드오프를 발행했습니다.
+
+* **티켓 ID / 유형**: `hnd-20261129-dd7f74cc` (`VERIFY` → `TEST`, parent: `hnd-20261129-12baaa09`, 상태: `pending_approval`)
+* **요청 내용**: `guard-policy.yaml`의 `handoff.template_dir`(policy 출처) 인식 결함 수정 완료에 따른 `go test -race -count=1 ./...` 재검증 요청
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:54:11` {#step-161}
+
+DEV 로 부터 hand off 요청 왔습니다. 검토해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:54:29` {#step-164}
+
+DEV 세션으로부터 재검증 핸드오프가 수신되었습니다.
+
+- **티켓 ID**: `hnd-20261129-dd7f74cc` (부모: `hnd-20261129-12baaa09`, 루트: `hnd-20261129-5343569d`)
+- **경로 / 유형 / 상태**: `DEV(0413fbff)` → `TEST` | `verify` | **`pending_approval`**
+- **요약**: `guard-policy.yaml`의 `handoff.template_dir`(`policy` 출처) 인식 결함 수정 완료 — `go test -race -count=1 ./...` 재검증 요청
+- **참조**: [15_handoff_template_customization_design.md](file:///mnt/data/mytask/kms/guard/doc/15_handoff_template_customization_design.md), `cmd/guard/handoff.go`
+
+`go test -race -count=1 ./...` 재검증을 진행할까요?
+
+---
+
+## 🧑‍💻 User · `2026-11-29 22:55:06` {#step-165}
+
+승인
+
+---
+
+## 🤖 Antigravity · `2026-11-29 22:55:30` {#step-168}
+
+`go test -race -count=1 ./...` 재검증 결과, **전체 11/11 패키지 통과**했습니다 (`exit code 0`, 캐시 미사용, 데이터 레이스 0건).
+
+### 결과 요약
+- `guard/test/e2e` — **PASS** (`5.445s`, `TestTmplCLI04_TemplatesListPrioritySources` 포함 템플릿 CLI E2E 6건 전체 통과)
+- `guard/internal/hub/handoff` — **PASS** (`2.375s`, 템플릿 코어 블랙박스 23건 + 기존 v2 39건 전체 통과)
+- 나머지 9개 패키지(`cmd/guard`, `adapters/hook`, `adapters/launcher`, `adapters/tui`, `core`, `hub/policy`, `hub/session`, `hub/setup`, `i18n`) — **전원 PASS**
+
+검증 완료 보고드립니다. 추가 지시사항이 있으시면 알려주세요.
+
+---
+

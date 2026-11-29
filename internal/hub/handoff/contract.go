@@ -45,3 +45,11 @@ type Coordinator interface {
 type Watcher interface {
 	Watch(ctx context.Context, opts WatchOptions) (HandoffItem, string, error)
 }
+
+// TemplateRenderer renders Handoff envelopes and shared board entries using
+// user-managed templates with built-in fallback. Concrete implementations must remain unexported.
+type TemplateRenderer interface {
+	RenderEnvelope(item HandoffItem, scopeLocked bool) (string, error)
+	RenderBoardEntry(entry BoardEntry) (string, error)
+	Validate() []TemplateIssue
+}

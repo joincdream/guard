@@ -19,13 +19,13 @@ type coordinator struct {
 	workspaceRoot string
 	knownModes    []string
 	trust         TrustPolicy
+	renderer      TemplateRenderer
 	now           func() time.Time
 }
 
 var _ Coordinator = (*coordinator)(nil)
 
-// NewCoordinator constructs the Single Writer Handoff Coordinator that atomically coordinates
-// State DB transitions, Append-Only Markdown Board logs, and Session/Scope Lock updates.
+// NewCoordinator constructs the Single Writer Handoff Coordinator using the built-in default TemplateRenderer.
 func NewCoordinator(
 	store Store,
 	board BoardWriter,
@@ -34,11 +34,32 @@ func NewCoordinator(
 	knownModes []string,
 	trust TrustPolicy,
 ) (Coordinator, error) {
+	return NewCoordinatorWithRenderer(store, board, sessMgr, workspaceRoot, knownModes, trust, nil)
+}
+
+// NewCoordinatorWithRenderer constructs the Single Writer Handoff Coordinator with an explicit TemplateRenderer
+// (falling back to the built-in default when renderer is nil).
+func NewCoordinatorWithRenderer(
+	store Store,
+	board BoardWriter,
+	sessMgr *session.Manager,
+	workspaceRoot string,
+	knownModes []string,
+	trust TrustPolicy,
+	renderer TemplateRenderer,
+) (Coordinator, error) {
 	if store == nil {
 		return nil, fmt.Errorf("%w: store is required", ErrInvalidItem)
 	}
 	if board == nil {
 		return nil, fmt.Errorf("%w: board writer is required", ErrInvalidItem)
+	}
+	if renderer == nil {
+		var err error
+		renderer, err = getDefaultTemplateRenderer()
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &coordinator{
 		store:         store,
@@ -47,6 +68,7 @@ func NewCoordinator(
 		workspaceRoot: strings.TrimSpace(workspaceRoot),
 		knownModes:    append([]string(nil), knownModes...),
 		trust:         trust,
+		renderer:      renderer,
 		now:           time.Now,
 	}, nil
 }
@@ -694,7 +716,7 @@ func (c *coordinator) deliverToInbox(sessionID string, item HandoffItem, scopeLo
 	inboxPath := filepath.Join(sessionDir, sessionID+".inbox")
 	lockPath := filepath.Join(sessionDir, "."+sessionID+".inbox.lock")
 
-	envelope, err := FormatEnvelope(item, scopeLocked)
+	envelope, err := c.renderer.RenderEnvelope(item, scopeLocked)
 	if err != nil {
 		return "", err
 	}

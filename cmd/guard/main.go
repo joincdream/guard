@@ -111,7 +111,7 @@ func (a *cliApp) run(args []string) int {
 		return 0
 
 	case "doc", "sample":
-		a.printDoc()
+		a.printDoc(args[1:])
 		return 0
 
 	case "help", "-h", "--help":
@@ -262,7 +262,13 @@ func (a *cliApp) printHelp() {
 	fmt.Fprintln(a.stdout, i18n.T("cli.help"))
 }
 
-func (a *cliApp) printDoc() {
+func (a *cliApp) printDoc(args []string) {
+	for _, arg := range args {
+		if arg == "--templates" || arg == "-templates" || arg == "templates" {
+			fmt.Fprint(a.stdout, TemplateDoc())
+			return
+		}
+	}
 	fmt.Fprint(a.stdout, PolicyDoc())
 }
 
