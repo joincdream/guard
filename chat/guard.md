@@ -3982,3 +3982,70 @@ DEV 세션으로부터 전달된 핸드오프 검토 결과입니다.
 
 ---
 
+## 🧑‍💻 User · `2026-11-29 23:27:07` {#step-321}
+
+commit & push 해주세요.
+
+---
+
+## 🤖 Antigravity · `2026-11-29 23:27:44` {#step-326}
+
+커밋 및 푸시를 완료했습니다.
+
+* **브랜치**: `main` → `origin/main` (`2a45f9d..357f17d`)
+* **커밋 해시**: `357f17d`
+* **커밋 메시지**: `feat(tui): implement ControlTower contract and wire guard top approval modal to Handoff v2 Coordinator`
+* **변경 규모**: 16 files changed, 1190 insertions(+), 318 deletions(-)
+
+---
+
+## 🧑‍💻 User · `2026-11-29 23:28:32` {#step-327}
+
+이 애플리케이션을 설치한 사용자는 즉시 사용 가능한 상태가 되는 건가요 ? 일단 사용 가능한 상태가 되면 AI를 이용해서 정책이나 템플릿을 조절할 수 있나요 ?
+
+---
+
+## 🤖 Antigravity · `2026-11-29 23:28:32` {#step-328}
+
+**네, 두 가지 모두 가능합니다.**
+
+---
+
+### 1. 설치 직후 즉시 사용 가능 여부 (Zero-Config)
+바이너리 설치 후 별도 수동 설정 없이 `guard dev agy` (또는 `guard plan agy`, `guard test agy`)를 실행하면 런처([launcher.go](file:///home/yundream/mytask/kms/guard/internal/adapters/launcher/launcher.go), [bootstrap.go](file:///home/yundream/mytask/kms/guard/internal/adapters/launcher/bootstrap.go))가 자동으로 초기 환경을 구성합니다.
+
+* **가드레일 정책**: `guard-policy.yaml`이 없어도 내장 기본 정책(Builtin)으로 즉시 동작
+* **훅 & 워크플로우 규칙**: `.agents/hooks.json`(`PreToolUse`)과 `.agents/rules/guard-workflow.md` 자동 등록
+* **AI 스킬**: `~/.gemini/antigravity-cli/skills/guard/SKILL.md` 자동 설치
+* **Handoff v2 & 템플릿**: `.guard/state.db`, `.guard/board/` 자동 초기화 및 `go:embed` 내장 기본 템플릿으로 즉시 동작
+
+---
+
+### 2. AI를 이용한 정책·템플릿 조절 가능 여부
+AI가 바이너리 내장 레퍼런스를 직접 조회해 수정·검증하는 워크플로우가 준비되어 있습니다.
+
+* **정책(`guard-policy.yaml`) 조절**:
+  * 자동 설치된 `guard` 스킬이 활성화되어 AI가 `guard doc`으로 최신 스키마·샘플을 읽고 `guard-policy.yaml`을 생성·수정한 뒤 `guard status`로 검증할 수 있습니다.
+* **템플릿(`.agents/templates/handoff/*.md.tmpl`) 조절**:
+  * AI가 `guard doc --templates`([template_doc.go](file:///home/yundream/mytask/kms/guard/cmd/guard/template_doc.go))로 변수(`EnvelopeTemplateData`, `BoardTemplateData`), `FuncMap` 7종, 파일명 규칙, 기본 샘플을 조회할 수 있습니다.
+  * `guard handoff templates init`으로 기본 템플릿을 추출해 편집한 뒤 `guard handoff templates validate` 및 `list`로 검증할 수 있습니다.
+
+*(참고: 현재 [bootstrap.go](file:///home/yundream/mytask/kms/guard/internal/adapters/launcher/bootstrap.go#L11-L30)의 자동 설치 `guard` 스킬 본문에는 정책(`guard doc`) 절차만 기술되어 있고 템플릿(`guard doc --templates`, `guard handoff templates`) 안내는 아직 빠져 있습니다. 원하시면 스킬 본문에 템플릿 조절 절차도 추가해 AI가 자동으로 인식하도록 확장할 수 있습니다.)*
+
+---
+
+## 🧑‍💻 User · `2026-11-29 23:30:01` {#step-329}
+
+승인
+
+---
+
+## 🤖 Antigravity · `2026-11-29 23:30:44` {#step-334}
+
+[bootstrap.go](file:///home/yundream/mytask/kms/guard/internal/adapters/launcher/bootstrap.go#L11-L40)의 자동 설치 `guard` 스킬(`SKILL.md`) 본문에 Handoff v2 템플릿 커스터마이징 절차(`guard doc --templates`, `guard handoff templates init|list|validate`)를 추가했습니다.
+
+* **검증**: `go build ./... && go vet ./...` 통과 (에러 0건)
+* **참고**: 기존 `~/.gemini/antigravity-cli/skills/guard/SKILL.md`가 이미 설치된 환경에서는 기존 사용자 커스터마이징 보존 정책에 따라 덮어쓰지 않으므로, 새 스킬 본문을 즉시 반영하려면 기존 파일을 삭제한 뒤 `guard`를 한 번 실행하시면 됩니다.
+
+---
+

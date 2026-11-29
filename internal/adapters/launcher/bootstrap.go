@@ -10,14 +10,12 @@ import (
 
 const guardSkillContent = `---
 name: guard
-description: Antigravity CLI 가드레일(guard) 정책 파일(guard-policy.yaml)을 프로젝트 구조에 맞게 자동 생성·수정·검증할 때 사용하는 스킬. 사용자가 'guard 정책 만들어줘', '가드레일 규칙 추가', 'guard-policy.yaml 수정' 등을 요청할 때 활성화하십시오.
+description: Antigravity CLI 가드레일(guard) 정책 파일(guard-policy.yaml) 및 Handoff v2 템플릿(.agents/templates/handoff/*.md.tmpl)을 프로젝트 구조에 맞게 자동 생성·수정·검증할 때 사용하는 스킬. 사용자가 'guard 정책 만들어줘', '가드레일 규칙 추가', 'guard-policy.yaml 수정', 'handoff 템플릿 수정/커스터마이징' 등을 요청할 때 활성화하십시오.
 ---
 
-# Guard Policy Authoring Skill
+# Guard Policy & Handoff Template Authoring Skill
 
-사용자가 가드레일 정책(` + "`guard-policy.yaml`" + `) 생성 또는 수정을 요청하면 다음 절차를 따릅니다.
-
-## 절차
+## A. 가드레일 정책(` + "`guard-policy.yaml`" + `) 생성·수정 절차
 1. **최신 스키마 및 Few-Shot 샘플 조회**:
    먼저 터미널에서 ` + "`guard doc`" + ` 명령을 실행해 최신 정책 스키마, 패턴 문법, 탐색 우선순위 및 완성형 샘플을 확인합니다.
 2. **프로젝트 구조 파악**:
@@ -27,6 +25,17 @@ description: Antigravity CLI 가드레일(guard) 정책 파일(guard-policy.yaml
 4. **즉시 검증**:
    - ` + "`guard status`" + `로 작성한 정책 파일이 정상 로드되었는지 확인합니다.
    - 대표적인 허용/차단 케이스를 ` + "`echo '{...}' | AGENT_MODE=DEV guard`" + ` 파이프로 실행해 기대한 ` + "`allow`" + `/` + "`deny`" + ` 결과가 나오는지 검증합니다.
+
+## B. Handoff v2 템플릿(` + "`.agents/templates/handoff/*.md.tmpl`" + `) 커스터마이징 절차
+1. **템플릿 레퍼런스 조회**:
+   터미널에서 ` + "`guard doc --templates`" + ` 명령을 실행해 사용 가능한 컨텍스트 변수(` + "`EnvelopeTemplateData`" + `, ` + "`BoardTemplateData`" + `), ` + "`FuncMap`" + ` 헬퍼, 파일명 규칙 및 기본 샘플을 확인합니다.
+2. **기본 템플릿 추출 (최초 1회)**:
+   ` + "`guard handoff templates init`" + ` 명령으로 ` + "`.agents/templates/handoff/`" + `에 기본 템플릿(` + "`envelope.default.md.tmpl`" + `, ` + "`board.default.md.tmpl`" + `)을 생성합니다.
+3. **유형별 템플릿 편집**:
+   필요한 유형(` + "`task`" + `, ` + "`verify`" + `, ` + "`fix`" + `, ` + "`review`" + `, ` + "`reply`" + `)에 맞춰 ` + "`envelope.<type>.md.tmpl`" + ` 또는 ` + "`board.<type>.md.tmpl`" + ` 파일을 수정합니다. (프로토콜 마커 ` + "`START`/`END`" + `는 Guard가 자동 래핑하므로 본문만 작성합니다.)
+4. **즉시 검증**:
+   - ` + "`guard handoff templates validate`" + `로 구문 및 렌더링 오류가 없는지 확인합니다.
+   - ` + "`guard handoff templates list`" + `로 각 유형별 활성 템플릿 출처(` + "`policy`" + `/` + "`workspace`" + `/` + "`global`" + `/` + "`embedded`" + `)가 의도대로 해석되는지 확인합니다.
 `
 
 // EnsureAgentSkill installs ~/.gemini/antigravity-cli/skills/guard/SKILL.md if it does not yet exist.
