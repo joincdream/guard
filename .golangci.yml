@@ -1,0 +1,57 @@
+version: "2"
+
+run:
+  timeout: 3m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - ineffassign
+    - unused
+    - revive
+    - gocritic
+    - misspell
+    - unconvert
+    - bodyclose
+    - nilerr
+    - gocyclo
+    - gocognit
+    - gosec
+    - depguard
+
+  settings:
+    gocyclo:
+      min-complexity: 15
+    gocognit:
+      min-complexity: 20
+    gosec:
+      excludes:
+        - G304
+    depguard:
+      rules:
+        core-isolation:
+          files:
+            - "**/internal/core/**"
+          deny:
+            - pkg: "guard/internal/adapters"
+              desc: "internal/core must not depend on adapters"
+            - pkg: "guard/internal/hub"
+              desc: "internal/core must not depend on hub"
+            - pkg: "github.com/charmbracelet"
+              desc: "internal/core must not depend on TUI libraries"
+        i18n-isolation:
+          files:
+            - "**/internal/i18n/**"
+          deny:
+            - pkg: "guard/internal/adapters"
+              desc: "internal/i18n must not depend on adapters"
+            - pkg: "guard/internal/hub"
+              desc: "internal/i18n must not depend on hub"
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

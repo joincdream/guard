@@ -1,12 +1,7 @@
 package handoff
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"regexp"
-	"strings"
 	"time"
 )
 
@@ -18,19 +13,30 @@ const (
 	TypeVerify HandoffType = "verify" // Verification request (e.g. DEV -> TEST)
 	TypeFix    HandoffType = "fix"    // Defect fix request (e.g. TEST -> DEV)
 	TypeReview HandoffType = "review" // Design review or inquiry (e.g. DEV -> PLAN)
+	TypeReply  HandoffType = "reply"  // Formal reply or resolution back to parent node
 )
 
 // HandoffStatus represents the lifecycle state of a handoff ticket.
 type HandoffStatus string
 
 const (
+	// v2 8-state ticket lifecycle
+	StatusPendingApproval HandoffStatus = "pending_approval"
+	StatusQueued          HandoffStatus = "queued"
+	StatusDelivered       HandoffStatus = "delivered"
+	StatusInProgress      HandoffStatus = "in_progress"
+	StatusWaitingResponse HandoffStatus = "waiting_response"
+	StatusResolved        HandoffStatus = "resolved"
+	StatusRejected        HandoffStatus = "rejected"
+	StatusCancelled       HandoffStatus = "cancelled"
+
+	// v1 legacy status aliases (preserved for JSON migration & backward compatibility)
 	StatusPending  HandoffStatus = "pending"
 	StatusApproved HandoffStatus = "approved"
-	StatusRejected HandoffStatus = "rejected"
 	StatusAcked    HandoffStatus = "acked"
 )
 
-// Normalized mode values for HandoffNode.
+// Normalized built-in mode values for HandoffNode.
 const (
 	ModePlan = "plan"
 	ModeDev  = "dev"
@@ -38,14 +44,15 @@ const (
 	ModeAll  = "all"
 )
 
-var safeIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-// Sentinel errors returned by handoff validation and queue operations.
+// Sentinel errors returned by handoff validation, storage, and coordinator operations.
 var (
 	ErrNotFound          = errors.New("handoff item not found")
 	ErrInvalidItem       = errors.New("invalid handoff item")
 	ErrInvalidTransition = errors.New("invalid handoff status transition")
 	ErrInvalidSessionID  = errors.New("invalid session ID")
+	ErrParentNotActive   = errors.New("parent handoff is not in progress")
+	ErrBoardWriteFailed  = errors.New("append to handoff board failed")
+	ErrWatchTimeout      = errors.New("handoff watch timed out")
 )
 
 // HandoffNode identifies the sender or receiver of a handoff ticket.
@@ -54,226 +61,172 @@ type HandoffNode struct {
 	SessionID string `json:"session_id,omitempty"`
 }
 
-// HandoffItem is the canonical envelope persisted in the handoff queue.
+// StatusTransition records a single lifecycle state change in a ticket's audit timeline.
+type StatusTransition struct {
+	From      HandoffStatus `json:"from,omitempty"`
+	To        HandoffStatus `json:"to"`
+	Actor     string        `json:"actor"`
+	Note      string        `json:"note,omitempty"`
+	Timestamp time.Time     `json:"timestamp"`
+}
+
+// HandoffDetails holds structured, type-specific payload fields for a handoff ticket.
+type HandoffDetails struct {
+	// task
+	Goal               string   `json:"goal,omitempty"`
+	AcceptanceCriteria []string `json:"acceptance_criteria,omitempty"`
+	OutOfScope         []string `json:"out_of_scope,omitempty"`
+	// verify
+	ChangesSummary    string   `json:"changes_summary,omitempty"`
+	TestCommands      []string `json:"test_commands,omitempty"`
+	VerificationFocus []string `json:"verification_focus,omitempty"`
+	// fix
+	DefectID   string   `json:"defect_id,omitempty"`
+	Severity   string   `json:"severity,omitempty"` // critical|high|medium|low
+	ReproSteps []string `json:"repro_steps,omitempty"`
+	Expected   string   `json:"expected,omitempty"`
+	Actual     string   `json:"actual,omitempty"`
+	// review
+	Questions []string `json:"questions,omitempty"`
+	Options   []string `json:"options,omitempty"`
+}
+
+// HandoffResolution records the final outcome and artifacts when a ticket is resolved.
+type HandoffResolution struct {
+	Outcome               string    `json:"outcome"` // completed|answered|fixed|verified_pass|verified_fail|blocked
+	Summary               string    `json:"summary"`
+	Artifacts             []string  `json:"artifacts,omitempty"`
+	NextRecommendedAction string    `json:"next_recommended_action,omitempty"`
+	ResolvedBy            string    `json:"resolved_by,omitempty"`
+	ResolvedAt            time.Time `json:"resolved_at"`
+}
+
+// HandoffItem is the canonical ticket persisted in the handoff store.
 type HandoffItem struct {
-	ID           string        `json:"id"`
-	ParentID     string        `json:"parent_id,omitempty"`
-	Type         HandoffType   `json:"type"`
-	From         HandoffNode   `json:"from"`
-	To           HandoffNode   `json:"to"`
-	Summary      string        `json:"summary"`
-	References   []string      `json:"references,omitempty"`
-	Targets      []string      `json:"targets,omitempty"`
-	Payload      string        `json:"payload,omitempty"`
-	Status       HandoffStatus `json:"status"`
-	RejectReason string        `json:"reject_reason,omitempty"`
-	CreatedAt    time.Time     `json:"created_at"`
-	UpdatedAt    time.Time     `json:"updated_at"`
+	ID           string             `json:"id"`
+	RootID       string             `json:"root_id"`
+	ParentID     string             `json:"parent_id,omitempty"`
+	WaitingForID string             `json:"waiting_for_id,omitempty"`
+	BoardPath    string             `json:"board_path"`
+	Type         HandoffType        `json:"type"`
+	From         HandoffNode        `json:"from"`
+	To           HandoffNode        `json:"to"`
+	Summary      string             `json:"summary"`
+	Details      *HandoffDetails    `json:"details,omitempty"`
+	References   []string           `json:"references,omitempty"`
+	Targets      []string           `json:"targets,omitempty"`
+	Payload      string             `json:"payload,omitempty"`
+	Status       HandoffStatus      `json:"status"`
+	Resolution   *HandoffResolution `json:"resolution,omitempty"`
+	RejectReason string             `json:"reject_reason,omitempty"`
+	History      []StatusTransition `json:"history,omitempty"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
 }
 
-// ValidType reports whether t is a supported handoff type.
-func ValidType(t HandoffType) bool {
-	switch t {
-	case TypeTask, TypeVerify, TypeFix, TypeReview:
-		return true
-	default:
-		return false
-	}
+// ListFilter narrows results returned by Store.List and Coordinator.List.
+type ListFilter struct {
+	Status      HandoffStatus
+	RootID      string
+	ParentID    string
+	ToMode      string
+	ToSessionID string
+	OnlyActive  bool // pending_approval | queued | delivered | in_progress | waiting_response
 }
 
-// ValidStatus reports whether s is a supported handoff status.
-func ValidStatus(s HandoffStatus) bool {
-	switch s {
-	case StatusPending, StatusApproved, StatusRejected, StatusAcked:
-		return true
-	default:
-		return false
-	}
+// SendRequest is the input DTO for Coordinator.Send.
+type SendRequest struct {
+	ParentID   string
+	Type       HandoffType
+	From       HandoffNode
+	To         HandoffNode
+	Summary    string
+	Details    *HandoffDetails
+	References []string
+	Targets    []string
+	Payload    string
+	Actor      string
 }
 
-// ValidAgentMode reports whether m is a built-in supported agent session mode.
-func ValidAgentMode(m string) bool {
-	switch strings.ToLower(strings.TrimSpace(m)) {
-	case ModePlan, ModeDev, ModeTest, ModeAll:
-		return true
-	default:
-		return false
-	}
+// AskRequest is the input DTO for Coordinator.Ask.
+type AskRequest struct {
+	ParentID   string
+	From       HandoffNode
+	To         HandoffNode
+	Summary    string
+	Questions  []string
+	Options    []string
+	References []string
+	Actor      string
 }
 
-// IsKnownMode reports whether m matches a built-in agent mode or any mode in knownModes.
-func IsKnownMode(m string, knownModes []string) bool {
-	if ValidAgentMode(m) {
-		return true
-	}
-	trimmed := strings.TrimSpace(m)
-	if trimmed == "" {
-		return false
-	}
-	for _, km := range knownModes {
-		if strings.EqualFold(strings.TrimSpace(km), trimmed) {
-			return true
-		}
-	}
-	return false
+// ResolveRequest is the input DTO for Coordinator.Resolve.
+type ResolveRequest struct {
+	TicketID              string
+	Outcome               string
+	Summary               string
+	Artifacts             []string
+	NextRecommendedAction string
+	Actor                 string
 }
 
-// ValidSafeID reports whether id is a safe identifier without path traversal characters.
-func ValidSafeID(id string) bool {
-	if id == "" || id == "." || id == ".." || strings.Contains(id, "..") {
-		return false
-	}
-	return safeIDPattern.MatchString(id)
+// ReplyRequest is the input DTO for Coordinator.Reply.
+type ReplyRequest struct {
+	ResolveRequest
+	ForwardTo      *HandoffNode
+	ForwardType    HandoffType
+	ForwardTargets []string
+	ForwardDetails *HandoffDetails
 }
 
-// ParseTarget parses a CLI target string ("plan", "dev", "test", "all", or "<sessionId>").
-func ParseTarget(raw string) (HandoffNode, error) {
-	return ParseTargetWithModes(raw, nil)
+// ApproveResult describes the outcome of Coordinator.Approve.
+type ApproveResult struct {
+	Item        HandoffItem
+	SessionID   string
+	InboxPath   string
+	ScopeLocked bool
+	Buffered    bool // true when queued for offline mode buffering
 }
 
-// ParseTargetWithModes parses a CLI target string using built-in modes plus knownModes.
-func ParseTargetWithModes(raw string, knownModes []string) (HandoffNode, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return HandoffNode{}, fmt.Errorf("%w: target is required", ErrInvalidItem)
-	}
-
-	lower := strings.ToLower(trimmed)
-	if IsKnownMode(lower, knownModes) {
-		return HandoffNode{
-			Mode: lower,
-		}, nil
-	}
-
-	if !ValidSafeID(trimmed) {
-		return HandoffNode{}, fmt.Errorf("%w: invalid target session ID %q", ErrInvalidItem, trimmed)
-	}
-	return HandoffNode{
-		SessionID: trimmed,
-	}, nil
+// AskResult describes the atomic outcome of Coordinator.Ask.
+type AskResult struct {
+	Parent HandoffItem
+	Child  HandoffItem
 }
 
-// ValidateAsTarget checks that the node represents a valid routing destination.
-func (n HandoffNode) ValidateAsTarget() error {
-	return n.ValidateAsTargetWithModes(nil)
+// ReplyResult describes the outcome of Coordinator.Resolve or Coordinator.Reply.
+type ReplyResult struct {
+	Resolved    HandoffItem
+	WokenParent *HandoffItem
+	Forwarded   *HandoffItem
 }
 
-// ValidateAsTargetWithModes checks that the node represents a valid routing destination
-// against built-in modes and knownModes.
-func (n HandoffNode) ValidateAsTargetWithModes(knownModes []string) error {
-	mode := strings.ToLower(strings.TrimSpace(n.Mode))
-	if mode == "" && n.SessionID == "" {
-		return fmt.Errorf("%w: target must specify mode or session_id", ErrInvalidItem)
-	}
-	if mode != "" && !IsKnownMode(mode, knownModes) {
-		return fmt.Errorf("%w: unsupported target mode %q", ErrInvalidItem, n.Mode)
-	}
-	if n.SessionID != "" && !ValidSafeID(n.SessionID) {
-		return fmt.Errorf("%w: invalid target session_id %q", ErrInvalidItem, n.SessionID)
-	}
-	return nil
+// WatchOptions configures Watcher.Watch behavior.
+type WatchOptions struct {
+	SessionID    string
+	Mode         string
+	Timeout      time.Duration
+	PollInterval time.Duration // 0 uses default (300ms)
 }
 
-// ValidateAsSender checks that the sender node fields, if present, are well-formed.
-func (n HandoffNode) ValidateAsSender() error {
-	return n.ValidateAsSenderWithModes(nil)
+// BoardEntry represents a single append-only log entry written to a shared handoff board.
+type BoardEntry struct {
+	Ticket     HandoffItem
+	EventLabel string
+	Note       string
+	Timestamp  time.Time
 }
 
-// ValidateAsSenderWithModes checks that the sender node fields, if present, are well-formed
-// against built-in modes and knownModes.
-func (n HandoffNode) ValidateAsSenderWithModes(knownModes []string) error {
-	mode := strings.ToLower(strings.TrimSpace(n.Mode))
-	if mode != "" && !IsKnownMode(mode, knownModes) {
-		return fmt.Errorf("%w: unsupported sender mode %q", ErrInvalidItem, n.Mode)
-	}
-	if n.SessionID != "" && !ValidSafeID(n.SessionID) {
-		return fmt.Errorf("%w: invalid sender session_id %q", ErrInvalidItem, n.SessionID)
-	}
-	return nil
+// AutoApproveRule matches tickets eligible for opt-in automatic approval.
+type AutoApproveRule struct {
+	From string      `yaml:"from,omitempty"`
+	To   string      `yaml:"to,omitempty"`
+	Type HandoffType `yaml:"type,omitempty"`
 }
 
-// Validate verifies all invariants of a HandoffItem before persistence.
-func (item HandoffItem) Validate() error {
-	return item.ValidateWithModes(nil)
-}
-
-// ValidateWithModes verifies all invariants of a HandoffItem, allowing modes in knownModes.
-func (item HandoffItem) ValidateWithModes(knownModes []string) error {
-	if item.ID != "" && !ValidSafeID(item.ID) {
-		return fmt.Errorf("%w: invalid id %q", ErrInvalidItem, item.ID)
-	}
-	if item.ParentID != "" && !ValidSafeID(item.ParentID) {
-		return fmt.Errorf("%w: invalid parent_id %q", ErrInvalidItem, item.ParentID)
-	}
-	if !ValidType(item.Type) {
-		return fmt.Errorf("%w: unsupported type %q", ErrInvalidItem, item.Type)
-	}
-	if !ValidStatus(item.Status) {
-		return fmt.Errorf("%w: unsupported status %q", ErrInvalidItem, item.Status)
-	}
-	if err := item.From.ValidateAsSenderWithModes(knownModes); err != nil {
-		return err
-	}
-	if err := item.To.ValidateAsTargetWithModes(knownModes); err != nil {
-		return err
-	}
-
-	if strings.TrimSpace(item.Summary) == "" {
-		return fmt.Errorf("%w: summary is required", ErrInvalidItem)
-	}
-	for i, ref := range item.References {
-		if strings.TrimSpace(ref) == "" {
-			return fmt.Errorf("%w: references[%d] must not be empty", ErrInvalidItem, i)
-		}
-	}
-	for i, target := range item.Targets {
-		if strings.TrimSpace(target) == "" {
-			return fmt.Errorf("%w: targets[%d] must not be empty", ErrInvalidItem, i)
-		}
-	}
-	return nil
-}
-
-// ValidateStatusTransition enforces valid lifecycle state changes.
-func ValidateStatusTransition(from, to HandoffStatus) error {
-	if !ValidStatus(from) || !ValidStatus(to) {
-		return fmt.Errorf("%w: %q -> %q", ErrInvalidTransition, from, to)
-	}
-	switch from {
-	case StatusPending:
-		if to == StatusApproved || to == StatusRejected {
-			return nil
-		}
-	case StatusApproved:
-		if to == StatusAcked {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: cannot transition from %q to %q", ErrInvalidTransition, from, to)
-}
-
-// GenerateID creates a collision-resistant handoff ticket identifier (e.g. hnd-20261121-a1b2c3d4).
-func GenerateID(now time.Time) (string, error) {
-	var buf [4]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", fmt.Errorf("generate handoff id: %w", err)
-	}
-	return fmt.Sprintf("hnd-%s-%s", now.UTC().Format("20060102"), hex.EncodeToString(buf[:])), nil
-}
-
-// ShouldApplyScopeLock reports whether approving and delivering item to targetMode
-// should automatically bind AllowedWritePaths on the target session.
-func ShouldApplyScopeLock(item HandoffItem, targetMode string) bool {
-	if item.Type != TypeFix && item.Type != TypeTask {
-		return false
-	}
-	if len(item.Targets) == 0 {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(targetMode)) {
-	case ModeDev, ModeAll:
-		return true
-	default:
-		return false
-	}
+// TrustPolicy configures manual vs opt-in auto-approval behavior for Coordinator.
+type TrustPolicy struct {
+	DefaultApproval          string            `yaml:"default_approval,omitempty"` // "manual" (default) | "auto"
+	AutoApproveRules         []AutoApproveRule `yaml:"auto_approve_rules,omitempty"`
+	RequireManualIfScopeLock bool              `yaml:"require_manual_if_scope_lock,omitempty"`
 }

@@ -24,10 +24,16 @@ type Input struct {
 	CmdLower    string                 `json:"command_line"`
 }
 
+// InjectStep represents a single system message step injected into the agent turn.
+type InjectStep struct {
+	SystemMessage string `json:"systemMessage"`
+}
+
 // Output represents the JSON decision returned to Antigravity CLI via stdout.
 type Output struct {
-	Decision string `json:"decision"`
-	Reason   string `json:"reason,omitempty"`
+	Decision    string       `json:"decision"`
+	Reason      string       `json:"reason,omitempty"`
+	InjectSteps []InjectStep `json:"injectSteps,omitempty"`
 }
 
 // ExtractSessionID returns the first non-empty session identifier from the payload.

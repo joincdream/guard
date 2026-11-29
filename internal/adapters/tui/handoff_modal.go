@@ -114,7 +114,7 @@ func renderHandoffSummaryModal(m Model) string {
 
 	if len(item.Targets) > 0 {
 		lockNote := ""
-		if handoff.ShouldApplyScopeLock(*item, item.To.Mode) {
+		if handoff.ShouldApplyScopeLock(*item, item.To.Mode, nil) {
 			lockNote = " " + headerMetaStyle.Render(i18n.T("tui.handoff.scope_lock_hint"))
 		}
 		bodyLines = append(bodyLines, fmt.Sprintf("• %s: %s%s",
@@ -229,15 +229,21 @@ func renderHandoffQueuePanel(m Model, width int, panelHeight int) string {
 				summaryWidth = 12
 			}
 			summary := truncateText(it.Summary, summaryWidth)
+			prefix := "• "
 			parentTag := ""
 			if it.ParentID != "" {
+				prefix = "  └─ "
 				parentTag = " ↩" + session.ShortID(it.ParentID)
 			}
-			line := fmt.Sprintf("• %s %s %-14s %-9s %s%s",
+			if it.Status == handoff.StatusWaitingResponse && it.WaitingForID != "" {
+				parentTag += " ↳" + session.ShortID(it.WaitingForID)
+			}
+			line := fmt.Sprintf("%s%s %s %-14s %s %s%s",
+				prefix,
 				padRight(it.ID, 18),
 				renderHandoffTypeBadge(it.Type),
 				truncateText(route, 14),
-				string(it.Status),
+				renderHandoffStatusBadge(it.Status),
 				summary,
 				headerMetaStyle.Render(parentTag),
 			)

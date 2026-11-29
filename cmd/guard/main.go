@@ -21,6 +21,8 @@ import (
 type cliApp struct {
 	sessMgr       *session.Manager
 	handoffMgr    *handoff.Manager
+	handoffCoord  handoff.Coordinator
+	handoffStore  handoff.Store
 	workspaceRoot string
 	stdin         io.Reader
 	stdout        io.Writer
@@ -44,7 +46,7 @@ func main() {
 func (a *cliApp) run(args []string) int {
 	if len(args) == 0 {
 		if a.stdinPiped {
-			return a.runHook()
+			return a.runHook(nil)
 		}
 		a.printHelp()
 		return 0
@@ -60,7 +62,7 @@ func (a *cliApp) run(args []string) int {
 		return a.runDoctor(args[1:])
 
 	case "hook":
-		return a.runHook()
+		return a.runHook(args[1:])
 
 	case "handoff":
 		return a.runHandoff(args[1:])
@@ -144,9 +146,20 @@ func (a *cliApp) runModeCommand(mode string, rest []string) int {
 	return a.switchMode(mode)
 }
 
-func (a *cliApp) runHook() int {
+func (a *cliApp) runHook(args []string) int {
+	event := "PreToolUse"
+	for i := 0; i < len(args); i++ {
+		if (args[i] == "--event" || args[i] == "-event") && i+1 < len(args) {
+			event = args[i+1]
+			break
+		}
+		if strings.HasPrefix(args[i], "--event=") {
+			event = strings.TrimPrefix(args[i], "--event=")
+			break
+		}
+	}
 	h := hook.NewHandler(a.sessMgr, a.workspaceRoot, a.stdout, a.stderr)
-	if err := h.Handle(a.stdin); err != nil {
+	if err := h.HandleEvent(event, a.stdin); err != nil {
 		return 1
 	}
 	return 0

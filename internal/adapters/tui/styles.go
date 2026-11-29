@@ -130,7 +130,32 @@ func renderHandoffTypeBadge(t handoff.HandoffType) string {
 		return lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("[TASK  ]")
 	case handoff.TypeReview:
 		return lipgloss.NewStyle().Foreground(colorBlue).Bold(true).Render("[REVIEW]")
+	case handoff.TypeReply:
+		return lipgloss.NewStyle().Foreground(colorGreen).Bold(true).Render("[REPLY ]")
 	default:
 		return lipgloss.NewStyle().Foreground(colorWhite).Bold(true).Render("[" + strings.ToUpper(string(t)) + "]")
+	}
+}
+
+func renderHandoffStatusBadge(s handoff.HandoffStatus) string {
+	switch s {
+	case handoff.StatusPendingApproval, handoff.StatusPending:
+		return lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("[APPROVAL ]")
+	case handoff.StatusQueued:
+		return lipgloss.NewStyle().Foreground(colorGray).Render("[QUEUED   ]")
+	case handoff.StatusDelivered, handoff.StatusApproved:
+		return lipgloss.NewStyle().Foreground(colorCyan).Bold(true).Render("[DELIVERED]")
+	case handoff.StatusInProgress:
+		return lipgloss.NewStyle().Foreground(colorGreen).Bold(true).Render("[WORKING  ]")
+	case handoff.StatusWaitingResponse:
+		return lipgloss.NewStyle().Foreground(colorBlue).Bold(true).Render("[WAITING  ]")
+	case handoff.StatusResolved, handoff.StatusAcked:
+		return lipgloss.NewStyle().Foreground(colorDim).Render("[RESOLVED ]")
+	case handoff.StatusRejected:
+		return lipgloss.NewStyle().Foreground(colorRed).Render("[REJECTED ]")
+	case handoff.StatusCancelled:
+		return lipgloss.NewStyle().Foreground(colorDim).Render("[CANCELLED]")
+	default:
+		return lipgloss.NewStyle().Foreground(colorGray).Render("[" + strings.ToUpper(string(s)) + "]")
 	}
 }

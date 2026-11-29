@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -96,41 +97,64 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		}
 	}
 
-	// Claim any buffered approved handoffs targeting this mode and bind conditional Scope Lock.
+	// Claim any buffered approved/queued handoffs targeting this mode and bind conditional Scope Lock.
 	var (
 		inboxPath         string
 		deliveredHandoffs int
 		initialScopePaths []string
 	)
-	hMgr := l.handoffMgr
-	if hMgr == nil {
-		var hErr error
-		hMgr, hErr = handoff.NewManager("", l.sessionMgr.Dir())
-		if hErr != nil {
-			fmt.Fprintf(l.stderr, "⚠️  [Handoff] Manager init warning: %v\n", hErr)
-		}
-	}
-	if hMgr != nil {
+	knownModes := core.ExtractModes(polRes.Policy)
+	if l.handoffMgr != nil {
+		l.handoffMgr.SetKnownModes(knownModes)
 		var pathErr error
-		inboxPath, pathErr = hMgr.InboxPath(sessionID)
+		inboxPath, pathErr = l.handoffMgr.InboxPath(sessionID)
 		if pathErr != nil {
 			fmt.Fprintf(l.stderr, "⚠️  [Handoff] Inbox path warning: %v\n", pathErr)
 		}
 
-		claimed, claimErr := hMgr.ConsumePendingForMode(normalizedMode, sessionID)
+		claimed, claimErr := l.handoffMgr.ConsumePendingForMode(normalizedMode, sessionID)
 		if claimErr != nil {
 			fmt.Fprintf(l.stderr, "⚠️  [Handoff] Offline queue delivery warning: %v\n", claimErr)
 		} else if len(claimed) > 0 {
 			deliveredHandoffs = len(claimed)
 			seen := make(map[string]bool)
 			for _, it := range claimed {
-				if !handoff.ShouldApplyScopeLock(it, normalizedMode) {
+				if !handoff.ShouldApplyScopeLock(it, normalizedMode, nil) {
 					continue
 				}
 				for _, target := range it.Targets {
 					if !seen[target] {
 						seen[target] = true
 						initialScopePaths = append(initialScopePaths, target)
+					}
+				}
+			}
+		}
+	} else {
+		inboxPath = filepath.Join(l.sessionMgr.Dir(), sessionID+".inbox")
+		dbPath := filepath.Join(workspace, ".guard", "state.db")
+		boardDir := filepath.Join(workspace, ".guard", "board")
+		if store, sErr := handoff.NewSQLiteStore(dbPath); sErr == nil {
+			defer func() { _ = store.Close() }()
+			if board, bErr := handoff.NewMarkdownBoardWriter(boardDir); bErr == nil {
+				if coord, cErr := handoff.NewCoordinator(store, board, l.sessionMgr, workspace, knownModes, handoff.TrustPolicy{}); cErr == nil {
+					claimed, claimErr := coord.ConsumeQueuedForMode(context.Background(), normalizedMode, sessionID)
+					if claimErr != nil {
+						fmt.Fprintf(l.stderr, "⚠️  [Handoff] Offline queue delivery warning: %v\n", claimErr)
+					} else if len(claimed) > 0 {
+						deliveredHandoffs = len(claimed)
+						seen := make(map[string]bool)
+						for _, it := range claimed {
+							if !handoff.ShouldApplyScopeLock(it, normalizedMode, nil) {
+								continue
+							}
+							for _, target := range it.Targets {
+								if !seen[target] {
+									seen[target] = true
+									initialScopePaths = append(initialScopePaths, target)
+								}
+							}
+						}
 					}
 				}
 			}
@@ -171,20 +195,29 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 	}
 	cmd.Env = mergeEnv(os.Environ(), envOverrides)
 
+	// Pre-create session file before spawning the child process so fast child processes
+	// always observe the session file even under -race scheduling overhead.
+	sess := &session.Session{
+		ID:                sessionID,
+		Mode:              normalizedMode,
+		PID:               os.Getpid(),
+		Workspace:         workspace,
+		AllowedWritePaths: initialScopePaths,
+	}
+	if err := l.sessionMgr.Create(sess); err != nil {
+		fmt.Fprintf(l.stderr, "⚠️  [Session] Failed to persist session %s: %v\n", session.ShortID(sessionID), err)
+	}
+
 	if err := cmd.Start(); err != nil {
+		_ = l.sessionMgr.Delete(sessionID)
 		fmt.Fprint(l.stderr, i18n.T("launcher.err.start_failed", cmdArgs[0], err))
 		return 1
 	}
 
 	// Bind session file to the actual child process PID
-	if err := l.sessionMgr.Create(&session.Session{
-		ID:                sessionID,
-		Mode:              normalizedMode,
-		PID:               cmd.Process.Pid,
-		Workspace:         workspace,
-		AllowedWritePaths: initialScopePaths,
-	}); err != nil {
-		fmt.Fprintf(l.stderr, "⚠️  [Session] Failed to persist session %s: %v\n", session.ShortID(sessionID), err)
+	sess.PID = cmd.Process.Pid
+	if err := l.sessionMgr.Save(sess); err != nil {
+		fmt.Fprintf(l.stderr, "⚠️  [Session] Failed to update session PID %s: %v\n", session.ShortID(sessionID), err)
 	}
 	defer func() {
 		_ = l.sessionMgr.Delete(sessionID)

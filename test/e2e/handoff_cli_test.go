@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"guard/internal/hub/handoff"
+	"guard/internal/hub/session"
 )
 
 var (
@@ -64,6 +65,19 @@ func newIsolatedCLIEnv(t *testing.T) *cliEnv {
 		bin:  buildGuardBinary(t),
 		home: t.TempDir(),
 		ws:   t.TempDir(),
+	}
+}
+
+func (e *cliEnv) registerActiveSession(t *testing.T, id, mode string) {
+	t.Helper()
+	sessMgr := session.NewManager(filepath.Join(e.home, ".guard", "sessions"))
+	if err := sessMgr.Create(&session.Session{
+		ID:        id,
+		Mode:      mode,
+		PID:       os.Getpid(),
+		Workspace: e.ws,
+	}); err != nil {
+		t.Fatalf("Create session(%s, %s) failed: %v", id, mode, err)
 	}
 }
 
@@ -145,8 +159,8 @@ func TestHandoffCLI01_SendFlagsAndValidation(t *testing.T) {
 	if got.ID != id {
 		t.Errorf("ID mismatch: want %q, got %q", id, got.ID)
 	}
-	if got.Status != handoff.StatusPending {
-		t.Errorf("Status mismatch: want %q, got %q", handoff.StatusPending, got.Status)
+	if got.Status != handoff.StatusPendingApproval {
+		t.Errorf("Status mismatch: want %q, got %q", handoff.StatusPendingApproval, got.Status)
 	}
 	if got.Type != handoff.TypeFix {
 		t.Errorf("Type mismatch: want %q, got %q", handoff.TypeFix, got.Type)
@@ -186,6 +200,7 @@ func TestHandoffCLI01_SendFlagsAndValidation(t *testing.T) {
 // TC-CLI-02: guard handoff inbox 필터링 및 --all / --json 계약
 func TestHandoffCLI02_InboxFilteringAndJSON(t *testing.T) {
 	env := newIsolatedCLIEnv(t)
+	env.registerActiveSession(t, "sess-dev-cli02", "DEV")
 
 	sendTicket := func(to, summary string) string {
 		t.Helper()
@@ -238,7 +253,7 @@ func TestHandoffCLI02_InboxFilteringAndJSON(t *testing.T) {
 	for _, it := range active {
 		activeSet[it.ID] = it.Status
 	}
-	if activeSet[pendingDevID] != handoff.StatusPending || activeSet[approvedTestID] != handoff.StatusApproved {
+	if activeSet[pendingDevID] != handoff.StatusPendingApproval || activeSet[approvedTestID] != handoff.StatusQueued {
 		t.Fatalf("inbox --json unexpected items: %+v", activeSet)
 	}
 
@@ -258,6 +273,7 @@ func TestHandoffCLI02_InboxFilteringAndJSON(t *testing.T) {
 // TC-CLI-03: approve / reject / ack CLI 상태 전이 및 오류 종료 코드
 func TestHandoffCLI03_StatusTransitionsAndExitCodes(t *testing.T) {
 	env := newIsolatedCLIEnv(t)
+	env.registerActiveSession(t, "sess-dev-cli03", "DEV")
 
 	// 티켓 A: pending -> approve (0) -> ack (0) -> approve 중복 (1)
 	c, outA, errA := env.run("", nil, "handoff", "send", "--to", "dev", "-m", "티켓 A")
@@ -308,8 +324,8 @@ func TestHandoffCLI03_StatusTransitionsAndExitCodes(t *testing.T) {
 	for _, it := range all {
 		byID[it.ID] = it
 	}
-	if byID[idA].Status != handoff.StatusAcked {
-		t.Errorf("ticket A final status: want %q, got %q", handoff.StatusAcked, byID[idA].Status)
+	if byID[idA].Status != handoff.StatusResolved {
+		t.Errorf("ticket A final status: want %q, got %q", handoff.StatusResolved, byID[idA].Status)
 	}
 	if byID[idB].Status != handoff.StatusRejected || byID[idB].RejectReason != "스펙 변경" {
 		t.Errorf("ticket B final state mismatch: status=%q reason=%q", byID[idB].Status, byID[idB].RejectReason)

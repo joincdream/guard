@@ -1,0 +1,47 @@
+package handoff
+
+import "context"
+
+// Store defines the SQLite(WAL)-backed Control Plane storage contract for ticket state
+// and audit transition history. Concrete implementations must remain unexported.
+type Store interface {
+	Create(ctx context.Context, item HandoffItem, initTransition StatusTransition) (HandoffItem, error)
+	Get(ctx context.Context, id string) (*HandoffItem, error)
+	List(ctx context.Context, filter ListFilter) ([]HandoffItem, error)
+	ListThread(ctx context.Context, rootID string) ([]HandoffItem, error)
+	Transition(ctx context.Context, id string, to HandoffStatus, tr StatusTransition, mutate func(*HandoffItem) error) (*HandoffItem, error)
+	CreateChildAndWaitParent(ctx context.Context, parentID string, child HandoffItem, parentTr, childTr StatusTransition) (AskResult, error)
+	ResolveAndWakeParent(ctx context.Context, id string, res HandoffResolution, childTr, parentTr StatusTransition) (resolved HandoffItem, wokenParent *HandoffItem, err error)
+	ClaimQueuedForMode(ctx context.Context, mode, sessionID string, tr StatusTransition) ([]HandoffItem, error)
+	Close() error
+}
+
+// BoardWriter defines the append-only Markdown shared work-log board contract (Data Plane).
+// Concrete implementations must remain unexported.
+type BoardWriter interface {
+	BoardPath(rootID string) (string, error)
+	Append(entry BoardEntry) (string, error)
+}
+
+// Coordinator defines the Single Writer gateway contract that atomically synchronizes
+// State DB transitions, Append-Only Board logs, and Session/Scope Lock updates.
+// Concrete implementations must remain unexported.
+type Coordinator interface {
+	Send(ctx context.Context, req SendRequest) (HandoffItem, error)
+	Approve(ctx context.Context, id, actor string) (ApproveResult, error)
+	Reject(ctx context.Context, id, reason, actor string) (HandoffItem, error)
+	Cancel(ctx context.Context, id, reason, actor string) (HandoffItem, error)
+	Start(ctx context.Context, id, sessionID, actor string) (HandoffItem, error)
+	Ask(ctx context.Context, req AskRequest) (AskResult, error)
+	Resolve(ctx context.Context, req ResolveRequest) (ReplyResult, error)
+	Reply(ctx context.Context, req ReplyRequest) (ReplyResult, error)
+	ConsumeQueuedForMode(ctx context.Context, mode, sessionID string) ([]HandoffItem, error)
+	Get(ctx context.Context, id string) (*HandoffItem, error)
+	List(ctx context.Context, filter ListFilter) ([]HandoffItem, error)
+}
+
+// Watcher defines the Reactive Wakeup listener contract for delivered tickets.
+// Concrete implementations must remain unexported.
+type Watcher interface {
+	Watch(ctx context.Context, opts WatchOptions) (HandoffItem, string, error)
+}

@@ -1,14 +1,17 @@
 package hook
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"guard/internal/core"
+	"guard/internal/hub/handoff"
 	"guard/internal/hub/policy"
 	"guard/internal/hub/session"
 )
@@ -38,6 +41,108 @@ func NewHandler(sessionMgr *session.Manager, workspaceRoot string, stdout, stder
 		stdout:        stdout,
 		stderr:        stderr,
 	}
+}
+
+// HandleEvent dispatches Antigravity hook lifecycle events.
+// "PreToolUse" (default) preserves the low-latency policy evaluation hot path without touching SQLite.
+// "SessionStart" and "PreInvocation" inspect delivered handoff tickets and return injectSteps.
+func (h *Handler) HandleEvent(event string, r io.Reader) error {
+	ev := strings.TrimSpace(event)
+	if ev == "" || strings.EqualFold(ev, "PreToolUse") {
+		return h.Handle(r)
+	}
+	if strings.EqualFold(ev, "SessionStart") || strings.EqualFold(ev, "PreInvocation") {
+		return h.handleHandoffInjection(ev, r)
+	}
+	return h.writeDecision(Output{Decision: "allow"})
+}
+
+func (h *Handler) handleHandoffInjection(event string, r io.Reader) error {
+	var input Input
+	if r != nil {
+		if raw, err := io.ReadAll(r); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			_ = json.Unmarshal(raw, &input)
+		}
+	}
+
+	effectiveWorkspace := h.workspaceRoot
+	if payloadCWD := input.ExtractCWD(); payloadCWD != "" {
+		effectiveWorkspace = payloadCWD
+	}
+
+	sessionID, _, hasSession := h.resolveSessionAndMode(&input, effectiveWorkspace)
+	if !hasSession || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(effectiveWorkspace) == "" {
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+
+	sess, err := h.sessionMgr.Get(sessionID)
+	if err != nil || sess == nil {
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+
+	dbPath := filepath.Join(effectiveWorkspace, ".guard", "state.db")
+	if _, statErr := os.Stat(dbPath); statErr != nil {
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+
+	store, err := handoff.NewSQLiteStore(dbPath)
+	if err != nil {
+		h.debugf("open handoff store failed: %v", err)
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+	defer func() { _ = store.Close() }()
+
+	board, err := handoff.NewMarkdownBoardWriter(filepath.Join(effectiveWorkspace, ".guard", "board"))
+	if err != nil {
+		h.debugf("open handoff board failed: %v", err)
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+
+	polRes := policy.LoadDetailed(effectiveWorkspace)
+	coord, err := handoff.NewCoordinator(store, board, h.sessionMgr, effectiveWorkspace, core.ExtractModes(polRes.Policy), handoff.TrustPolicy{})
+	if err != nil {
+		h.debugf("init handoff coordinator failed: %v", err)
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+
+	ctx := context.Background()
+	items, err := coord.List(ctx, handoff.ListFilter{
+		Status:      handoff.StatusDelivered,
+		ToSessionID: sessionID,
+	})
+	if err != nil || len(items) == 0 {
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+
+	deliveredSet := make(map[string]bool, len(sess.DeliveredHandoffIDs))
+	for _, id := range sess.DeliveredHandoffIDs {
+		deliveredSet[id] = true
+	}
+
+	var steps []InjectStep
+	for _, it := range items {
+		if deliveredSet[it.ID] {
+			continue
+		}
+		started, startErr := coord.Start(ctx, it.ID, sessionID, "hook("+event+")")
+		if startErr != nil {
+			h.debugf("start handoff %s failed: %v", it.ID, startErr)
+			continue
+		}
+		scopeLocked := handoff.ShouldApplyScopeLock(started, started.To.Mode, nil)
+		env, envErr := handoff.FormatEnvelope(started, scopeLocked)
+		if envErr != nil {
+			h.debugf("format envelope %s failed: %v", it.ID, envErr)
+			continue
+		}
+		steps = append(steps, InjectStep{SystemMessage: env})
+		_, _ = h.sessionMgr.MarkHandoffDelivered(sessionID, it.ID)
+	}
+
+	return h.writeDecision(Output{
+		Decision:    "allow",
+		InjectSteps: steps,
+	})
 }
 
 // Handle reads a PreToolUse JSON payload from r, evaluates guardrail policy, records the event,

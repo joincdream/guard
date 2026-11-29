@@ -132,7 +132,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			}
 
 			// ShouldApplyScopeLock 직접 검증
-			if got := handoff.ShouldApplyScopeLock(item, tc.sessionMode); got != tc.wantScopeLocked {
+			if got := handoff.ShouldApplyScopeLock(item, tc.sessionMode, nil); got != tc.wantScopeLocked {
 				t.Errorf("ShouldApplyScopeLock(mode=%s): want %v, got %v", tc.sessionMode, tc.wantScopeLocked, got)
 			}
 

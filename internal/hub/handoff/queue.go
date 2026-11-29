@@ -15,14 +15,6 @@ import (
 // Active tickets (pending/approved) are never evicted during compaction.
 const DefaultMaxQueueItems = 200
 
-// ListFilter narrows results returned by Manager.List.
-type ListFilter struct {
-	Status      HandoffStatus
-	ToMode      string
-	ToSessionID string
-	OnlyActive  bool // Matches pending or approved tickets
-}
-
 // Manager provides concurrency-safe file storage for the handoff queue and session inboxes.
 type Manager struct {
 	handoffDir string
@@ -401,7 +393,7 @@ func (m *Manager) DeliverToInbox(sessionID string, item HandoffItem, scopeLocked
 // assigns them to sessionID, and delivers them to the session's inbox.
 func (m *Manager) ConsumePendingForMode(mode, sessionID string) ([]HandoffItem, error) {
 	normMode := strings.ToLower(strings.TrimSpace(mode))
-	if !ValidAgentMode(normMode) {
+	if !IsKnownMode(normMode, m.knownModes) {
 		return nil, fmt.Errorf("%w: unsupported mode %q", ErrInvalidItem, mode)
 	}
 	if !ValidSafeID(sessionID) {
@@ -419,7 +411,7 @@ func (m *Manager) ConsumePendingForMode(mode, sessionID string) ([]HandoffItem, 
 		modified := false
 		for i := range items {
 			it := items[i]
-			if it.Status != StatusApproved {
+			if it.Status != StatusApproved && it.Status != StatusQueued {
 				continue
 			}
 			if it.To.SessionID != "" {
@@ -431,7 +423,7 @@ func (m *Manager) ConsumePendingForMode(mode, sessionID string) ([]HandoffItem, 
 
 			it.To.SessionID = sessionID
 			it.UpdatedAt = now
-			scopeLocked := ShouldApplyScopeLock(it, normMode)
+			scopeLocked := ShouldApplyScopeLock(it, normMode, nil)
 			if _, err := m.DeliverToInbox(sessionID, it, scopeLocked); err != nil {
 				return fmt.Errorf("deliver buffered handoff %s: %w", it.ID, err)
 			}

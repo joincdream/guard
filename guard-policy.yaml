@@ -30,7 +30,17 @@ rules:
       - "**/000/**"
     message: "[POLICY VIOLATION] DEV 모드에서는 테스트 파일(*_test.go 등)을 생성하거나 수정할 수 없습니다. 프로덕션 코드만 작성하고 테스트 작성·수정은 TEST 모드로 핸드오프하십시오."
 
-  # 1-2. DEV 모드 (Cleanroom): 테스트 명령어 실행 차단 (출력 기반 땜빵 코드 방지)
+  # 1-2. DEV 모드 (Contract-First): PLAN 소유 계약 파일 쓰기/수정 차단
+  - name: "guard-contract-files-write"
+    mode: "DEV"
+    type: "write"
+    patterns:
+      - "**/model.go"
+      - "**/contract.go"
+      - "**/contract_check_test.go"
+    message: "[CONTRACT LOCK] 이 파일은 PLAN 소유 계약 파일이므로 DEV 모드에서 수정할 수 없습니다. 유사 struct·래퍼를 구현 파일에 새로 만들어 우회하지 마시고, 계약에 부족한 항목이 있다면 즉시 구현을 중단하고 `guard handoff send --to plan --type review`로 PLAN에 계약 변경을 요청하십시오."
+
+  # 1-3. DEV 모드 (Cleanroom): 테스트 명령어 실행 차단 (출력 기반 땜빵 코드 방지)
   - name: "guard-test-command-exec"
     mode: "DEV"
     type: "command"
@@ -39,16 +49,18 @@ rules:
       - "make test*"
     message: "[POLICY VIOLATION] DEV 모드에서는 테스트 명령어(go test, make test 등)를 직접 실행할 수 없습니다. 컴파일 및 정적 검증(go build, go vet)만 수행하고, 테스트 검증은 TEST 모드로 핸드오프하십시오."
 
-  # 2. PLAN 모드: 프로덕션 소스 코드 임의 수정 차단
+  # 2. PLAN 모드: 계약 파일 외 프로덕션 구현 코드 수정 차단
   - name: "guard-source-code-write"
     mode: "PLAN"
     type: "write"
     patterns:
-      - "src/internal/**"
-      - "src/cmd/**"
-      - "src/web/**"
-      - "src/docker/**"
-    message: "[POLICY VIOLATION] 설계(PLAN) 모드에서는 소스 코드 및 인프라 파일(src/internal, src/cmd, src/web, src/docker)을 수정할 수 없습니다. 작업 계획서 및 문서 파일만 작성하십시오."
+      - "internal/**/*.go"
+      - "cmd/**/*.go"
+    exclude_patterns:
+      - "**/model.go"
+      - "**/contract.go"
+      - "**/contract_check_test.go"
+    message: "[POLICY VIOLATION] 설계(PLAN) 모드에서는 계약 파일(model.go, contract.go, contract_check_test.go) 외의 구현 소스 코드를 수정할 수 없습니다. 문서 및 계약 파일만 작성하십시오."
 
   # 3. TEST 모드: doc/, test/ 디렉토리 및 테스트 파일(*_test.go) 외 모든 파일 접근(읽기/쓰기) 차단
   - name: "guard-test-mode-read"

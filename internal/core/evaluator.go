@@ -83,10 +83,25 @@ type Rule struct {
 	Message         string   `yaml:"message"`
 }
 
+// HandoffAutoApproveRule defines an opt-in auto-approval match rule in guard-policy.yaml.
+type HandoffAutoApproveRule struct {
+	From string `yaml:"from,omitempty"`
+	To   string `yaml:"to,omitempty"`
+	Type string `yaml:"type,omitempty"`
+}
+
+// HandoffPolicy defines optional handoff trust settings in guard-policy.yaml.
+type HandoffPolicy struct {
+	DefaultApproval          string                   `yaml:"default_approval,omitempty"`
+	AutoApproveRules         []HandoffAutoApproveRule `yaml:"auto_approve_rules,omitempty"`
+	RequireManualIfScopeLock *bool                    `yaml:"require_manual_if_scope_lock,omitempty"`
+}
+
 // Policy defines the root policy ruleset.
 type Policy struct {
-	Version string `yaml:"version"`
-	Rules   []Rule `yaml:"rules"`
+	Version string        `yaml:"version"`
+	Rules   []Rule        `yaml:"rules"`
+	Handoff HandoffPolicy `yaml:"handoff,omitempty"`
 }
 
 // EvalRequest encapsulates all inputs required to evaluate a single tool invocation.

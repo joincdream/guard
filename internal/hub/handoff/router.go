@@ -8,15 +8,6 @@ import (
 	"guard/internal/hub/session"
 )
 
-// ApproveResult describes the outcome of approving and routing a handoff ticket.
-type ApproveResult struct {
-	Item        HandoffItem
-	SessionID   string
-	InboxPath   string
-	ScopeLocked bool
-	Buffered    bool
-}
-
 // ApproveAndRoute transitions a pending handoff ticket to approved and routes it:
 //   - If a target session is active (matched by explicit SessionID or by Mode+workspace),
 //     it binds conditional Scope Lock (when applicable), delivers the Markdown Envelope
@@ -87,7 +78,7 @@ func ApproveAndRoute(handoffMgr *Manager, sessMgr *session.Manager, workspaceRoo
 		}
 
 		// Active session resolved: apply conditional Scope Lock and deliver to inbox.
-		scopeLocked := ShouldApplyScopeLock(it, targetSess.Mode)
+		scopeLocked := ShouldApplyScopeLock(it, targetSess.Mode, nil)
 		if scopeLocked {
 			if _, err := sessMgr.UpdateScope(targetSess.ID, it.Targets); err != nil {
 				return fmt.Errorf("apply scope lock to session %s: %w", targetSess.ID, err)

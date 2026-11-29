@@ -368,6 +368,59 @@ func (m *Manager) UpdateScope(id string, paths []string) (*Session, error) {
 	return updated, err
 }
 
+// MarkHandoffDelivered records handoffID in the session's DeliveredHandoffIDs list (idempotent)
+// under an exclusive file lock to prevent duplicate hook injections.
+func (m *Manager) MarkHandoffDelivered(sessionID, handoffID string) (*Session, error) {
+	hid := strings.TrimSpace(handoffID)
+	if hid == "" {
+		return nil, errors.New("handoff ID is required")
+	}
+
+	var updated *Session
+	err := m.withSessionLock(sessionID, func() error {
+		sess, err := m.Get(sessionID)
+		if err != nil {
+			return err
+		}
+		for _, existing := range sess.DeliveredHandoffIDs {
+			if existing == hid {
+				updated = sess
+				return nil
+			}
+		}
+		sess.DeliveredHandoffIDs = append(sess.DeliveredHandoffIDs, hid)
+		sess.UpdatedAt = time.Now()
+		if err := m.Save(sess); err != nil {
+			return err
+		}
+		updated = sess
+		return nil
+	})
+	return updated, err
+}
+
+// SetActiveHandoff updates ActiveHandoffID for an existing session under an exclusive file lock.
+// Passing an empty handoffID clears ActiveHandoffID.
+func (m *Manager) SetActiveHandoff(sessionID, handoffID string) (*Session, error) {
+	hid := strings.TrimSpace(handoffID)
+
+	var updated *Session
+	err := m.withSessionLock(sessionID, func() error {
+		sess, err := m.Get(sessionID)
+		if err != nil {
+			return err
+		}
+		sess.ActiveHandoffID = hid
+		sess.UpdatedAt = time.Now()
+		if err := m.Save(sess); err != nil {
+			return err
+		}
+		updated = sess
+		return nil
+	})
+	return updated, err
+}
+
 // FindActiveByMode returns the most recently updated live session matching mode and workspace.
 // If workspace is non-empty, only sessions matching that cleaned workspace path are considered.
 // Returns ErrNoActiveSession if no matching live session exists.

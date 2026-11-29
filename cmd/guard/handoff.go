@@ -1,11 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"guard/internal/core"
 	"guard/internal/hub/handoff"
@@ -35,6 +42,29 @@ func (a *cliApp) knownModes() []string {
 	return core.ExtractModes(polRes.Policy)
 }
 
+func (a *cliApp) loadTrustPolicy() handoff.TrustPolicy {
+	polRes := policy.LoadDetailed(a.workspaceRoot)
+	if polRes.Source == "" || polRes.Source == "builtin" {
+		return handoff.TrustPolicy{RequireManualIfScopeLock: true}
+	}
+	data, err := os.ReadFile(polRes.Source)
+	if err != nil {
+		return handoff.TrustPolicy{RequireManualIfScopeLock: true}
+	}
+	var raw struct {
+		Handoff *handoff.TrustPolicy `yaml:"handoff"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err != nil || raw.Handoff == nil {
+		return handoff.TrustPolicy{RequireManualIfScopeLock: true}
+	}
+	tp := *raw.Handoff
+	// Check if require_manual_if_scope_lock was explicitly omitted -> default true
+	if !strings.Contains(string(data), "require_manual_if_scope_lock") {
+		tp.RequireManualIfScopeLock = true
+	}
+	return tp
+}
+
 func (a *cliApp) ensureHandoffManager() (*handoff.Manager, error) {
 	if a.handoffMgr != nil {
 		return a.handoffMgr, nil
@@ -48,6 +78,37 @@ func (a *cliApp) ensureHandoffManager() (*handoff.Manager, error) {
 	return mgr, nil
 }
 
+func (a *cliApp) openHandoffCoordinator() (handoff.Coordinator, func(), error) {
+	if a.handoffCoord != nil {
+		return a.handoffCoord, func() {}, nil
+	}
+	dbPath := filepath.Join(a.workspaceRoot, ".guard", "state.db")
+	boardDir := filepath.Join(a.workspaceRoot, ".guard", "board")
+
+	store, err := handoff.NewSQLiteStore(dbPath)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	board, err := handoff.NewMarkdownBoardWriter(boardDir)
+	if err != nil {
+		_ = store.Close()
+		return nil, func() {}, err
+	}
+
+	// Best-effort one-time legacy queue.json migration when state.db is empty (FR-10).
+	if legacyDir, err := handoff.DefaultHandoffDir(); err == nil {
+		legacyPath := filepath.Join(legacyDir, "queue.json")
+		_, _ = handoff.MigrateLegacyQueue(context.Background(), legacyPath, store, board)
+	}
+
+	coord, err := handoff.NewCoordinator(store, board, a.sessMgr, a.workspaceRoot, a.knownModes(), a.loadTrustPolicy())
+	if err != nil {
+		_ = store.Close()
+		return nil, func() {}, err
+	}
+	return coord, func() { _ = store.Close() }, nil
+}
+
 func (a *cliApp) runHandoff(args []string) int {
 	if len(args) == 0 {
 		a.printHandoffHelp()
@@ -58,14 +119,28 @@ func (a *cliApp) runHandoff(args []string) int {
 	switch sub {
 	case "send":
 		return a.runHandoffSend(args[1:])
-	case "inbox":
-		return a.runHandoffInbox(args[1:])
+	case "start":
+		return a.runHandoffStart(args[1:])
+	case "ask":
+		return a.runHandoffAsk(args[1:])
+	case "reply":
+		return a.runHandoffReply(args[1:])
+	case "resolve":
+		return a.runHandoffResolve(args[1:])
+	case "ack":
+		return a.runHandoffAck(args[1:])
+	case "cancel":
+		return a.runHandoffCancel(args[1:])
 	case "approve":
 		return a.runHandoffApprove(args[1:])
 	case "reject":
 		return a.runHandoffReject(args[1:])
-	case "ack":
-		return a.runHandoffAck(args[1:])
+	case "inbox":
+		return a.runHandoffInbox(args[1:])
+	case "show":
+		return a.runHandoffShow(args[1:])
+	case "watch":
+		return a.runHandoffWatch(args[1:])
 	case "help", "-h", "--help":
 		a.printHandoffHelp()
 		return 0
@@ -81,34 +156,56 @@ func (a *cliApp) runHandoffSend(args []string) int {
 	fs.SetOutput(a.stderr)
 
 	var (
-		toRaw    string
-		typeRaw  string
-		parentID string
-		summary  string
-		payload  string
-		refs     multiStringFlag
-		targets  multiStringFlag
+		toRaw          string
+		typeRaw        string
+		parentID       string
+		summary        string
+		payload        string
+		goal           string
+		defectID       string
+		severity       string
+		targetsFromGit bool
+		refs           multiStringFlag
+		targets        multiStringFlag
+		criteria       multiStringFlag
+		testCmds       multiStringFlag
+		questions      multiStringFlag
 	)
 
-	fs.StringVar(&toRaw, "to", "", "Target mode (plan|dev|test|all) or session ID")
-	fs.StringVar(&typeRaw, "type", string(handoff.TypeTask), "Handoff type (task|verify|fix|review)")
+	fs.StringVar(&toRaw, "to", "", "Target mode or session ID")
+	fs.StringVar(&typeRaw, "type", string(handoff.TypeTask), "Handoff type (task|verify|fix|review|reply)")
 	fs.StringVar(&parentID, "parent", "", "Parent handoff ID for thread tracking")
 	fs.StringVar(&summary, "m", "", "Short summary message (required)")
 	fs.StringVar(&summary, "summary", "", "Short summary message (required)")
 	fs.StringVar(&payload, "payload", "", "Optional inline instructions")
+	fs.StringVar(&goal, "goal", "", "Goal for task ticket")
+	fs.StringVar(&defectID, "defect", "", "Defect ID for fix ticket")
+	fs.StringVar(&severity, "severity", "", "Severity (critical|high|medium|low) for fix ticket")
+	fs.BoolVar(&targetsFromGit, "targets-from-git", false, "Auto-populate targets from git diff --name-only")
 	fs.Var(&refs, "ref", "Reference document path (repeatable or comma-separated)")
 	fs.Var(&targets, "targets", "Target file/glob path (repeatable or comma-separated)")
+	fs.Var(&criteria, "criteria", "Acceptance criteria (repeatable)")
+	fs.Var(&testCmds, "test-cmd", "Test command for verify ticket (repeatable)")
+	fs.Var(&questions, "question", "Question for review ticket (repeatable)")
 
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 
-	// Allow positional arguments as additional reference paths if provided.
 	for _, pos := range fs.Args() {
 		trimmed := strings.TrimSpace(pos)
 		if trimmed != "" {
 			refs = append(refs, trimmed)
 		}
+	}
+
+	if targetsFromGit {
+		gitTargets, err := gitModifiedFiles(a.workspaceRoot)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "error: collect targets from git: %v\n", err)
+			return 1
+		}
+		targets = append(targets, gitTargets...)
 	}
 
 	knownModes := a.knownModes()
@@ -118,36 +215,318 @@ func (a *cliApp) runHandoffSend(args []string) int {
 		return 1
 	}
 
-	mgr, err := a.ensureHandoffManager()
-	if err != nil {
-		fmt.Fprintf(a.stderr, "error: initialize handoff manager: %v\n", err)
-		return 1
+	var details *handoff.HandoffDetails
+	if goal != "" || len(criteria) > 0 || len(testCmds) > 0 || defectID != "" || severity != "" || len(questions) > 0 {
+		details = &handoff.HandoffDetails{
+			Goal:               strings.TrimSpace(goal),
+			AcceptanceCriteria: []string(criteria),
+			TestCommands:       []string(testCmds),
+			DefectID:           strings.TrimSpace(defectID),
+			Severity:           strings.TrimSpace(severity),
+			Questions:          []string(questions),
+		}
 	}
 
 	fromNode := a.resolveSenderNode(knownModes)
-	item := handoff.HandoffItem{
+
+	// Legacy injected v1 Manager path (for backward-compatible tests)
+	if a.handoffMgr != nil {
+		item := handoff.HandoffItem{
+			ParentID:   strings.TrimSpace(parentID),
+			Type:       handoff.HandoffType(strings.ToLower(strings.TrimSpace(typeRaw))),
+			From:       fromNode,
+			To:         toNode,
+			Summary:    strings.TrimSpace(summary),
+			Details:    details,
+			References: []string(refs),
+			Targets:    []string(targets),
+			Payload:    strings.TrimSpace(payload),
+		}
+		enqueued, err := a.handoffMgr.Enqueue(item)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "error: enqueue handoff: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(a.stdout, "Handoff queued: %s [%s] -> %s (%s)\n",
+			enqueued.ID, strings.ToUpper(string(enqueued.Type)), formatHandoffNode(enqueued.To), enqueued.Summary)
+		return 0
+	}
+
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	created, err := coord.Send(context.Background(), handoff.SendRequest{
 		ParentID:   strings.TrimSpace(parentID),
 		Type:       handoff.HandoffType(strings.ToLower(strings.TrimSpace(typeRaw))),
 		From:       fromNode,
 		To:         toNode,
 		Summary:    strings.TrimSpace(summary),
+		Details:    details,
 		References: []string(refs),
 		Targets:    []string(targets),
 		Payload:    strings.TrimSpace(payload),
-	}
-
-	enqueued, err := mgr.Enqueue(item)
+	})
 	if err != nil {
-		fmt.Fprintf(a.stderr, "error: enqueue handoff: %v\n", err)
+		fmt.Fprintf(a.stderr, "error: send handoff: %v\n", err)
 		return 1
 	}
 
-	fmt.Fprintf(a.stdout, "Handoff queued: %s [%s] -> %s (%s)\n",
-		enqueued.ID,
-		strings.ToUpper(string(enqueued.Type)),
-		formatHandoffNode(enqueued.To),
-		enqueued.Summary,
+	fmt.Fprintf(a.stdout, "Handoff queued: %s [%s] -> %s (%s) [status=%s]\n",
+		created.ID,
+		strings.ToUpper(string(created.Type)),
+		formatHandoffNode(created.To),
+		created.Summary,
+		created.Status,
 	)
+	return 0
+}
+
+func (a *cliApp) runHandoffStart(args []string) int {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff start <id>")
+		return 1
+	}
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	sender := a.resolveSenderNode(a.knownModes())
+	started, err := coord.Start(context.Background(), strings.TrimSpace(args[0]), sender.SessionID, formatHandoffNode(sender))
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: start handoff: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(a.stdout, "Handoff started: %s [status=%s]\n", started.ID, started.Status)
+	return 0
+}
+
+func (a *cliApp) runHandoffAsk(args []string) int {
+	fs := flag.NewFlagSet("handoff ask", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var (
+		toRaw     string
+		summary   string
+		questions multiStringFlag
+		options   multiStringFlag
+		refs      multiStringFlag
+	)
+	fs.StringVar(&toRaw, "to", "", "Target mode or session ID (required)")
+	fs.StringVar(&summary, "m", "", "Inquiry summary (required)")
+	fs.StringVar(&summary, "summary", "", "Inquiry summary (required)")
+	fs.Var(&questions, "question", "Question text (repeatable)")
+	fs.Var(&questions, "q", "Question text (repeatable)")
+	fs.Var(&options, "option", "Option text (repeatable)")
+	fs.Var(&refs, "ref", "Reference document path (repeatable)")
+
+	if err := fs.Parse(reorderPositionalFirst(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff ask <parent-id> --to <mode|sessionId> -m \"<summary>\" [--question \"...\"]")
+		return 1
+	}
+
+	knownModes := a.knownModes()
+	toNode, err := handoff.ParseTargetWithModes(toRaw, knownModes)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: %v\n", err)
+		return 1
+	}
+
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	fromNode := a.resolveSenderNode(knownModes)
+	res, err := coord.Ask(context.Background(), handoff.AskRequest{
+		ParentID:   strings.TrimSpace(fs.Arg(0)),
+		From:       fromNode,
+		To:         toNode,
+		Summary:    strings.TrimSpace(summary),
+		Questions:  []string(questions),
+		Options:    []string(options),
+		References: []string(refs),
+		Actor:      formatHandoffNode(fromNode),
+	})
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: ask handoff: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(a.stdout, "Handoff ask created: %s (parent %s -> %s)\n",
+		res.Child.ID, res.Parent.ID, res.Parent.Status)
+	return 0
+}
+
+func (a *cliApp) runHandoffResolve(args []string) int {
+	fs := flag.NewFlagSet("handoff resolve", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var (
+		outcome   string
+		summary   string
+		nextAct   string
+		artifacts multiStringFlag
+	)
+	fs.StringVar(&outcome, "outcome", "completed", "Outcome (completed|answered|fixed|verified_pass|verified_fail|blocked)")
+	fs.StringVar(&summary, "m", "", "Resolution summary")
+	fs.StringVar(&summary, "summary", "", "Resolution summary")
+	fs.StringVar(&nextAct, "next", "", "Next recommended action")
+	fs.Var(&artifacts, "ref", "Artifact/reference path (repeatable)")
+
+	if err := fs.Parse(reorderPositionalFirst(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff resolve <id> [--outcome <outcome>] [-m \"<summary>\"] [--ref <file>...]")
+		return 1
+	}
+
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	sender := a.resolveSenderNode(a.knownModes())
+	res, err := coord.Resolve(context.Background(), handoff.ResolveRequest{
+		TicketID:              strings.TrimSpace(fs.Arg(0)),
+		Outcome:               strings.TrimSpace(outcome),
+		Summary:               strings.TrimSpace(summary),
+		Artifacts:             []string(artifacts),
+		NextRecommendedAction: strings.TrimSpace(nextAct),
+		Actor:                 formatHandoffNode(sender),
+	})
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: resolve handoff: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(a.stdout, "Handoff resolved: %s [outcome=%s]\n", res.Resolved.ID, outcome)
+	if res.WokenParent != nil {
+		fmt.Fprintf(a.stdout, "Parent ticket woken: %s [status=%s]\n", res.WokenParent.ID, res.WokenParent.Status)
+	}
+	return 0
+}
+
+func (a *cliApp) runHandoffReply(args []string) int {
+	fs := flag.NewFlagSet("handoff reply", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var (
+		outcome        string
+		summary        string
+		nextAct        string
+		forwardToRaw   string
+		forwardTypeRaw string
+		artifacts      multiStringFlag
+		forwardTargets multiStringFlag
+	)
+	fs.StringVar(&outcome, "outcome", "answered", "Outcome (completed|answered|fixed|verified_pass|verified_fail|blocked)")
+	fs.StringVar(&summary, "m", "", "Reply summary")
+	fs.StringVar(&summary, "summary", "", "Reply summary")
+	fs.StringVar(&nextAct, "next", "", "Next recommended action")
+	fs.StringVar(&forwardToRaw, "forward-to", "", "Optional target mode/session to forward next ticket")
+	fs.StringVar(&forwardToRaw, "to", "", "Alias for --forward-to")
+	fs.StringVar(&forwardTypeRaw, "type", string(handoff.TypeVerify), "Forward ticket type")
+	fs.Var(&artifacts, "ref", "Artifact/reference path (repeatable)")
+	fs.Var(&forwardTargets, "targets", "Target paths for forwarded ticket (repeatable)")
+
+	if err := fs.Parse(reorderPositionalFirst(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff reply <id> [--outcome <outcome>] -m \"<summary>\" [--forward-to <mode> --type <type>]")
+		return 1
+	}
+
+	knownModes := a.knownModes()
+	var forwardNode *handoff.HandoffNode
+	if strings.TrimSpace(forwardToRaw) != "" {
+		n, err := handoff.ParseTargetWithModes(forwardToRaw, knownModes)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "error: %v\n", err)
+			return 1
+		}
+		forwardNode = &n
+	}
+
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	sender := a.resolveSenderNode(knownModes)
+	res, err := coord.Reply(context.Background(), handoff.ReplyRequest{
+		ResolveRequest: handoff.ResolveRequest{
+			TicketID:              strings.TrimSpace(fs.Arg(0)),
+			Outcome:               strings.TrimSpace(outcome),
+			Summary:               strings.TrimSpace(summary),
+			Artifacts:             []string(artifacts),
+			NextRecommendedAction: strings.TrimSpace(nextAct),
+			Actor:                 formatHandoffNode(sender),
+		},
+		ForwardTo:      forwardNode,
+		ForwardType:    handoff.HandoffType(strings.ToLower(strings.TrimSpace(forwardTypeRaw))),
+		ForwardTargets: []string(forwardTargets),
+	})
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: reply handoff: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(a.stdout, "Handoff replied: %s [outcome=%s]\n", res.Resolved.ID, outcome)
+	if res.WokenParent != nil {
+		fmt.Fprintf(a.stdout, "Parent ticket woken: %s [status=%s]\n", res.WokenParent.ID, res.WokenParent.Status)
+	}
+	if res.Forwarded != nil {
+		fmt.Fprintf(a.stdout, "Forwarded ticket: %s [%s] -> %s\n",
+			res.Forwarded.ID, strings.ToUpper(string(res.Forwarded.Type)), formatHandoffNode(res.Forwarded.To))
+	}
+	return 0
+}
+
+func (a *cliApp) runHandoffCancel(args []string) int {
+	fs := flag.NewFlagSet("handoff cancel", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var reason string
+	fs.StringVar(&reason, "m", "", "Cancellation reason")
+	fs.StringVar(&reason, "reason", "", "Cancellation reason")
+
+	if err := fs.Parse(reorderPositionalFirst(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff cancel <id> [-m \"<reason>\"]")
+		return 1
+	}
+
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	sender := a.resolveSenderNode(a.knownModes())
+	cancelled, err := coord.Cancel(context.Background(), strings.TrimSpace(fs.Arg(0)), reason, formatHandoffNode(sender))
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: cancel handoff: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(a.stdout, "Handoff cancelled: %s\n", cancelled.ID)
 	return 0
 }
 
@@ -157,13 +536,15 @@ func (a *cliApp) runHandoffInbox(args []string) int {
 
 	var (
 		showAll   bool
+		statusRaw string
 		mode      string
 		sessionID string
 		asJSON    bool
 	)
 
-	fs.BoolVar(&showAll, "all", false, "Include completed (acked/rejected) tickets")
-	fs.StringVar(&mode, "mode", "", "Filter by target mode (plan|dev|test|all)")
+	fs.BoolVar(&showAll, "all", false, "Include completed (resolved/rejected/cancelled) tickets")
+	fs.StringVar(&statusRaw, "status", "", "Filter by status")
+	fs.StringVar(&mode, "mode", "", "Filter by target mode")
 	fs.StringVar(&sessionID, "session", "", "Filter by target session ID")
 	fs.BoolVar(&asJSON, "json", false, "Output as JSON")
 
@@ -171,17 +552,28 @@ func (a *cliApp) runHandoffInbox(args []string) int {
 		return 1
 	}
 
-	mgr, err := a.ensureHandoffManager()
-	if err != nil {
-		fmt.Fprintf(a.stderr, "error: initialize handoff manager: %v\n", err)
-		return 1
-	}
-
-	items, err := mgr.List(handoff.ListFilter{
+	filter := handoff.ListFilter{
+		Status:      handoff.HandoffStatus(strings.ToLower(strings.TrimSpace(statusRaw))),
 		ToMode:      mode,
 		ToSessionID: sessionID,
-		OnlyActive:  !showAll,
-	})
+		OnlyActive:  !showAll && statusRaw == "",
+	}
+
+	var (
+		items []handoff.HandoffItem
+		err   error
+	)
+	if a.handoffMgr != nil {
+		items, err = a.handoffMgr.List(filter)
+	} else {
+		coord, cleanup, cErr := a.openHandoffCoordinator()
+		if cErr != nil {
+			fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", cErr)
+			return 1
+		}
+		defer cleanup()
+		items, err = coord.List(context.Background(), filter)
+	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "error: list handoff queue: %v\n", err)
 		return 1
@@ -202,11 +594,11 @@ func (a *cliApp) runHandoffInbox(args []string) int {
 		return 0
 	}
 
-	fmt.Fprintf(a.stdout, "%-22s %-7s %-18s %-9s %-10s %s\n", "ID", "TYPE", "ROUTE", "STATUS", "UPDATED", "SUMMARY")
-	fmt.Fprintln(a.stdout, strings.Repeat("-", 92))
+	fmt.Fprintf(a.stdout, "%-22s %-7s %-18s %-17s %-10s %s\n", "ID", "TYPE", "ROUTE", "STATUS", "UPDATED", "SUMMARY")
+	fmt.Fprintln(a.stdout, strings.Repeat("-", 100))
 	for _, it := range items {
 		route := fmt.Sprintf("%s -> %s", formatHandoffNode(it.From), formatHandoffNode(it.To))
-		fmt.Fprintf(a.stdout, "%-22s %-7s %-18s %-9s %-10s %s\n",
+		fmt.Fprintf(a.stdout, "%-22s %-7s %-18s %-17s %-10s %s\n",
 			it.ID,
 			strings.ToUpper(string(it.Type)),
 			route,
@@ -218,19 +610,133 @@ func (a *cliApp) runHandoffInbox(args []string) int {
 	return 0
 }
 
+func (a *cliApp) runHandoffShow(args []string) int {
+	fs := flag.NewFlagSet("handoff show", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var asJSON bool
+	fs.BoolVar(&asJSON, "json", false, "Output as JSON")
+	if err := fs.Parse(reorderPositionalFirst(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff show <id> [--json]")
+		return 1
+	}
+
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	it, err := coord.Get(context.Background(), strings.TrimSpace(fs.Arg(0)))
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: get handoff: %v\n", err)
+		return 1
+	}
+
+	if asJSON {
+		out, err := json.MarshalIndent(it, "", "  ")
+		if err != nil {
+			fmt.Fprintf(a.stderr, "error: marshal handoff item: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(a.stdout, string(out))
+		return 0
+	}
+
+	fmt.Fprintf(a.stdout, "Ticket:  %s (root=%s, parent=%s)\n", it.ID, it.RootID, it.ParentID)
+	fmt.Fprintf(a.stdout, "Type:    %s | Status: %s\n", strings.ToUpper(string(it.Type)), it.Status)
+	fmt.Fprintf(a.stdout, "Route:   %s -> %s\n", formatHandoffNode(it.From), formatHandoffNode(it.To))
+	fmt.Fprintf(a.stdout, "Summary: %s\n", it.Summary)
+	if it.BoardPath != "" {
+		fmt.Fprintf(a.stdout, "Board:   %s\n", it.BoardPath)
+	}
+	if it.Resolution != nil {
+		fmt.Fprintf(a.stdout, "Outcome: %s (%s)\n", it.Resolution.Outcome, it.Resolution.Summary)
+	}
+	if len(it.History) > 0 {
+		fmt.Fprintln(a.stdout, "History:")
+		for _, h := range it.History {
+			fmt.Fprintf(a.stdout, "  - [%s] %s -> %s by %s (%s)\n",
+				h.Timestamp.Format(time.RFC3339), h.From, h.To, h.Actor, h.Note)
+		}
+	}
+	return 0
+}
+
+func (a *cliApp) runHandoffWatch(args []string) int {
+	fs := flag.NewFlagSet("handoff watch", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var (
+		sessionID string
+		mode      string
+		timeout   time.Duration
+	)
+	fs.StringVar(&sessionID, "session", os.Getenv("GUARD_SESSION_ID"), "Session ID to watch")
+	fs.StringVar(&mode, "mode", "", "Mode to watch")
+	fs.DurationVar(&timeout, "timeout", 0, "Watch timeout (e.g. 5m, 30s; 0 = no timeout)")
+
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	dbPath := filepath.Join(a.workspaceRoot, ".guard", "state.db")
+	w, err := handoff.NewWatcher(coord, dbPath)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize watcher: %v\n", err)
+		return 1
+	}
+
+	_, env, err := w.Watch(context.Background(), handoff.WatchOptions{
+		SessionID: strings.TrimSpace(sessionID),
+		Mode:      strings.TrimSpace(mode),
+		Timeout:   timeout,
+	})
+	if err != nil {
+		if errors.Is(err, handoff.ErrWatchTimeout) {
+			fmt.Fprintf(a.stderr, "watch timed out\n")
+			return 2
+		}
+		fmt.Fprintf(a.stderr, "error: watch handoff: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprint(a.stdout, env)
+	return 0
+}
+
 func (a *cliApp) runHandoffApprove(args []string) int {
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		fmt.Fprintln(a.stderr, "usage: guard handoff approve <id>")
 		return 1
 	}
 
-	mgr, err := a.ensureHandoffManager()
-	if err != nil {
-		fmt.Fprintf(a.stderr, "error: initialize handoff manager: %v\n", err)
-		return 1
+	var (
+		res handoff.ApproveResult
+		err error
+	)
+	if a.handoffMgr != nil {
+		res, err = handoff.ApproveAndRoute(a.handoffMgr, a.sessMgr, a.workspaceRoot, strings.TrimSpace(args[0]))
+	} else {
+		coord, cleanup, cErr := a.openHandoffCoordinator()
+		if cErr != nil {
+			fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", cErr)
+			return 1
+		}
+		defer cleanup()
+		res, err = coord.Approve(context.Background(), strings.TrimSpace(args[0]), "user")
 	}
-
-	res, err := handoff.ApproveAndRoute(mgr, a.sessMgr, a.workspaceRoot, strings.TrimSpace(args[0]))
 	if err != nil {
 		fmt.Fprintf(a.stderr, "error: approve handoff: %v\n", err)
 		return 1
@@ -259,7 +765,7 @@ func (a *cliApp) runHandoffReject(args []string) int {
 	fs.StringVar(&reason, "m", "", "Rejection reason")
 	fs.StringVar(&reason, "reason", "", "Rejection reason")
 
-	if err := fs.Parse(normalizeRejectArgs(args)); err != nil {
+	if err := fs.Parse(reorderPositionalFirst(args)); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
@@ -267,13 +773,25 @@ func (a *cliApp) runHandoffReject(args []string) int {
 		return 1
 	}
 
-	mgr, err := a.ensureHandoffManager()
-	if err != nil {
-		fmt.Fprintf(a.stderr, "error: initialize handoff manager: %v\n", err)
-		return 1
+	id := strings.TrimSpace(fs.Arg(0))
+	if a.handoffMgr != nil {
+		updated, err := a.handoffMgr.UpdateStatus(id, handoff.StatusRejected, reason)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "error: reject handoff: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(a.stdout, "Handoff rejected: %s\n", updated.ID)
+		return 0
 	}
 
-	updated, err := mgr.UpdateStatus(strings.TrimSpace(fs.Arg(0)), handoff.StatusRejected, reason)
+	coord, cleanup, err := a.openHandoffCoordinator()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize handoff coordinator: %v\n", err)
+		return 1
+	}
+	defer cleanup()
+
+	updated, err := coord.Reject(context.Background(), id, reason, "user")
 	if err != nil {
 		fmt.Fprintf(a.stderr, "error: reject handoff: %v\n", err)
 		return 1
@@ -282,11 +800,31 @@ func (a *cliApp) runHandoffReject(args []string) int {
 	return 0
 }
 
-// normalizeRejectArgs reorders flags placed after the positional ticket ID so both
-// `guard handoff reject <id> -m "reason"` and `guard handoff reject -m "reason" <id>` work.
-func normalizeRejectArgs(args []string) []string {
+func (a *cliApp) runHandoffAck(args []string) int {
+	if a.handoffMgr != nil {
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+			fmt.Fprintln(a.stderr, "usage: guard handoff ack <id>")
+			return 1
+		}
+		updated, err := a.handoffMgr.UpdateStatus(strings.TrimSpace(args[0]), handoff.StatusAcked, "")
+		if err != nil {
+			fmt.Fprintf(a.stderr, "error: ack handoff: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(a.stdout, "Handoff acknowledged: %s\n", updated.ID)
+		return 0
+	}
+	return a.runHandoffResolve(args)
+}
+
+// reorderPositionalFirst moves flags placed after positional arguments to the front
+// so Go's flag.FlagSet parses both `<id> -m "msg"` and `-m "msg" <id>`.
+func reorderPositionalFirst(args []string) []string {
 	var flags []string
 	var positionals []string
+	boolFlags := map[string]bool{
+		"json": true, "all": true, "targets-from-git": true,
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -296,7 +834,7 @@ func normalizeRejectArgs(args []string) []string {
 		if strings.HasPrefix(arg, "-") && arg != "-" {
 			flags = append(flags, arg)
 			name := strings.TrimLeft(arg, "-")
-			if (name == "m" || name == "reason") && !strings.Contains(arg, "=") && i+1 < len(args) {
+			if !strings.Contains(arg, "=") && !boolFlags[name] && i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
 			}
@@ -307,25 +845,22 @@ func normalizeRejectArgs(args []string) []string {
 	return append(flags, positionals...)
 }
 
-func (a *cliApp) runHandoffAck(args []string) int {
-	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-		fmt.Fprintln(a.stderr, "usage: guard handoff ack <id>")
-		return 1
+func gitModifiedFiles(workspaceRoot string) ([]string, error) {
+	cmd := exec.Command("git", "diff", "--name-only")
+	if strings.TrimSpace(workspaceRoot) != "" {
+		cmd.Dir = workspaceRoot
 	}
-
-	mgr, err := a.ensureHandoffManager()
+	out, err := cmd.Output()
 	if err != nil {
-		fmt.Fprintf(a.stderr, "error: initialize handoff manager: %v\n", err)
-		return 1
+		return nil, err
 	}
-
-	updated, err := mgr.UpdateStatus(strings.TrimSpace(args[0]), handoff.StatusAcked, "")
-	if err != nil {
-		fmt.Fprintf(a.stderr, "error: ack handoff: %v\n", err)
-		return 1
+	var files []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			files = append(files, trimmed)
+		}
 	}
-	fmt.Fprintf(a.stdout, "Handoff acknowledged: %s\n", updated.ID)
-	return 0
+	return files, nil
 }
 
 func (a *cliApp) resolveSenderNode(knownModes []string) handoff.HandoffNode {
@@ -370,10 +905,17 @@ func (a *cliApp) printHandoffHelp() {
 	fmt.Fprintln(a.stdout, `Usage: guard handoff <subcommand> [flags]
 
 Subcommands:
-  send     --to <plan|dev|test|all|sessionId> [--type <task|verify|fix|review>]
-           [--ref <file>...] [--targets <glob>...] [--parent <id>] -m "<summary>" [--payload "<text>"]
-  inbox    [--all] [--mode <mode>] [--session <id>] [--json]
+  send     --to <mode|sessionId> [--type <task|verify|fix|review>] -m "<summary>"
+           [--ref <file>...] [--targets <glob>...] [--targets-from-git] [--parent <id>]
+  start    <id>
+  ask      <parent-id> --to <mode|sessionId> -m "<summary>" [--question "<text>"...]
+  reply    <id> [--outcome <outcome>] -m "<summary>" [--ref <file>...] [--forward-to <mode> --type <type>]
+  resolve  <id> [--outcome <outcome>] [-m "<summary>"] [--ref <file>...]
+  ack      <id>
+  cancel   <id> [-m "<reason>"]
   approve  <id>
   reject   <id> [-m "<reason>"]
-  ack      <id>`)
+  inbox    [--all] [--status <status>] [--mode <mode>] [--session <id>] [--json]
+  show     <id> [--json]
+  watch    [--session <id>] [--mode <mode>] [--timeout <dur>]`)
 }

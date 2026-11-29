@@ -1,6 +1,8 @@
 # Binaries
 /guard
 bin/
+.bin/
+.build/
 dist/
 
 # Go build & test artifacts

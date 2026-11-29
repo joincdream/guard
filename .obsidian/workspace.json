@@ -11,13 +11,46 @@
             "id": "26e9edda422ec675",
             "type": "leaf",
             "state": {
-              "type": "empty",
-              "state": {},
+              "type": "markdown",
+              "state": {
+                "file": "doc/13_handoff_v2_ticket_design.md",
+                "mode": "source",
+                "source": false
+              },
               "icon": "lucide-file",
-              "title": "새 탭"
+              "title": "13_handoff_v2_ticket_design"
+            }
+          },
+          {
+            "id": "07d32e8db9a42683",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "doc/14_plan_dev_contract_boundary_design.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "14_plan_dev_contract_boundary_design"
+            }
+          },
+          {
+            "id": "d9b5c274b4212f4b",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "doc/15_handoff_template_customization_design.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "15_handoff_template_customization_design"
             }
           }
-        ]
+        ],
+        "currentTab": 2
       }
     ],
     "direction": "vertical"
@@ -79,8 +112,7 @@
       }
     ],
     "direction": "horizontal",
-    "width": 300,
-    "collapsed": true
+    "width": 300
   },
   "right": {
     "id": "aedc85c0c58dae89",
@@ -183,43 +215,43 @@
       "vscode-editor:Create Code File": false
     }
   },
-  "active": "26e9edda422ec675",
+  "active": "d9b5c274b4212f4b",
   "lastOpenFiles": [
+    "doc/task/handoff_v2_dev_plan.md",
+    "doc/15_handoff_template_customization_design.md",
+    "internal/hub/handoff/v2_blackbox_test.go",
+    "doc/task/handoff_v2_test_scenarios.md",
+    "chat/guard.md",
+    "internal/hub/handoff/watcher.go",
+    "internal/hub/handoff/coordinator.go",
+    "internal/hub/handoff/board_writer.go",
+    "internal/hub/handoff/sqlite_store.go",
+    "internal/hub/handoff/rules.go",
+    "doc/13_handoff_v2_ticket_design.md",
+    "internal/hub/handoff/contract_check_test.go",
+    "internal/hub/handoff/contract.go",
+    "doc/contract/03_handoff_v2_contract.md",
+    "doc/14_plan_dev_contract_boundary_design.md",
+    "doc/14_quality_gate_design.md",
     "doc/guard-analysis-and-improvements.md",
+    "doc/12_custom_mode_plan.md",
     "internal/adapters/tui/handoff_ux_blackbox_test.go",
     "cmd/guard/custom_mode_blackbox_test.go",
-    "internal/hub/handoff/custom_mode_blackbox_test.go",
-    "internal/core/custom_mode_blackbox_test.go",
     "doc/contract/02_tui_handoff_ux_contract.md",
     "doc/contract/01_custom_mode_contract.md",
     "doc/contract/README.md",
-    "doc/contract",
     "doc/research/agent-orchestrators-comparison.md",
     "doc/task/hotl_guard_top_plan.md",
-    "doc/task",
-    "chat/guard.md",
-    "doc/12_custom_mode_plan.md",
     "doc/11_review_mode_design.md",
-    "cmd/guard/doc_test.go",
     "doc/research/open-code-review.md",
     "doc/test/init-automation-test-scenarios.md",
     "doc/spec/04_edge_cases_and_invariants.md",
     "doc/10_prompt_guardrail_design.md",
-    "an71_mcp_knowledge_rag_completion_report.pdf",
     "doc/09_init_automation_design.md",
     "README.md",
-    "test/e2e/init_doctor_cli_test.go",
-    "internal/i18n/init_doctor_i18n_test.go",
     "doc/test/init-automation-qa-test-brief.md",
     "doc/dev/init_automation_dev_plan.md",
     "doc/spec/06_init_automation_contract.md",
-    "doc/research/agent-laboratory-review.md",
-    "docs/research/agent-laboratory-review.md",
-    "doc/08_handoff_protocol.md",
-    "test/handoff-user-test-guide.md",
-    "README.ko.md",
-    "doc/test/handoff-qa-test-brief.md",
-    "doc/spec/03_adapters_cli_contract.md",
-    "doc/02_architecture.md"
+    "doc/research/agent-laboratory-review.md"
   ]
 }
