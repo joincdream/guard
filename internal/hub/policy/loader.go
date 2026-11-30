@@ -29,12 +29,24 @@ type LoadOptions struct {
 	HomeDir       string
 }
 
+// PolicyLoadError는 후보 정책 파일 파싱/검증 실패를 구조화한 DTO입니다.
+type PolicyLoadError struct {
+	Path string // 실패한 정책 파일 경로
+	Err  error  // YAML 문법 오류 또는 *core.GroupExpansionError
+}
+
 // LoadResult holds the resolved policy, its source path (or "builtin"),
-// and any non-fatal warnings encountered while parsing candidate policy files.
+// any non-fatal warnings, and structured configuration errors encountered while loading candidate policy files.
 type LoadResult struct {
-	Policy   *Policy
-	Source   string
-	Warnings []string
+	Policy       *Policy
+	Source       string
+	Warnings     []string
+	ConfigErrors []PolicyLoadError
+}
+
+// HasConfigErrors는 정책 파일 로드 과정에서 설정 오류가 있었는지 반환합니다.
+func (r LoadResult) HasConfigErrors() bool {
+	return len(r.ConfigErrors) > 0
 }
 
 // Load resolves and parses guard-policy.yaml using the default environment and workspace root.
@@ -68,31 +80,38 @@ func LoadWithOptions(opts LoadOptions) (*Policy, string) {
 }
 
 // LoadDetailedWithOptions searches candidate policy files in priority order and collects
-// warnings when an existing candidate file fails to parse or contains no rules.
+// warnings and structured config errors when an existing candidate file fails to parse or contains no rules.
 func LoadDetailedWithOptions(opts LoadOptions) LoadResult {
 	candidates := candidatePaths(opts)
 	var warnings []string
+	var configErrors []PolicyLoadError
 	for _, path := range candidates {
 		p, err := LoadFile(path)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				warnings = append(warnings, fmt.Sprintf("%s: %v", path, err))
+				configErrors = append(configErrors, PolicyLoadError{
+					Path: path,
+					Err:  err,
+				})
 			}
 			continue
 		}
 		if p != nil && len(p.Rules) > 0 {
 			return LoadResult{
-				Policy:   p,
-				Source:   path,
-				Warnings: warnings,
+				Policy:       p,
+				Source:       path,
+				Warnings:     warnings,
+				ConfigErrors: configErrors,
 			}
 		}
 		warnings = append(warnings, fmt.Sprintf("%s: no rules defined", path))
 	}
 	return LoadResult{
-		Policy:   DefaultPolicy(),
-		Source:   BuiltinSource,
-		Warnings: warnings,
+		Policy:       DefaultPolicy(),
+		Source:       BuiltinSource,
+		Warnings:     warnings,
+		ConfigErrors: configErrors,
 	}
 }
 
@@ -115,7 +134,7 @@ func ResolveWorkspaceMode(workspaceRoot string) string {
 	return core.ModeDev
 }
 
-// LoadFile reads and unmarshals a single YAML policy file.
+// LoadFile reads, unmarshals, and expands pattern groups for a single YAML policy file.
 func LoadFile(path string) (*Policy, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -123,6 +142,9 @@ func LoadFile(path string) (*Policy, error) {
 	}
 	var p Policy
 	if err := yaml.Unmarshal(data, &p); err != nil {
+		return nil, err
+	}
+	if err := core.ExpandPolicyGroups(&p); err != nil {
 		return nil, err
 	}
 	return &p, nil

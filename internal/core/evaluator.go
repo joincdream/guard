@@ -99,17 +99,19 @@ type HandoffPolicy struct {
 
 // Policy defines the root policy ruleset.
 type Policy struct {
-	Version string        `yaml:"version"`
-	Rules   []Rule        `yaml:"rules"`
-	Handoff HandoffPolicy `yaml:"handoff,omitempty"`
+	Version string              `yaml:"version"`
+	Groups  map[string][]string `yaml:"groups,omitempty"`
+	Rules   []Rule              `yaml:"rules"`
+	Handoff HandoffPolicy       `yaml:"handoff,omitempty"`
 }
 
 // EvalRequest encapsulates all inputs required to evaluate a single tool invocation.
 type EvalRequest struct {
-	Mode        string
-	ToolName    string
-	TargetPath  string
-	CommandLine string
+	Mode           string
+	ToolName       string
+	TargetPath     string
+	CommandLine    string
+	PathNormalizer PathNormalizer // Optional: nil이면 기존 순수 문자열 normalizePath 동작 유지
 }
 
 // Decision represents the outcome of evaluating a tool invocation against a Policy.
@@ -158,7 +160,7 @@ func EvaluateRequest(policy *Policy, req EvalRequest) Decision {
 	// Check 1: Tool-level file path inspection.
 	switch req.ToolName {
 	case "read_file":
-		if ruleName, reason := evaluatePathRules(policy, normalizedMode, "read", req.TargetPath); reason != "" {
+		if ruleName, reason := evaluatePathRules(policy, normalizedMode, "read", req.TargetPath, req.PathNormalizer); reason != "" {
 			return Decision{
 				Allowed:  false,
 				RuleName: ruleName,
@@ -166,7 +168,7 @@ func EvaluateRequest(policy *Policy, req EvalRequest) Decision {
 			}
 		}
 	case "write_file", "edit_file":
-		if ruleName, reason := evaluatePathRules(policy, normalizedMode, "write", req.TargetPath); reason != "" {
+		if ruleName, reason := evaluatePathRules(policy, normalizedMode, "write", req.TargetPath, req.PathNormalizer); reason != "" {
 			return Decision{
 				Allowed:  false,
 				RuleName: ruleName,
@@ -177,7 +179,7 @@ func EvaluateRequest(policy *Policy, req EvalRequest) Decision {
 
 	// Check 2: Shell command-line inspection.
 	if strings.TrimSpace(req.CommandLine) != "" {
-		if ruleName, reason := evaluateCommandRules(policy, normalizedMode, req.CommandLine); reason != "" {
+		if ruleName, reason := evaluateCommandRules(policy, normalizedMode, req.CommandLine, req.PathNormalizer); reason != "" {
 			return Decision{
 				Allowed:  false,
 				RuleName: ruleName,

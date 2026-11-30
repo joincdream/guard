@@ -79,8 +79,7 @@ func (a *cliApp) run(args []string) int {
 		return l.Run(args[1], a.workspaceRoot, args[2:])
 
 	case "status":
-		a.printStatus()
-		return 0
+		return a.printStatus()
 
 	case "clean":
 		cleanAll := len(args) > 1 && (args[1] == "--all" || args[1] == "-a")
@@ -207,7 +206,7 @@ func (a *cliApp) switchMode(mode string) int {
 	return 0
 }
 
-func (a *cliApp) printStatus() {
+func (a *cliApp) printStatus() int {
 	wsMode := policy.ResolveWorkspaceMode(a.workspaceRoot)
 	polRes := policy.LoadDetailed(a.workspaceRoot)
 
@@ -218,17 +217,24 @@ func (a *cliApp) printStatus() {
 	for _, w := range polRes.Warnings {
 		fmt.Fprintf(a.stdout, "   ⚠️  [Policy Warning] %s\n", w)
 	}
+	exitCode := 0
+	if polRes.HasConfigErrors() {
+		exitCode = 1
+		for _, ce := range polRes.ConfigErrors {
+			fmt.Fprintf(a.stderr, "   ❌ [Policy Config Error] %s: %v\n", ce.Path, ce.Err)
+		}
+	}
 	fmt.Fprint(a.stdout, i18n.T("cli.status.session_dir", a.sessMgr.Dir()))
 
 	sessions, _, err := a.sessMgr.CleanAndList()
 	if err != nil {
 		fmt.Fprint(a.stderr, i18n.T("cli.status.list_failed", err))
-		return
+		return exitCode
 	}
 
 	if len(sessions) == 0 {
 		fmt.Fprintln(a.stdout, i18n.T("cli.status.empty"))
-		return
+		return exitCode
 	}
 
 	fmt.Fprintf(a.stdout, "%-10s %-6s %-8s %-6s %-10s %s\n", "ID", "MODE", "PID", "DENY", "UPDATED", "WORKSPACE")
@@ -241,6 +247,7 @@ func (a *cliApp) printStatus() {
 		fmt.Fprintf(a.stdout, "%-10s %-6s %-8s %-6d %-10s %s\n",
 			session.ShortID(s.ID), s.Mode, pidStr, s.ViolationCount, i18n.RelativeTime(s.UpdatedAt), s.Workspace)
 	}
+	return exitCode
 }
 
 func (a *cliApp) runClean(all bool) int {

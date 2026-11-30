@@ -74,9 +74,16 @@ func MatchPattern(targetPath string, pattern string) bool {
 
 // evaluatePathRules evaluates a path against all policy rules matching currentMode and actionType.
 // Returns (ruleName, violationMessage) on deny, or ("", "") on allow.
-func evaluatePathRules(policy *Policy, currentMode string, actionType string, targetPath string) (string, string) {
+func evaluatePathRules(policy *Policy, currentMode string, actionType string, targetPath string, normalizer PathNormalizer) (string, string) {
 	if policy == nil || strings.TrimSpace(targetPath) == "" {
 		return "", ""
+	}
+
+	effectiveTarget := targetPath
+	if normalizer != nil {
+		if normalized := strings.TrimSpace(normalizer.Normalize(targetPath).MatchTarget()); normalized != "" {
+			effectiveTarget = normalized
+		}
 	}
 
 	for _, rule := range policy.Rules {
@@ -88,8 +95,8 @@ func evaluatePathRules(policy *Policy, currentMode string, actionType string, ta
 		}
 
 		for _, pattern := range rule.Patterns {
-			if MatchPattern(targetPath, pattern) {
-				if isExcluded(targetPath, rule.ExcludePatterns) {
+			if MatchPattern(effectiveTarget, pattern) {
+				if isExcluded(effectiveTarget, rule.ExcludePatterns) {
 					break
 				}
 				return rule.Name, rule.Message

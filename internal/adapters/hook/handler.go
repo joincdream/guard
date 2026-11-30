@@ -165,10 +165,12 @@ func (h *Handler) Handle(r io.Reader) error {
 	cmdLine := input.ExtractCommandLine()
 
 	effectiveWorkspace := h.workspaceRoot
-	effectiveCWD, _ := os.Getwd()
 	if payloadCWD := input.ExtractCWD(); payloadCWD != "" {
-		effectiveCWD = payloadCWD
 		effectiveWorkspace = payloadCWD
+	}
+	effectiveCWD := effectiveWorkspace
+	if strings.TrimSpace(effectiveCWD) == "" {
+		effectiveCWD, _ = os.Getwd()
 	}
 
 	sessionID, mode, hasSession := h.resolveSessionAndMode(&input, effectiveWorkspace)
@@ -183,11 +185,13 @@ func (h *Handler) Handle(r io.Reader) error {
 	for _, w := range polRes.Warnings {
 		h.debugf("policy warning: %s", w)
 	}
+	normalizer := NewFSPathNormalizer(effectiveWorkspace)
 	dec := core.EvaluateRequest(polRes.Policy, core.EvalRequest{
-		Mode:        mode,
-		ToolName:    toolName,
-		TargetPath:  targetPath,
-		CommandLine: cmdLine,
+		Mode:           mode,
+		ToolName:       toolName,
+		TargetPath:     targetPath,
+		CommandLine:    cmdLine,
+		PathNormalizer: normalizer,
 	})
 	h.debugf("evaluated mode=%s source=%s tool=%s allowed=%v", mode, polRes.Source, toolName, dec.Allowed)
 

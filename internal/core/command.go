@@ -112,7 +112,7 @@ func containsGuardHandoffApprove(script string) bool {
 
 // evaluateCommandRules parses a shell command line into segments and inspects each segment
 // for explicit command execution rules, read/write policy violations, and shell bypass attempts.
-func evaluateCommandRules(policy *Policy, currentMode string, cmdLine string) (string, string) {
+func evaluateCommandRules(policy *Policy, currentMode string, cmdLine string, normalizer PathNormalizer) (string, string) {
 	if hasCommandRules(policy, currentMode) {
 		if ruleName, reason := evaluateCommandExecRulesDepth(policy, currentMode, cmdLine, 0); reason != "" {
 			return ruleName, reason
@@ -144,14 +144,14 @@ func evaluateCommandRules(policy *Policy, currentMode string, cmdLine string) (s
 
 		// Check read bypass attempts (e.g. DEV mode test-file read, TEST mode prod-code read).
 		if hasReadRules {
-			if ruleName, reason := inspectReadSegment(policy, currentMode, trimmed, tokens); reason != "" {
+			if ruleName, reason := inspectReadSegment(policy, currentMode, trimmed, tokens, normalizer); reason != "" {
 				return ruleName, reason
 			}
 		}
 
 		// Check write bypass attempts (e.g. PLAN mode source code write).
 		if hasWriteRules {
-			if ruleName, reason := inspectWriteSegment(policy, currentMode, trimmed, tokens); reason != "" {
+			if ruleName, reason := inspectWriteSegment(policy, currentMode, trimmed, tokens, normalizer); reason != "" {
 				return ruleName, reason
 			}
 		}
@@ -690,7 +690,7 @@ func isSafeSegment(tokens []string) bool {
 	return false
 }
 
-func inspectReadSegment(policy *Policy, currentMode string, rawSeg string, tokens []string) (string, string) {
+func inspectReadSegment(policy *Policy, currentMode string, rawSeg string, tokens []string, normalizer PathNormalizer) (string, string) {
 	cmdIdx := findCommandIndex(tokens)
 	if cmdIdx < 0 {
 		return "", ""
@@ -702,7 +702,7 @@ func inspectReadSegment(policy *Policy, currentMode string, rawSeg string, token
 	// Pattern A: File dumpers / viewers (cat, head, tail, more, less, strings, etc.)
 	if fileViewers[cmd] {
 		for _, arg := range extractPathArgs(args) {
-			if ruleName, reason := evaluatePathRules(policy, currentMode, "read", arg); reason != "" {
+			if ruleName, reason := evaluatePathRules(policy, currentMode, "read", arg, normalizer); reason != "" {
 				return ruleName, reason
 			}
 		}
@@ -710,7 +710,7 @@ func inspectReadSegment(policy *Policy, currentMode string, rawSeg string, token
 
 	// Input redirection (< target) on any command
 	for _, target := range extractInputRedirectionTargets(tokens) {
-		if ruleName, reason := evaluatePathRules(policy, currentMode, "read", target); reason != "" {
+		if ruleName, reason := evaluatePathRules(policy, currentMode, "read", target, normalizer); reason != "" {
 			return ruleName, reason
 		}
 	}
@@ -732,13 +732,13 @@ func inspectReadSegment(policy *Policy, currentMode string, rawSeg string, token
 				if strings.HasPrefix(arg, "-") {
 					continue
 				}
-				if ruleName, reason := evaluatePathRules(policy, currentMode, "read", arg); reason != "" {
+				if ruleName, reason := evaluatePathRules(policy, currentMode, "read", arg, normalizer); reason != "" {
 					return ruleName, reason
 				}
 				// Handle rev:path syntax such as HEAD:pkg/foo_test.go
 				if idx := strings.Index(arg, ":"); idx >= 0 && idx+1 < len(arg) {
 					revPath := arg[idx+1:]
-					if ruleName, reason := evaluatePathRules(policy, currentMode, "read", revPath); reason != "" {
+					if ruleName, reason := evaluatePathRules(policy, currentMode, "read", revPath, normalizer); reason != "" {
 						return ruleName, reason
 					}
 				}
@@ -747,17 +747,17 @@ func inspectReadSegment(policy *Policy, currentMode string, rawSeg string, token
 	}
 
 	// Pattern C: Inline scripting / subshells (python -c, node -e, bash -c, etc.)
-	if ruleName, reason := inspectInlineScript(policy, currentMode, "read", cmd, args, rawSeg); reason != "" {
+	if ruleName, reason := inspectInlineScript(policy, currentMode, "read", cmd, args, rawSeg, normalizer); reason != "" {
 		return ruleName, reason
 	}
 
 	return "", ""
 }
 
-func inspectWriteSegment(policy *Policy, currentMode string, rawSeg string, tokens []string) (string, string) {
+func inspectWriteSegment(policy *Policy, currentMode string, rawSeg string, tokens []string, normalizer PathNormalizer) (string, string) {
 	// 1. Output redirection (>, >>)
 	for _, target := range extractOutputRedirectionTargets(tokens) {
-		if ruleName, reason := evaluatePathRules(policy, currentMode, "write", target); reason != "" {
+		if ruleName, reason := evaluatePathRules(policy, currentMode, "write", target, normalizer); reason != "" {
 			return ruleName, reason
 		}
 	}
@@ -773,7 +773,7 @@ func inspectWriteSegment(policy *Policy, currentMode string, rawSeg string, toke
 	// 2. tee
 	if cmd == "tee" {
 		for _, arg := range extractPathArgs(args) {
-			if ruleName, reason := evaluatePathRules(policy, currentMode, "write", arg); reason != "" {
+			if ruleName, reason := evaluatePathRules(policy, currentMode, "write", arg, normalizer); reason != "" {
 				return ruleName, reason
 			}
 		}
@@ -790,7 +790,7 @@ func inspectWriteSegment(policy *Policy, currentMode string, rawSeg string, toke
 		}
 		if inPlace {
 			for _, arg := range extractPathArgs(args) {
-				if ruleName, reason := evaluatePathRules(policy, currentMode, "write", arg); reason != "" {
+				if ruleName, reason := evaluatePathRules(policy, currentMode, "write", arg, normalizer); reason != "" {
 					return ruleName, reason
 				}
 			}
@@ -798,14 +798,14 @@ func inspectWriteSegment(policy *Policy, currentMode string, rawSeg string, toke
 	}
 
 	// 4. Inline scripting writing to protected paths (e.g. python -c "open('src/internal/a.go','w')...")
-	if ruleName, reason := inspectInlineScript(policy, currentMode, "write", cmd, args, rawSeg); reason != "" {
+	if ruleName, reason := inspectInlineScript(policy, currentMode, "write", cmd, args, rawSeg, normalizer); reason != "" {
 		return ruleName, reason
 	}
 
 	return "", ""
 }
 
-func inspectInlineScript(policy *Policy, currentMode string, actionType string, cmd string, args []string, rawSeg string) (string, string) {
+func inspectInlineScript(policy *Policy, currentMode string, actionType string, cmd string, args []string, rawSeg string, normalizer PathNormalizer) (string, string) {
 	if !inlineScriptRunners[cmd] {
 		return "", ""
 	}
@@ -820,7 +820,7 @@ func inspectInlineScript(policy *Policy, currentMode string, actionType string, 
 		return "", ""
 	}
 	for _, candidate := range extractScriptCandidates(rawSeg) {
-		if ruleName, reason := evaluatePathRules(policy, currentMode, actionType, candidate); reason != "" {
+		if ruleName, reason := evaluatePathRules(policy, currentMode, actionType, candidate, normalizer); reason != "" {
 			return ruleName, reason
 		}
 	}
