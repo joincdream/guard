@@ -24,6 +24,8 @@ linters:
     - depguard
 
   settings:
+    errcheck:
+      check-blank: true
     gocyclo:
       min-complexity: 15
     gocognit:
@@ -52,15 +54,14 @@ linters:
             - pkg: "guard/internal/hub"
               desc: "internal/i18n must not depend on hub"
         web-schema-isolation:
+          list-mode: strict
           files:
             - "**/internal/adapters/web/contract/schema/**"
+          allow:
+            - "$gostd"
           deny:
             - pkg: "net/http"
               desc: "web/contract/schema must not depend on net/http"
-            - pkg: "guard/internal/hub"
-              desc: "web/contract/schema must not depend on internal/hub"
-            - pkg: "guard/internal/adapters/web/internal"
-              desc: "web/contract/schema must not depend on web/internal"
         web-storage-isolation:
           files:
             - "**/internal/adapters/web/internal/storage/**"

@@ -1,5 +1,5 @@
 .PHONY: help build build-web install clean tools \
-        fmt fmt-check vet lint mod-check \
+        fmt fmt-check vet lint lint-web contract-check-web review-web mod-check \
         test test-race coverage e2e \
         sec-vuln sec-secrets duplication \
         gate-fast gate gate-full
@@ -38,6 +38,9 @@ help:
 	@echo "  make fmt-check    Verify Go formatting"
 	@echo "  make vet          Run go vet"
 	@echo "  make lint         Run golangci-lint (includes gocyclo, gocognit, gosec, depguard)"
+	@echo "  make lint-web     Run golangci-lint on guard-web packages only"
+	@echo "  make contract-check-web  Verify compile-time constructor locks & AST surface (-tags=contract_lock)"
+	@echo "  make review-web   Run full deterministic review checks for guard-web"
 	@echo "  make mod-check    Verify go.mod/go.sum integrity and tidiness"
 	@echo "  make test         Run all unit/integration tests"
 	@echo "  make test-race    Run tests with race detector (no cache)"
@@ -113,6 +116,32 @@ lint:
 	@test -n "$(GOLANGCI_LINT)" || (echo "❌ golangci-lint not found. Run 'make tools'." && exit 1)
 	$(GOLANGCI_LINT) run ./...
 	@echo "✅ lint passed"
+
+lint-web:
+	@test -n "$(GOLANGCI_LINT)" || (echo "❌ golangci-lint not found. Run 'make tools'." && exit 1)
+	@pkgs="./internal/adapters/web/..."; \
+	if [ -d "./cmd/guard-web" ]; then pkgs="$$pkgs ./cmd/guard-web/..."; fi; \
+	$(GOLANGCI_LINT) run $$pkgs
+	@echo "✅ lint-web passed"
+
+contract-check-web:
+	go test -tags=contract_lock -run '^TestWebInternalContractSurface$$' ./internal/adapters/web/...
+	@echo "✅ contract-check-web passed"
+
+review-web:
+	@pkgs="./internal/adapters/web/..."; \
+	if [ -d "./cmd/guard-web" ]; then pkgs="$$pkgs ./cmd/guard-web/..."; fi; \
+	go vet $$pkgs
+	@$(MAKE) lint-web
+	@if [ -d "./internal/adapters/web/internal" ]; then \
+		$(MAKE) contract-check-web; \
+	else \
+		echo "ℹ️  Skipping contract-check-web (internal/adapters/web/internal not created yet)"; \
+	fi
+	@pkgs="./internal/adapters/web/..."; \
+	if [ -d "./cmd/guard-web" ]; then pkgs="$$pkgs ./cmd/guard-web/..."; fi; \
+	go test -race -count=1 $$pkgs
+	@echo "✅ review-web passed"
 
 mod-check:
 	go mod verify

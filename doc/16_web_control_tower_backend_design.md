@@ -1,7 +1,7 @@
 # [16_web_control_tower_backend_design.md] Guard 웹 대시보드(`guard web`) Backend 설계서
 
 - **작성일**: 2026-12-01
-- **상태**: 완료 (1~6단계 Backend 설계 작성 완료)
+- **상태**: 리뷰 대기 (1~7단계 완료: DTO · Interface 계약 명세 포함)
 - **기술 스택**: Go 1.27.1 · 표준 `net/http` (`http.ServeMux`) · SSE (`text/event-stream`) · `//go:embed` · 기존 `internal/hub/*` (`handoff.Coordinator`, `session.Manager`, `policy`)
 - **관련 문서**:
   - [web_control_tower_dev_plan.md](./task/web_control_tower_dev_plan.md)
@@ -588,3 +588,497 @@ type Server interface {
 ### 6.4 모드별 검증 책임
 - **`DEV` 모드**: 구현 완료 후 `go build ./...`, `go vet ./...`, `make lint`(`depguard` 포함) 통과를 확인한 뒤 `TEST` 모드로 Handoff 발행.
 - **`TEST` 모드**: 계층별 테스트(2~6단계)를 작성하고 `make gate-full` 전체 통과를 확인. 결함 발견 시 `DEV` 모드로 `fix` Handoff 발행.
+
+---
+
+## 7. 계약 및 스키마 정의서 (Stage 1 동결 기준)
+
+> **설계 원칙**: `internal/service`와 `internal/api`가 `internal/hub/*`를 직접 import하지 않도록(`depguard` 준수), `contract/storage.go`와 `contract/service.go`는 모두 `contract/schema` 타입과 `contract/errors.go`의 센티넬 에러만 주고받는다. `internal/hub/*` 타입·에러 변환은 오직 `internal/storage` 레이어에서만 수행한다.
+
+### 7.1 `contract/schema/` (DTO 및 입력 검증)
+
+#### 1) `contract/schema/common.go`
+```go
+package schema
+
+type ErrorCode string
+
+const (
+	ErrCodeInvalidInput          ErrorCode = "INVALID_INPUT"
+	ErrCodeForbiddenOrigin       ErrorCode = "FORBIDDEN_ORIGIN"
+	ErrCodePathOutsideWorkspace  ErrorCode = "PATH_OUTSIDE_WORKSPACE"
+	ErrCodeNotFound              ErrorCode = "NOT_FOUND"
+	ErrCodeInvalidTransition     ErrorCode = "INVALID_TRANSITION"
+	ErrCodeFileTooLarge          ErrorCode = "FILE_TOO_LARGE"
+	ErrCodeInternal              ErrorCode = "INTERNAL_ERROR"
+)
+
+type ErrorDetail struct {
+	Code    ErrorCode `json:"code"`
+	Message string    `json:"message"`
+}
+
+type ErrorResponse struct {
+	Error ErrorDetail `json:"error"`
+}
+```
+
+#### 2) `contract/schema/thread.go`
+```go
+package schema
+
+import "time"
+
+type NodeRef struct {
+	Mode      string `json:"mode,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+type StatusTransition struct {
+	From      string    `json:"from,omitempty"`
+	To        string    `json:"to"`
+	Actor     string    `json:"actor"`
+	Note      string    `json:"note,omitempty"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+type MessageDetails struct {
+	// task
+	Goal               string   `json:"goal,omitempty"`
+	AcceptanceCriteria []string `json:"acceptance_criteria,omitempty"`
+	OutOfScope         []string `json:"out_of_scope,omitempty"`
+	// verify
+	ChangesSummary    string   `json:"changes_summary,omitempty"`
+	TestCommands      []string `json:"test_commands,omitempty"`
+	VerificationFocus []string `json:"verification_focus,omitempty"`
+	// fix
+	DefectID   string   `json:"defect_id,omitempty"`
+	Severity   string   `json:"severity,omitempty"`
+	ReproSteps []string `json:"repro_steps,omitempty"`
+	Expected   string   `json:"expected,omitempty"`
+	Actual     string   `json:"actual,omitempty"`
+	// review
+	Questions []string `json:"questions,omitempty"`
+	Options   []string `json:"options,omitempty"`
+}
+
+type MessageResolution struct {
+	Outcome               string    `json:"outcome"`
+	Summary               string    `json:"summary"`
+	Artifacts             []string  `json:"artifacts,omitempty"`
+	NextRecommendedAction string    `json:"next_recommended_action,omitempty"`
+	ResolvedBy            string    `json:"resolved_by,omitempty"`
+	ResolvedAt            time.Time `json:"resolved_at"`
+}
+
+type Message struct {
+	ID           string             `json:"id"`
+	RootID       string             `json:"root_id"`
+	ParentID     string             `json:"parent_id,omitempty"`
+	WaitingForID string             `json:"waiting_for_id,omitempty"`
+	BoardPath    string             `json:"board_path"`
+	Type         string             `json:"type"`
+	From         NodeRef            `json:"from"`
+	To           NodeRef            `json:"to"`
+	Summary      string             `json:"summary"`
+	Details      *MessageDetails    `json:"details,omitempty"`
+	References   []string           `json:"references,omitempty"`
+	Targets      []string           `json:"targets,omitempty"`
+	Payload      string             `json:"payload,omitempty"`
+	Status       string             `json:"status"`
+	Resolution   *MessageResolution `json:"resolution,omitempty"`
+	RejectReason string             `json:"reject_reason,omitempty"`
+	History      []StatusTransition `json:"history,omitempty"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+}
+
+type OverviewResponse struct {
+	WorkspaceRoot        string         `json:"workspace_root"`
+	ActiveSessions       int            `json:"active_sessions"`
+	BlockedSessions      int            `json:"blocked_sessions"`
+	PendingApprovalCount int            `json:"pending_approval_count"`
+	ActiveThreadsCount   int            `json:"active_threads_count"`
+	StatusCounts         map[string]int `json:"status_counts"`
+}
+
+type ThreadFilter struct {
+	Box       string // "pending_approval" | "active" | "all" (기본: "all")
+	ToMode    string
+	SessionID string
+}
+
+type ThreadSummary struct {
+	RootID             string    `json:"root_id"`
+	Subject            string    `json:"subject"`
+	LatestMessageID    string    `json:"latest_message_id"`
+	LatestType         string    `json:"latest_type"`
+	LatestStatus       string    `json:"latest_status"`
+	LatestFrom         NodeRef   `json:"latest_from"`
+	LatestTo           NodeRef   `json:"latest_to"`
+	HasPendingApproval bool      `json:"has_pending_approval"`
+	HasWaitingResponse bool      `json:"has_waiting_response"`
+	MessageCount       int       `json:"message_count"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+type ThreadListResponse struct {
+	Threads []ThreadSummary `json:"threads"`
+}
+
+type GitDiffStat struct {
+	Available bool     `json:"available"`
+	Summary   string   `json:"summary,omitempty"`
+	Files     []string `json:"files,omitempty"`
+}
+
+type ThreadDetailResponse struct {
+	RootID           string         `json:"root_id"`
+	Subject          string         `json:"subject"`
+	BoardPath        string         `json:"board_path"`
+	BoardMarkdown    string         `json:"board_markdown"`
+	GitDiffStat      GitDiffStat    `json:"git_diff_stat"`
+	SenderViolations map[string]int `json:"sender_violations"`
+	Messages         []Message      `json:"messages"`
+}
+
+type SendMessageRequest struct {
+	ParentID   string          `json:"parent_id,omitempty"`
+	Type       string          `json:"type"`
+	From       NodeRef         `json:"from"`
+	To         NodeRef         `json:"to"`
+	Summary    string          `json:"summary"`
+	Details    *MessageDetails `json:"details,omitempty"`
+	References []string        `json:"references,omitempty"`
+	Targets    []string        `json:"targets,omitempty"`
+	Payload    string          `json:"payload,omitempty"`
+}
+
+type AskMessageRequest struct {
+	From       NodeRef  `json:"from"`
+	To         NodeRef  `json:"to"`
+	Summary    string   `json:"summary"`
+	Questions  []string `json:"questions,omitempty"`
+	Options    []string `json:"options,omitempty"`
+	References []string `json:"references,omitempty"`
+}
+
+type AskMessageResponse struct {
+	Parent Message `json:"parent"`
+	Child  Message `json:"child"`
+}
+
+type ReplyMessageRequest struct {
+	Outcome               string          `json:"outcome"`
+	Summary               string          `json:"summary"`
+	Artifacts             []string        `json:"artifacts,omitempty"`
+	NextRecommendedAction string          `json:"next_recommended_action,omitempty"`
+	ForwardTo             *NodeRef        `json:"forward_to,omitempty"`
+	ForwardType           string          `json:"forward_type,omitempty"`
+	ForwardTargets        []string        `json:"forward_targets,omitempty"`
+	ForwardDetails        *MessageDetails `json:"forward_details,omitempty"`
+}
+
+type ReplyMessageResponse struct {
+	Resolved    Message  `json:"resolved"`
+	WokenParent *Message `json:"woken_parent,omitempty"`
+	Forwarded   *Message `json:"forwarded,omitempty"`
+}
+
+type ApproveMessageResponse struct {
+	Message     Message `json:"message"`
+	SessionID   string  `json:"session_id,omitempty"`
+	ScopeLocked bool    `json:"scope_locked"`
+	Buffered    bool    `json:"buffered"`
+}
+
+type RejectMessageRequest struct {
+	Reason string `json:"reason"`
+}
+
+type CancelMessageRequest struct {
+	Reason string `json:"reason,omitempty"`
+}
+```
+- 입력 검증 메서드(`Validate() error`): `SendMessageRequest`(타입·수신자·요약 필수), `AskMessageRequest`(수신자·요약 필수), `ReplyMessageRequest`(요약 필수), `RejectMessageRequest`(`reason` 공백 불가).
+
+#### 3) `contract/schema/session.go`
+```go
+package schema
+
+import "time"
+
+type SessionState string
+
+const (
+	SessionStateWait    SessionState = "WAIT"
+	SessionStateBlocked SessionState = "BLOCKED"
+	SessionStateActive  SessionState = "ACTIVE"
+	SessionStateIdle    SessionState = "IDLE"
+)
+
+type SessionEvent struct {
+	Timestamp  time.Time `json:"timestamp"`
+	ToolCallID string    `json:"tool_call_id,omitempty"`
+	Decision   string    `json:"decision"`
+	Tool       string    `json:"tool"`
+	Target     string    `json:"target"`
+	RuleName   string    `json:"rule_name,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+}
+
+type SessionView struct {
+	ID                string         `json:"id"`
+	Mode              string         `json:"mode"`
+	State             SessionState   `json:"state"`
+	PID               int            `json:"pid"`
+	Workspace         string         `json:"workspace"`
+	ActiveHandoffID   string         `json:"active_handoff_id,omitempty"`
+	ActiveTaskSummary string         `json:"active_task_summary,omitempty"`
+	AllowedWritePaths []string       `json:"allowed_write_paths,omitempty"`
+	ViolationCount    int            `json:"violation_count"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
+	Events            []SessionEvent `json:"events"`
+}
+
+type SessionListResponse struct {
+	Sessions []SessionView `json:"sessions"`
+}
+
+type PolicyRuleView struct {
+	Name            string   `json:"name"`
+	Mode            string   `json:"mode"`
+	Type            string   `json:"type"`
+	Patterns        []string `json:"patterns,omitempty"`
+	ExcludePatterns []string `json:"exclude_patterns,omitempty"`
+	Message         string   `json:"message,omitempty"`
+}
+
+type SessionPolicyResponse struct {
+	SessionID         string           `json:"session_id"`
+	Mode              string           `json:"mode"`
+	PolicySource      string           `json:"policy_source"`
+	Warnings          []string         `json:"warnings,omitempty"`
+	AllowedWritePaths []string         `json:"allowed_write_paths,omitempty"`
+	Rules             []PolicyRuleView `json:"rules"`
+}
+
+type ResetViolationsResponse struct {
+	SessionID      string `json:"session_id"`
+	ViolationCount int    `json:"violation_count"`
+}
+```
+
+#### 4) `contract/schema/file.go` & `contract/schema/event.go`
+```go
+// file.go
+package schema
+
+type FileContentResponse struct {
+	Path        string `json:"path"`
+	SizeBytes   int64  `json:"size_bytes"`
+	ContentType string `json:"content_type"`
+	Content     string `json:"content"`
+}
+```
+```go
+// event.go
+package schema
+
+import "time"
+
+type SSEEventType string
+
+const (
+	SSEEventSnapshot         SSEEventType = "snapshot"
+	SSEEventHandoffsUpdated  SSEEventType = "handoffs_updated"
+	SSEEventApprovalRequired SSEEventType = "approval_required"
+	SSEEventSessionsUpdated  SSEEventType = "sessions_updated"
+)
+
+type SSEEvent struct {
+	Type SSEEventType `json:"type"`
+	Data any          `json:"data"`
+}
+
+type SnapshotEventData struct {
+	PendingApprovalCount int       `json:"pending_approval_count"`
+	ActiveSessions       int       `json:"active_sessions"`
+	Timestamp            time.Time `json:"timestamp"`
+}
+
+type HandoffsUpdatedEventData struct {
+	PendingApprovalCount int       `json:"pending_approval_count"`
+	UpdatedRootIDs       []string  `json:"updated_root_ids"`
+	Timestamp            time.Time `json:"timestamp"`
+}
+
+type ApprovalRequiredEventData struct {
+	MessageID string    `json:"message_id"`
+	RootID    string    `json:"root_id"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	Type      string    `json:"type"`
+	Summary   string    `json:"summary"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+type SessionsUpdatedEventData struct {
+	ActiveSessions    int       `json:"active_sessions"`
+	BlockedSessionIDs []string  `json:"blocked_session_ids"`
+	Timestamp         time.Time `json:"timestamp"`
+}
+```
+
+---
+
+### 7.2 `contract/` (공통 에러 및 레이어 인터페이스)
+
+#### 1) `contract/errors.go`
+```go
+package contract
+
+import "errors"
+
+var (
+	ErrNotFound             = errors.New("resource not found")
+	ErrInvalidInput         = errors.New("invalid input")
+	ErrInvalidTransition    = errors.New("invalid status transition")
+	ErrPathOutsideWorkspace = errors.New("path is outside workspace root")
+	ErrFileTooLarge         = errors.New("file exceeds maximum allowed size")
+	ErrForbiddenOrigin      = errors.New("forbidden request origin")
+)
+```
+
+#### 2) `contract/storage.go`
+```go
+package contract
+
+import (
+	"context"
+
+	"guard/internal/adapters/web/contract/schema"
+)
+
+type PolicySnapshot struct {
+	Source   string
+	Warnings []string
+	Rules    []schema.PolicyRuleView
+}
+
+type HandoffRepo interface {
+	List(ctx context.Context, rootID string) ([]schema.Message, error)
+	Get(ctx context.Context, id string) (*schema.Message, error)
+	Send(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
+	Ask(ctx context.Context, parentID string, req schema.AskMessageRequest, actor string) (schema.AskMessageResponse, error)
+	Reply(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error)
+	Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
+	Reject(ctx context.Context, id, reason, actor string) (schema.Message, error)
+	Cancel(ctx context.Context, id, reason, actor string) (schema.Message, error)
+}
+
+type SessionRepo interface {
+	ListActive(ctx context.Context) ([]schema.SessionView, error)
+	Get(ctx context.Context, id string) (*schema.SessionView, error)
+	ResetViolations(ctx context.Context, id string) (schema.ResetViolationsResponse, error)
+}
+
+type PolicyRepo interface {
+	LoadForWorkspace(workspaceRoot string) PolicySnapshot
+}
+
+type FileReader interface {
+	ReadWorkspaceFile(ctx context.Context, relPath string) (schema.FileContentResponse, error)
+}
+
+type GitInspector interface {
+	DiffStat(ctx context.Context) schema.GitDiffStat
+}
+```
+
+#### 3) `contract/service.go`
+```go
+package contract
+
+import (
+	"context"
+
+	"guard/internal/adapters/web/contract/schema"
+)
+
+type ThreadService interface {
+	Overview(ctx context.Context) (schema.OverviewResponse, error)
+	ListThreads(ctx context.Context, filter schema.ThreadFilter) (schema.ThreadListResponse, error)
+	GetThread(ctx context.Context, rootID string) (schema.ThreadDetailResponse, error)
+	SendMessage(ctx context.Context, req schema.SendMessageRequest) (schema.Message, error)
+	AskMessage(ctx context.Context, parentID string, req schema.AskMessageRequest) (schema.AskMessageResponse, error)
+	ReplyMessage(ctx context.Context, id string, req schema.ReplyMessageRequest) (schema.ReplyMessageResponse, error)
+	ApproveMessage(ctx context.Context, id string) (schema.ApproveMessageResponse, error)
+	RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.Message, error)
+	CancelMessage(ctx context.Context, id string, req schema.CancelMessageRequest) (schema.Message, error)
+}
+
+type SessionService interface {
+	ListSessions(ctx context.Context) (schema.SessionListResponse, error)
+	GetSessionPolicy(ctx context.Context, sessionID string) (schema.SessionPolicyResponse, error)
+	ResetViolations(ctx context.Context, sessionID string) (schema.ResetViolationsResponse, error)
+}
+
+type FileService interface {
+	ReadFile(ctx context.Context, relPath string) (schema.FileContentResponse, error)
+}
+
+type EventBroker interface {
+	Start(ctx context.Context)
+	Subscribe() (<-chan schema.SSEEvent, func())
+	Snapshot(ctx context.Context) schema.SnapshotEventData
+	Notify()
+}
+```
+
+#### 4) `contract/middleware.go` & `contract/api.go`
+```go
+// middleware.go
+package contract
+
+import "net/http"
+
+type Middleware func(http.Handler) http.Handler
+
+type MiddlewareSet struct {
+	Recover     Middleware
+	Logging     Middleware
+	OriginCheck Middleware
+}
+```
+```go
+// api.go
+package contract
+
+import "net/http"
+
+type RouterConfig struct {
+	Threads       ThreadService
+	Sessions      SessionService
+	Files         FileService
+	Events        EventBroker
+	Middlewares   MiddlewareSet
+	StaticHandler http.Handler
+}
+```
+
+---
+
+### 7.3 요구사항 ↔ 계약 매핑 체크리스트
+
+| 요구사항 | 담당 인터페이스 메서드 | 입출력 DTO |
+| :--- | :--- | :--- |
+| **FR-01** 메일함 요약 | `ThreadService.Overview` | `schema.OverviewResponse` |
+| **FR-02** 스레드 목록 조회 | `ThreadService.ListThreads` | `schema.ThreadFilter` → `schema.ThreadListResponse` |
+| **FR-03** 스레드 상세·승인 근거 | `ThreadService.GetThread` (`FileReader`, `GitInspector` 조합) | `schema.ThreadDetailResponse` |
+| **FR-04** 발송·질문·답장·승인·반려·취소 | `ThreadService.{Send,Ask,Reply,Approve,Reject,Cancel}Message` | `schema.*MessageRequest` / `Response` |
+| **FR-05** 첨부 문서 안전 조회 | `FileService.ReadFile` → `FileReader.ReadWorkspaceFile` | `schema.FileContentResponse`, `ErrPathOutsideWorkspace`, `ErrFileTooLarge` |
+| **FR-06** 세션·정책·위반 초기화 | `SessionService.{ListSessions,GetSessionPolicy,ResetViolations}` | `schema.SessionListResponse`, `SessionPolicyResponse`, `ResetViolationsResponse` |
+| **FR-07** 실시간 SSE Push | `EventBroker.{Start,Subscribe,Snapshot,Notify}` | `schema.SSEEvent` (4종 페이로드) |
+| **5.1** 루프백 Origin / 패닉 복구 | `MiddlewareSet.{OriginCheck,Recover,Logging}` | `schema.ErrorResponse`, `ErrForbiddenOrigin` |

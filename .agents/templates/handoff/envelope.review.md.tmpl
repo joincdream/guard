@@ -1,0 +1,42 @@
+{{- if ne .ToLabel "UNKNOWN" -}}
+### 🎫 [Ticket: {{ .Item.ID }}] {{ upper (printf "%s" .Item.Type) }} | {{ .FromLabel }} → {{ .ToLabel }}
+{{- else -}}
+### 🎫 [Ticket: {{ .Item.ID }}] {{ upper (printf "%s" .Item.Type) }} | from {{ .FromLabel }}
+{{- end }}
+
+**요약**: {{ trim .Item.Summary }}
+{{- if .DetailLines }}
+
+**구조화 상세**:
+{{- range .DetailLines }}
+{{ . }}
+{{- end }}
+{{- end }}
+{{- if or .BoardRef .Item.References }}
+
+**참조 문서 (Read-Only)**:
+{{- if .BoardRef }}
+- {{ .BoardRef }} *(전체 핑퐁 작업 로그 보드)*
+{{- end }}
+{{- range .Item.References }}
+{{- if trim . }}
+- {{ atRef . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Item.Targets }}
+
+**검토 대상**:
+{{- range .Item.Targets }}
+- `{{ trim . }}`
+{{- end }}
+{{- end }}
+{{- if trim .Item.Payload }}
+
+{{ trim .Item.Payload }}
+{{- end }}
+
+> **REVIEW 자동 수행 프로토콜** (`.agents/rules/guard-review.md` 준수):
+> 1. 결정론적 검증 실행: `make review-web` (`go vet`, `lint-web`, `contract-check-web`, `go test -race`)
+> 2. 의미론적 리뷰: `git diff`와 참조 설계서를 대조해 **허용 폴백 2곳(`git diff --stat`, 미생성 보드 파일) 외 임의 폴백·에러 삼킴·하드코딩·계약 우회·보안/동시성 결함** 점검
+> 3. 완료 처리: 결함 없으면 `guard handoff ack {{ .Item.ID }}` / 결함 발견 시 `guard handoff send --to <dev|plan|test> --type <fix|review> --parent {{ .Item.ID }} -m "<심각도별 결함 요약>"`

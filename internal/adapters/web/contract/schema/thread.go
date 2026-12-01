@@ -1,0 +1,238 @@
+package schema
+
+import (
+	"errors"
+	"strings"
+	"time"
+)
+
+// NodeRef identifies the sender or receiver mode/session of a handoff message.
+type NodeRef struct {
+	Mode      string `json:"mode,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// StatusTransition records a single lifecycle transition in a message history.
+type StatusTransition struct {
+	From      string    `json:"from,omitempty"`
+	To        string    `json:"to"`
+	Actor     string    `json:"actor"`
+	Note      string    `json:"note,omitempty"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// MessageDetails holds structured, type-specific fields attached to a message.
+type MessageDetails struct {
+	// task
+	Goal               string   `json:"goal,omitempty"`
+	AcceptanceCriteria []string `json:"acceptance_criteria,omitempty"`
+	OutOfScope         []string `json:"out_of_scope,omitempty"`
+	// verify
+	ChangesSummary    string   `json:"changes_summary,omitempty"`
+	TestCommands      []string `json:"test_commands,omitempty"`
+	VerificationFocus []string `json:"verification_focus,omitempty"`
+	// fix
+	DefectID   string   `json:"defect_id,omitempty"`
+	Severity   string   `json:"severity,omitempty"`
+	ReproSteps []string `json:"repro_steps,omitempty"`
+	Expected   string   `json:"expected,omitempty"`
+	Actual     string   `json:"actual,omitempty"`
+	// review
+	Questions []string `json:"questions,omitempty"`
+	Options   []string `json:"options,omitempty"`
+}
+
+// MessageResolution holds the outcome recorded when a message is resolved.
+type MessageResolution struct {
+	Outcome               string    `json:"outcome"`
+	Summary               string    `json:"summary"`
+	Artifacts             []string  `json:"artifacts,omitempty"`
+	NextRecommendedAction string    `json:"next_recommended_action,omitempty"`
+	ResolvedBy            string    `json:"resolved_by,omitempty"`
+	ResolvedAt            time.Time `json:"resolved_at"`
+}
+
+// Message represents a single email-style handoff message inside a thread.
+type Message struct {
+	ID           string             `json:"id"`
+	RootID       string             `json:"root_id"`
+	ParentID     string             `json:"parent_id,omitempty"`
+	WaitingForID string             `json:"waiting_for_id,omitempty"`
+	BoardPath    string             `json:"board_path"`
+	Type         string             `json:"type"`
+	From         NodeRef            `json:"from"`
+	To           NodeRef            `json:"to"`
+	Summary      string             `json:"summary"`
+	Details      *MessageDetails    `json:"details,omitempty"`
+	References   []string           `json:"references,omitempty"`
+	Targets      []string           `json:"targets,omitempty"`
+	Payload      string             `json:"payload,omitempty"`
+	Status       string             `json:"status"`
+	Resolution   *MessageResolution `json:"resolution,omitempty"`
+	RejectReason string             `json:"reject_reason,omitempty"`
+	History      []StatusTransition `json:"history,omitempty"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+}
+
+// OverviewResponse summarizes workspace sessions and mailbox counts for the dashboard header.
+type OverviewResponse struct {
+	WorkspaceRoot        string         `json:"workspace_root"`
+	ActiveSessions       int            `json:"active_sessions"`
+	BlockedSessions      int            `json:"blocked_sessions"`
+	PendingApprovalCount int            `json:"pending_approval_count"`
+	ActiveThreadsCount   int            `json:"active_threads_count"`
+	StatusCounts         map[string]int `json:"status_counts"`
+}
+
+// ThreadFilter narrows the mailbox thread listing.
+type ThreadFilter struct {
+	Box       string // "pending_approval" | "active" | "all" (default: "all")
+	ToMode    string
+	SessionID string
+}
+
+// ThreadSummary represents one email thread grouped by RootID in the thread list.
+type ThreadSummary struct {
+	RootID             string    `json:"root_id"`
+	Subject            string    `json:"subject"`
+	LatestMessageID    string    `json:"latest_message_id"`
+	LatestType         string    `json:"latest_type"`
+	LatestStatus       string    `json:"latest_status"`
+	LatestFrom         NodeRef   `json:"latest_from"`
+	LatestTo           NodeRef   `json:"latest_to"`
+	HasPendingApproval bool      `json:"has_pending_approval"`
+	HasWaitingResponse bool      `json:"has_waiting_response"`
+	MessageCount       int       `json:"message_count"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+// ThreadListResponse wraps a list of thread summaries.
+type ThreadListResponse struct {
+	Threads []ThreadSummary `json:"threads"`
+}
+
+// GitDiffStat summarizes uncommitted workspace changes for human approval review.
+type GitDiffStat struct {
+	Available bool     `json:"available"`
+	Summary   string   `json:"summary,omitempty"`
+	Files     []string `json:"files,omitempty"`
+}
+
+// ThreadDetailResponse returns all messages in a thread together with review context.
+type ThreadDetailResponse struct {
+	RootID           string         `json:"root_id"`
+	Subject          string         `json:"subject"`
+	BoardPath        string         `json:"board_path"`
+	BoardMarkdown    string         `json:"board_markdown"`
+	GitDiffStat      GitDiffStat    `json:"git_diff_stat"`
+	SenderViolations map[string]int `json:"sender_violations"`
+	Messages         []Message      `json:"messages"`
+}
+
+// SendMessageRequest is the payload for POST /api/messages.
+type SendMessageRequest struct {
+	ParentID   string          `json:"parent_id,omitempty"`
+	Type       string          `json:"type"`
+	From       NodeRef         `json:"from"`
+	To         NodeRef         `json:"to"`
+	Summary    string          `json:"summary"`
+	Details    *MessageDetails `json:"details,omitempty"`
+	References []string        `json:"references,omitempty"`
+	Targets    []string        `json:"targets,omitempty"`
+	Payload    string          `json:"payload,omitempty"`
+}
+
+// Validate checks required fields on SendMessageRequest.
+func (r SendMessageRequest) Validate() error {
+	if strings.TrimSpace(r.Type) == "" {
+		return errors.New("type is required")
+	}
+	if strings.TrimSpace(r.To.Mode) == "" && strings.TrimSpace(r.To.SessionID) == "" {
+		return errors.New("to.mode or to.session_id is required")
+	}
+	if strings.TrimSpace(r.Summary) == "" {
+		return errors.New("summary is required")
+	}
+	return nil
+}
+
+// AskMessageRequest is the payload for POST /api/messages/{id}/ask.
+type AskMessageRequest struct {
+	From       NodeRef  `json:"from"`
+	To         NodeRef  `json:"to"`
+	Summary    string   `json:"summary"`
+	Questions  []string `json:"questions,omitempty"`
+	Options    []string `json:"options,omitempty"`
+	References []string `json:"references,omitempty"`
+}
+
+// Validate checks required fields on AskMessageRequest.
+func (r AskMessageRequest) Validate() error {
+	if strings.TrimSpace(r.To.Mode) == "" && strings.TrimSpace(r.To.SessionID) == "" {
+		return errors.New("to.mode or to.session_id is required")
+	}
+	if strings.TrimSpace(r.Summary) == "" {
+		return errors.New("summary is required")
+	}
+	return nil
+}
+
+// AskMessageResponse is the response for POST /api/messages/{id}/ask.
+type AskMessageResponse struct {
+	Parent Message `json:"parent"`
+	Child  Message `json:"child"`
+}
+
+// ReplyMessageRequest is the payload for POST /api/messages/{id}/reply.
+type ReplyMessageRequest struct {
+	Outcome               string          `json:"outcome"`
+	Summary               string          `json:"summary"`
+	Artifacts             []string        `json:"artifacts,omitempty"`
+	NextRecommendedAction string          `json:"next_recommended_action,omitempty"`
+	ForwardTo             *NodeRef        `json:"forward_to,omitempty"`
+	ForwardType           string          `json:"forward_type,omitempty"`
+	ForwardTargets        []string        `json:"forward_targets,omitempty"`
+	ForwardDetails        *MessageDetails `json:"forward_details,omitempty"`
+}
+
+// Validate checks required fields on ReplyMessageRequest.
+func (r ReplyMessageRequest) Validate() error {
+	if strings.TrimSpace(r.Summary) == "" {
+		return errors.New("summary is required")
+	}
+	return nil
+}
+
+// ReplyMessageResponse is the response for POST /api/messages/{id}/reply.
+type ReplyMessageResponse struct {
+	Resolved    Message  `json:"resolved"`
+	WokenParent *Message `json:"woken_parent,omitempty"`
+	Forwarded   *Message `json:"forwarded,omitempty"`
+}
+
+// ApproveMessageResponse is the response for POST /api/messages/{id}/approve.
+type ApproveMessageResponse struct {
+	Message     Message `json:"message"`
+	SessionID   string  `json:"session_id,omitempty"`
+	ScopeLocked bool    `json:"scope_locked"`
+	Buffered    bool    `json:"buffered"`
+}
+
+// RejectMessageRequest is the payload for POST /api/messages/{id}/reject.
+type RejectMessageRequest struct {
+	Reason string `json:"reason"`
+}
+
+// Validate checks that a non-empty rejection reason is provided.
+func (r RejectMessageRequest) Validate() error {
+	if strings.TrimSpace(r.Reason) == "" {
+		return errors.New("reason is required")
+	}
+	return nil
+}
+
+// CancelMessageRequest is the payload for POST /api/messages/{id}/cancel.
+type CancelMessageRequest struct {
+	Reason string `json:"reason,omitempty"`
+}

@@ -98,6 +98,14 @@ rules:
       - "*_test.go"
     message: "[POLICY VIOLATION] TEST 모드에서는 doc/, test/, 테스트 파일(*_test.go)만 수정할 수 있습니다. 프로덕션 코드 수정이 필요하다면 우회하지 말고 작업을 중단한 뒤 `guard handoff send --to dev --type fix -m \"<결함 내용>\"`으로 DEV 모드에 요청하거나 사용자에게 보고하십시오."
 
+  # 3-0. TEST 모드 (Contract-First): PLAN 소유 컴파일 타임 계약 락 파일 수정 차단
+  - name: "guard-test-contract-lock-write"
+    mode: "TEST"
+    type: "write"
+    patterns:
+      - "**/contract_check_test.go"
+    message: "[CONTRACT LOCK] contract_check_test.go는 PLAN 소유 컴파일 타임 계약 락 파일이므로 TEST 모드에서 수정할 수 없습니다. 우회하지 말고 계약 변경이 필요하다면 `guard handoff send --to plan --type review -m \"<계약 변경 요청>\"`으로 PLAN 모드에 요청하거나 사용자에게 보고하십시오."
+
   # 3-1. TEST 모드: 셸 명령어를 통한 프로덕션 코드 열람 우회 차단
   - name: "guard-test-mode-command"
     mode: "TEST"
@@ -113,3 +121,29 @@ rules:
       - "awk"
       - "sed"
     message: "[POLICY VIOLATION] TEST 모드에서는 프로덕션 코드 열람에 쓰일 수 있는 명령어(git diff/show, rg, grep, awk, sed 등)를 실행할 수 없습니다. 우회하지 말고 허용된 문서·계약·테스트 파일만 사용하며, 추가 정보가 필요하면 작업을 중단하고 사용자에게 보고하십시오."
+
+  # 4. REVIEW 모드 (Read-Only): 정적 분석·의미론적 코드 리뷰 전용 (리뷰 리포트 외 쓰기 차단)
+  - name: "guard-review-mode-write"
+    mode: "REVIEW"
+    type: "write"
+    patterns:
+      - "**"
+    exclude_patterns:
+      - "doc/review/**"
+    message: "[POLICY VIOLATION] REVIEW 모드에서는 리뷰 리포트(doc/review/**) 외의 소스·테스트·설정 파일을 수정할 수 없습니다. 우회 수정하지 말고 결함을 발견했다면 `guard handoff send --to dev --type fix --parent <id> -m \"<결함 요약>\"`으로 DEV 모드에 위임하거나 사용자에게 보고하십시오."
+
+  # 4-1. REVIEW 모드: 저장소·파일 변경 명령 차단 (정적 분석·테스트·diff 조회 명령은 허용)
+  - name: "guard-review-mode-command"
+    mode: "REVIEW"
+    type: "command"
+    patterns:
+      - "git commit*"
+      - "git push*"
+      - "git reset*"
+      - "git checkout*"
+      - "git clean*"
+      - "make install*"
+      - "make fmt*"
+      - "rm *"
+      - "mv *"
+    message: "[POLICY VIOLATION] REVIEW 모드에서는 저장소나 파일을 변경하는 명령(git commit/push/reset, make install/fmt, rm, mv 등)을 실행할 수 없습니다. 정적 분석·테스트·diff 조회 명령만 사용하고, 수정이 필요하면 `guard handoff send --to dev --type fix -m \"<결함 요약>\"`으로 DEV 모드에 위임하거나 사용자에게 보고하십시오."

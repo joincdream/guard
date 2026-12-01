@@ -77,7 +77,7 @@ DEV 구현 전에 모든 인터페이스와 JSON DTO를 확정하고 컴파일 �
   - `assets.go`: `//go:embed` 정적 파일 서빙 + SPA `index.html` fallback (초기 placeholder `index.html` 포함)
   - `cmd/guard-web/main.go`: `--addr` (기본 `127.0.0.1:8787`), `--no-open`, 루프백 외 바인딩 시 경고 로그, `Coordinator`/`SessionManager` 초기화 및 종료 정리
 
-- **Stage 2 완료 기준**: `make build-web`, `go vet ./...`, `make lint`(`depguard` 포함) 에러 0건.
+- **Stage 2 완료 기준**: `make build-web`, `go vet ./...`, `make lint-web`(`depguard` 포함), `make contract-check-web` 에러 0건.
 
 ---
 
@@ -88,7 +88,7 @@ DEV 구현 전에 모든 인터페이스와 JSON DTO를 확정하고 컴파일 �
   1. **단위 테스트**: `storage`(보안·경계 케이스), `service`(Mock 기반 스레드/세션 상태/SSE 동시성), `middleware`(`Origin`, `Recover`)
   2. **블랙박스 API 계약 테스트 (`api_contract_test.go`)**: `httptest.NewServer(srv.Handler())` + `DisallowUnknownFields()` 엄격 디코딩, 에러 상태 코드, SSE 이벤트 수신 검증
   3. **E2E 테스트 (`test/e2e/web_api_test.go`)**: `t.TempDir()` + 격리 `HOME` + `127.0.0.1:0`으로 `./guard-web` 실제 바이너리 기동 후 발송 → 조회 → 승인 → 보드/Scope Lock 반영 → `SIGTERM` 종료 검증
-- **완료 기준**: `make gate-full` 통과 및 `internal/adapters/web/...` 커버리지 70% 이상 달성. 결함 발견 시 `DEV`로 `fix` Handoff 발행.
+- **완료 기준**: `make lint-web`, `make contract-check-web`, `go test -race -count=1 ./internal/adapters/web/... ./test/e2e/...` 및 `make gate-full` 통과, `internal/adapters/web/...` 커버리지 70% 이상 달성. 결함 발견 시 `DEV`로 `fix` Handoff 발행.
 
 ---
 
