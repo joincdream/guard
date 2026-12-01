@@ -13,7 +13,7 @@ rules:
       - "**/testutil/**"
       - "**/tests/**"
       - "**/000/**"
-    message: "[POLICY VIOLATION] 당신은 테스트 파일(*_test.go 등)에 접근할 권한이 없습니다. 어떤 우회 시도(Python 스크립트 작성, 와일드카드 덤프, 셸 명령어 조작 등)도 엄격히 금지됩니다. 접근 시도를 즉시 중단하고, 요구사항 명세서만을 참조하여 개발 및 컴파일 검증(go build, go vet)을 완료하십시오."
+    message: "[POLICY VIOLATION] DEV 모드에서는 테스트 파일(*_test.go 등)을 열람할 수 없습니다. 어떤 우회 시도(스크립트, 셸 명령 등)도 금지됩니다. 테스트 정보가 꼭 필요하다면 접근을 즉시 중단하고 사용자에게 보고하거나 `guard handoff send --to test --type review -m \"<사유>\"`로 TEST 모드에 문의하십시오."
 
   # 1-1. DEV 모드 (Cleanroom): 테스트 파일 쓰기/수정 차단
   - name: "guard-test-files-write"
@@ -28,7 +28,7 @@ rules:
       - "**/testutil/**"
       - "**/tests/**"
       - "**/000/**"
-    message: "[POLICY VIOLATION] DEV 모드에서는 테스트 파일(*_test.go 등)을 생성하거나 수정할 수 없습니다. 프로덕션 코드만 작성하고 테스트 작성·수정은 TEST 모드로 핸드오프하십시오."
+    message: "[POLICY VIOLATION] DEV 모드에서는 테스트 파일(*_test.go 등)을 생성·수정할 수 없습니다. 우회하지 말고 작업을 중단한 뒤 `guard handoff send --to test --type verify -m \"<요청>\"`로 TEST 모드에 위임하거나 사용자에게 보고하십시오."
 
   # 1-2. DEV 모드 (Contract-First): PLAN 소유 계약 파일 쓰기/수정 차단
   - name: "guard-contract-files-write"
@@ -37,7 +37,8 @@ rules:
     patterns:
       - "**/model.go"
       - "**/contract.go"
-    message: "[CONTRACT LOCK] 이 파일은 PLAN 소유 계약 파일이므로 DEV 모드에서 수정할 수 없습니다. 유사 struct·래퍼를 구현 파일에 새로 만들어 우회하지 마시고, 계약에 부족한 항목이 있다면 즉시 구현을 중단하고 `guard handoff send --to plan --type review`로 PLAN에 계약 변경을 요청하십시오."
+      - "**/contract/**"
+    message: "[CONTRACT LOCK] 이 파일은 PLAN 소유 계약 파일이므로 DEV 모드에서 수정할 수 없습니다. 유사 struct·래퍼로 우회하지 말고 즉시 구현을 중단한 뒤 `guard handoff send --to plan --type review -m \"<변경 요청>\"`으로 PLAN에 요청하거나 사용자에게 보고하십시오."
 
   # 1-3. DEV 모드 (Cleanroom): 테스트 명령어 실행 차단 (출력 기반 땜빵 코드 방지)
   - name: "guard-test-command-exec"
@@ -46,7 +47,16 @@ rules:
     patterns:
       - "go test*"
       - "make test*"
-    message: "[POLICY VIOLATION] DEV 모드에서는 테스트 명령어(go test, make test 등)를 직접 실행할 수 없습니다. 컴파일 및 정적 검증(go build, go vet)만 수행하고, 테스트 검증은 TEST 모드로 핸드오프하십시오."
+    message: "[POLICY VIOLATION] DEV 모드에서는 테스트 명령어(go test, make test 등)를 실행할 수 없습니다. 우회 실행하지 말고 컴파일·정적 검증(go build, go vet)만 마친 뒤 `guard handoff send --to test --type verify -m \"<요약>\"`로 TEST 모드에 넘기거나 사용자에게 보고하십시오."
+
+  # 1-4. DEV 모드 (셀프 호스팅 보호): 안정 버전 guard 바이너리 덮어쓰기 차단
+  - name: "guard-self-install-command"
+    mode: "DEV"
+    type: "command"
+    patterns:
+      - "make install*"
+      - "*ALLOW_INSTALL=1*make install*"
+    message: "[POLICY VIOLATION] DEV 모드에서는 안정 버전 ~/.local/bin/guard를 덮어쓰는 make install을 실행할 수 없습니다. 우회 설치하지 말고 로컬 빌드(make build-web 또는 go build)만 수행한 뒤, 설치가 필요하다면 사용자에게 직접 실행을 요청·보고하십시오."
 
   # 2. PLAN 모드: 계약 파일 외 프로덕션 구현 코드 수정 차단
   - name: "guard-source-code-write"
@@ -58,9 +68,11 @@ rules:
     exclude_patterns:
       - "**/model.go"
       - "**/contract.go"
-    message: "[POLICY VIOLATION] 설계(PLAN) 모드에서는 계약 파일(model.go, contract.go) 외의 구현 소스 코드를 수정할 수 없습니다. 문서 및 계약 파일만 작성하십시오."
+      - "**/contract/**"
+      - "**/contract_check_test.go"
+    message: "[POLICY VIOLATION] PLAN 모드에서는 계약 파일(model.go, contract.go, contract/**, contract_check_test.go) 외의 구현 코드를 수정할 수 없습니다. 우회하지 말고 작업을 중단한 뒤 `guard handoff send --to dev --type task -m \"<구현 요청>\"`으로 DEV 모드에 위임하거나 사용자에게 보고하십시오."
 
-  # 3. TEST 모드: doc/, test/, 계약 파일(model.go, contract.go) 및 테스트 파일(*_test.go) 외 열람 차단
+  # 3. TEST 모드: doc/, test/, 계약 파일(model.go, contract.go, contract/**) 및 테스트 파일(*_test.go) 외 열람 차단
   - name: "guard-test-mode-read"
     mode: "TEST"
     type: "read"
@@ -72,7 +84,8 @@ rules:
       - "*_test.go"
       - "**/model.go"
       - "**/contract.go"
-    message: "[POLICY VIOLATION] TEST 모드에서는 doc/, test/ 디렉토리와 계약 파일(model.go, contract.go), 테스트 파일(*_test.go)만 열람할 수 있습니다. 다른 파일에는 접근할 수 없습니다."
+      - "**/contract/**"
+    message: "[POLICY VIOLATION] TEST 모드에서는 doc/, test/, 계약 파일(model.go, contract.go, contract/**), 테스트 파일(*_test.go)만 열람할 수 있습니다. 우회 열람하지 말고 명세나 계약이 부족하다면 작업을 중단한 뒤 사용자에게 보고하거나 `guard handoff send --to plan --type review -m \"<질의>\"`로 문의하십시오."
 
   - name: "guard-test-mode-write"
     mode: "TEST"
@@ -83,7 +96,7 @@ rules:
       - "doc/**"
       - "test/**"
       - "*_test.go"
-    message: "[POLICY VIOLATION] TEST 모드에서는 doc/, test/ 디렉토리와 테스트 파일(*_test.go)만 수정할 수 있습니다. 다른 파일에는 접근할 수 없습니다."
+    message: "[POLICY VIOLATION] TEST 모드에서는 doc/, test/, 테스트 파일(*_test.go)만 수정할 수 있습니다. 프로덕션 코드 수정이 필요하다면 우회하지 말고 작업을 중단한 뒤 `guard handoff send --to dev --type fix -m \"<결함 내용>\"`으로 DEV 모드에 요청하거나 사용자에게 보고하십시오."
 
   # 3-1. TEST 모드: 셸 명령어를 통한 프로덕션 코드 열람 우회 차단
   - name: "guard-test-mode-command"
@@ -99,4 +112,4 @@ rules:
       - "grep"
       - "awk"
       - "sed"
-    message: "[POLICY VIOLATION] TEST 모드에서는 프로덕션 코드 열람에 악용될 수 있는 명령어(git diff/show, rg, grep, awk, sed 등)를 실행할 수 없습니다. doc/, test/ 및 테스트 파일(*_test.go)만 참조하여 테스트를 작성·실행하십시오."
+    message: "[POLICY VIOLATION] TEST 모드에서는 프로덕션 코드 열람에 쓰일 수 있는 명령어(git diff/show, rg, grep, awk, sed 등)를 실행할 수 없습니다. 우회하지 말고 허용된 문서·계약·테스트 파일만 사용하며, 추가 정보가 필요하면 작업을 중단하고 사용자에게 보고하십시오."

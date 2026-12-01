@@ -1,10 +1,11 @@
-.PHONY: help build install clean tools \
+.PHONY: help build build-web install clean tools \
         fmt fmt-check vet lint mod-check \
         test test-race coverage e2e \
         sec-vuln sec-secrets duplication \
         gate-fast gate gate-full
 
 BINARY          := guard
+WEB_BINARY      := guard-web
 INSTALL_DIR     := $(HOME)/.local/bin
 TOOLS_DIR       := $(CURDIR)/.bin
 BUILD_DIR       := $(CURDIR)/.build
@@ -22,7 +23,8 @@ DUPL            := $(or $(wildcard $(TOOLS_DIR)/dupl),$(shell command -v dupl 2>
 help:
 	@echo "Build & Install:"
 	@echo "  make build        Build $(BINARY) binary"
-	@echo "  make install      Install $(BINARY) to $(INSTALL_DIR)"
+	@echo "  make build-web    Build $(WEB_BINARY) standalone binary"
+	@echo "  make install      Install $(BINARY) to $(INSTALL_DIR) (requires ALLOW_INSTALL=1)"
 	@echo "  make clean        Remove build and coverage artifacts"
 	@echo "  make tools        Install pinned gate tools into $(TOOLS_DIR)"
 	@echo ""
@@ -51,13 +53,20 @@ help:
 build:
 	go build -o $(BINARY) ./cmd/guard
 
+build-web:
+	go build -o $(WEB_BINARY) ./cmd/guard-web
+
 install:
+	@if [ "$(ALLOW_INSTALL)" != "1" ]; then \
+		echo "❌ Refusing to overwrite $(INSTALL_DIR)/$(BINARY). Run 'ALLOW_INSTALL=1 make install' explicitly when ready to promote."; \
+		exit 1; \
+	fi
 	mkdir -p $(INSTALL_DIR)
 	go build -o $(INSTALL_DIR)/$(BINARY) ./cmd/guard
 	@echo "✅ Installed $(BINARY) to $(INSTALL_DIR)/$(BINARY)"
 
 clean:
-	rm -rf $(BINARY) $(BUILD_DIR)
+	rm -rf $(BINARY) $(WEB_BINARY) $(BUILD_DIR)
 
 # ==============================================================================
 # Tooling Setup

@@ -51,6 +51,60 @@ linters:
               desc: "internal/i18n must not depend on adapters"
             - pkg: "guard/internal/hub"
               desc: "internal/i18n must not depend on hub"
+        web-schema-isolation:
+          files:
+            - "**/internal/adapters/web/contract/schema/**"
+          deny:
+            - pkg: "net/http"
+              desc: "web/contract/schema must not depend on net/http"
+            - pkg: "guard/internal/hub"
+              desc: "web/contract/schema must not depend on internal/hub"
+            - pkg: "guard/internal/adapters/web/internal"
+              desc: "web/contract/schema must not depend on web/internal"
+        web-storage-isolation:
+          files:
+            - "**/internal/adapters/web/internal/storage/**"
+          deny:
+            - pkg: "net/http"
+              desc: "web/internal/storage must not depend on net/http"
+            - pkg: "database/sql"
+              desc: "web/internal/storage must use handoff.Coordinator instead of opening SQLite directly"
+            - pkg: "modernc.org/sqlite"
+              desc: "web/internal/storage must use handoff.Coordinator instead of opening SQLite directly"
+        web-service-isolation:
+          files:
+            - "**/internal/adapters/web/internal/service/**"
+          deny:
+            - pkg: "net/http"
+              desc: "web/internal/service must stay HTTP-agnostic"
+            - pkg: "guard/internal/adapters/web/internal/storage"
+              desc: "web/internal/service must depend on contract interfaces, not concrete storage"
+            - pkg: "guard/internal/hub"
+              desc: "web/internal/service must depend on contract interfaces, not internal/hub directly"
+            - pkg: "reflect"
+              desc: "web/internal/service must not use reflect to bypass interfaces"
+        web-middleware-isolation:
+          files:
+            - "**/internal/adapters/web/internal/middleware/**"
+          deny:
+            - pkg: "guard/internal/adapters/web/internal/service"
+              desc: "web/internal/middleware must not depend on service"
+            - pkg: "guard/internal/adapters/web/internal/storage"
+              desc: "web/internal/middleware must not depend on storage"
+            - pkg: "guard/internal/hub"
+              desc: "web/internal/middleware must not depend on internal/hub"
+        web-api-isolation:
+          files:
+            - "**/internal/adapters/web/internal/api/**"
+          deny:
+            - pkg: "guard/internal/adapters/web/internal/storage"
+              desc: "web/internal/api must call service interfaces, not storage directly"
+            - pkg: "guard/internal/adapters/web/internal/service"
+              desc: "web/internal/api must depend on contract interfaces, not concrete service"
+            - pkg: "guard/internal/hub"
+              desc: "web/internal/api must call service interfaces, not internal/hub directly"
+            - pkg: "reflect"
+              desc: "web/internal/api must not use reflect to bypass interfaces"
 
 issues:
   max-issues-per-linter: 0
