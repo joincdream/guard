@@ -1,0 +1,354 @@
+import { createPinia, setActivePinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiClient, ApiErrorShape, EventStreamClient, EventStreamHandlers } from '../contract/api';
+import type {
+  FileContentResponse,
+  Message,
+  OverviewResponse,
+  SessionPolicyResponse,
+  SessionView,
+  ThreadDetailResponse,
+  ThreadSummary,
+} from '../contract/schema';
+import { resetStoreDependencies, setStoreDependencies } from './registry';
+import { useEventSync } from './useEventSync';
+import { useFileStore } from './useFileStore';
+import { useSessionStore } from './useSessionStore';
+import { useThreadStore } from './useThreadStore';
+
+function makeMessage(overrides: Partial<Message> = {}): Message {
+  return {
+    id: 'msg-1',
+    root_id: 'root-1',
+    board_path: '.guard/board/root-1.md',
+    type: 'task',
+    from: { mode: 'plan', session_id: 'plan-1' },
+    to: { mode: 'dev', session_id: 'dev-1' },
+    summary: 'Implement frontend',
+    status: 'pending_approval',
+    created_at: '2026-12-02T10:00:00Z',
+    updated_at: '2026-12-02T10:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeThreadSummary(overrides: Partial<ThreadSummary> = {}): ThreadSummary {
+  return {
+    root_id: 'root-1',
+    subject: 'Implement frontend',
+    latest_message_id: 'msg-1',
+    latest_type: 'task',
+    latest_status: 'pending_approval',
+    latest_from: { mode: 'plan', session_id: 'plan-1' },
+    latest_to: { mode: 'dev', session_id: 'dev-1' },
+    has_pending_approval: true,
+    has_waiting_response: false,
+    message_count: 1,
+    updated_at: '2026-12-02T10:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeThreadDetail(overrides: Partial<ThreadDetailResponse> = {}): ThreadDetailResponse {
+  return {
+    root_id: 'root-1',
+    subject: 'Implement frontend',
+    board_path: '.guard/board/root-1.md',
+    board_markdown: '# Board',
+    git_diff_stat: { available: true, summary: '1 file changed', files: ['a.ts'] },
+    sender_violations: { 'plan-1': 0 },
+    messages: [makeMessage()],
+    ...overrides,
+  };
+}
+
+function makeSession(overrides: Partial<SessionView> = {}): SessionView {
+  return {
+    id: 'dev-1',
+    mode: 'DEV',
+    state: 'BLOCKED',
+    pid: 1234,
+    workspace: '/ws',
+    violation_count: 2,
+    created_at: '2026-12-02T09:00:00Z',
+    updated_at: '2026-12-02T10:00:00Z',
+    events: [],
+    ...overrides,
+  };
+}
+
+function makeApiError(status: number, code: ApiErrorShape['code'], message: string): Error & ApiErrorShape {
+  return Object.assign(new Error(message), { status, code, message });
+}
+
+interface MockDeps {
+  api: ApiClient;
+  events: EventStreamClient;
+  getCapturedHandlers: () => EventStreamHandlers | null;
+  disconnectSpy: ReturnType<typeof vi.fn<() => void>>;
+}
+
+function createMockDeps(): MockDeps {
+  const overview: OverviewResponse = {
+    workspace_root: '/ws',
+    active_sessions: 1,
+    blocked_sessions: 1,
+    pending_approval_count: 1,
+    active_threads_count: 1,
+    status_counts: { pending_approval: 1 },
+  };
+  const policy: SessionPolicyResponse = {
+    session_id: 'dev-1',
+    mode: 'DEV',
+    policy_source: 'guard-policy.yaml',
+    allowed_write_paths: ['web/src/**'],
+    rules: [{ name: 'deny-contract', mode: 'DEV', type: 'write_deny', patterns: ['web/src/contract/**'] }],
+  };
+  const fileResp: FileContentResponse = {
+    path: 'doc/a.md',
+    size_bytes: 6,
+    content_type: 'text/markdown',
+    content: '# Doc\n',
+  };
+
+  const api: ApiClient = {
+    getOverview: vi.fn().mockResolvedValue(overview),
+    listThreads: vi.fn().mockResolvedValue({ threads: [makeThreadSummary()] }),
+    getThread: vi.fn().mockResolvedValue(makeThreadDetail()),
+    sendMessage: vi.fn().mockResolvedValue(makeMessage({ id: 'msg-new', root_id: 'msg-new' })),
+    askMessage: vi.fn().mockResolvedValue({
+      parent: makeMessage({ status: 'waiting_response' }),
+      child: makeMessage({ id: 'msg-child', parent_id: 'msg-1' }),
+    }),
+    replyMessage: vi.fn().mockResolvedValue({ resolved: makeMessage({ status: 'resolved' }) }),
+    approveMessage: vi.fn().mockResolvedValue({ message: makeMessage({ status: 'delivered' }), scope_locked: true, buffered: false }),
+    rejectMessage: vi.fn().mockResolvedValue(makeMessage({ status: 'rejected', reject_reason: 'bad' })),
+    cancelMessage: vi.fn().mockResolvedValue(makeMessage({ status: 'cancelled' })),
+    listSessions: vi.fn().mockResolvedValue({ sessions: [makeSession()] }),
+    getSessionPolicy: vi.fn().mockResolvedValue(policy),
+    resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-1', violation_count: 0 }),
+    readFile: vi.fn().mockResolvedValue(fileResp),
+  };
+
+  let captured: EventStreamHandlers | null = null;
+  const disconnectSpy = vi.fn<() => void>();
+  const events: EventStreamClient = {
+    connect: vi.fn((handlers: EventStreamHandlers) => {
+      captured = handlers;
+      return disconnectSpy;
+    }),
+  };
+
+  return { api, events, getCapturedHandlers: () => captured, disconnectSpy };
+}
+
+describe('Pinia Stores (Blackbox)', () => {
+  let deps: MockDeps;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    deps = createMockDeps();
+    setStoreDependencies({ api: deps.api, events: deps.events });
+  });
+
+  afterEach(() => {
+    resetStoreDependencies();
+    vi.restoreAllMocks();
+  });
+
+  it('TC-FE-STR-01: useThreadStore fetches overview/threads, applies filters, and manages selection', async () => {
+    const store = useThreadStore();
+
+    await store.fetchOverview();
+    expect(store.overview?.workspace_root).toBe('/ws');
+
+    await store.fetchThreads();
+    expect(store.threads).toHaveLength(1);
+
+    await store.setBoxFilter('pending_approval');
+    expect(store.boxFilter).toBe('pending_approval');
+    expect(deps.api.listThreads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ box: 'pending_approval' }),
+    );
+
+    await store.setToModeFilter('dev');
+    expect(store.toModeFilter).toBe('dev');
+    expect(deps.api.listThreads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ box: 'pending_approval', to_mode: 'dev' }),
+    );
+
+    await store.selectThread('root-1');
+    expect(store.selectedRootId).toBe('root-1');
+    expect(store.selectedThread?.root_id).toBe('root-1');
+
+    store.clearSelection();
+    expect(store.selectedRootId).toBeNull();
+    expect(store.selectedThread).toBeNull();
+  });
+
+  it('TC-FE-STR-02: useThreadStore executes all 6 message actions and clears actionPendingId', async () => {
+    const store = useThreadStore();
+    await store.selectThread('root-1');
+
+    await store.sendMessage({ type: 'task', from: { mode: 'plan' }, to: { mode: 'dev' }, summary: 'new' });
+    expect(deps.api.sendMessage).toHaveBeenCalledTimes(1);
+    expect(store.actionPendingId).toBeNull();
+
+    await store.askMessage('msg-1', { from: { mode: 'dev' }, to: { mode: 'plan' }, summary: 'q?' });
+    expect(deps.api.askMessage).toHaveBeenCalledWith('msg-1', expect.objectContaining({ summary: 'q?' }));
+    expect(store.actionPendingId).toBeNull();
+
+    await store.replyMessage('msg-1', { outcome: 'completed', summary: 'done' });
+    expect(deps.api.replyMessage).toHaveBeenCalledWith('msg-1', expect.objectContaining({ outcome: 'completed' }));
+    expect(store.actionPendingId).toBeNull();
+
+    await store.approveMessage('msg-1');
+    expect(deps.api.approveMessage).toHaveBeenCalledWith('msg-1');
+    expect(store.actionPendingId).toBeNull();
+
+    await store.rejectMessage('msg-1', { reason: 'bad' });
+    expect(deps.api.rejectMessage).toHaveBeenCalledWith('msg-1', { reason: 'bad' });
+    expect(store.actionPendingId).toBeNull();
+
+    await store.cancelMessage('msg-1', { reason: 'cancel' });
+    expect(deps.api.cancelMessage).toHaveBeenCalledWith('msg-1', { reason: 'cancel' });
+    expect(store.actionPendingId).toBeNull();
+  });
+
+  it('TC-FE-STR-03: useThreadStore resyncs thread & mailbox on 409 INVALID_TRANSITION', async () => {
+    const store = useThreadStore();
+    await store.selectThread('root-1');
+    vi.mocked(deps.api.getThread).mockClear();
+    vi.mocked(deps.api.listThreads).mockClear();
+
+    vi.mocked(deps.api.approveMessage).mockRejectedValueOnce(
+      makeApiError(409, 'INVALID_TRANSITION', 'already approved'),
+    );
+
+    await expect(store.approveMessage('msg-1')).rejects.toThrow();
+    expect(store.error).toBeTruthy();
+    expect(store.actionPendingId).toBeNull();
+    expect(deps.api.getThread).toHaveBeenCalledWith('root-1');
+    expect(deps.api.listThreads).toHaveBeenCalled();
+  });
+
+  it('TC-FE-STR-04: useSessionStore fetches sessions, loads policy on selection, and resets violations', async () => {
+    const store = useSessionStore();
+
+    await store.fetchSessions();
+    expect(store.sessions).toHaveLength(1);
+
+    await store.selectSession('dev-1');
+    expect(store.selectedSessionId).toBe('dev-1');
+    expect(store.selectedPolicy?.session_id).toBe('dev-1');
+
+    const res = await store.resetViolations('dev-1');
+    expect(res.violation_count).toBe(0);
+    expect(deps.api.resetViolations).toHaveBeenCalledWith('dev-1');
+    expect(vi.mocked(deps.api.listSessions).mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    store.clearSelection();
+    expect(store.selectedSessionId).toBeNull();
+    expect(store.selectedPolicy).toBeNull();
+  });
+
+  it('TC-FE-STR-05: useFileStore handles openFile success, error, and close', async () => {
+    const store = useFileStore();
+
+    await store.openFile('doc/a.md');
+    expect(store.isOpen).toBe(true);
+    expect(store.currentPath).toBe('doc/a.md');
+    expect(store.file?.content).toBe('# Doc\n');
+    expect(store.error).toBeNull();
+
+    store.close();
+    expect(store.isOpen).toBe(false);
+    expect(store.file).toBeNull();
+
+    vi.mocked(deps.api.readFile).mockRejectedValueOnce(
+      makeApiError(403, 'PATH_OUTSIDE_WORKSPACE', 'outside root'),
+    );
+    await store.openFile('../secret');
+    expect(store.isOpen).toBe(true);
+    expect(store.error).toBeTruthy();
+  });
+
+  it('TC-FE-STR-06: useEventSync syncs stores on all 4 SSE events and safely invokes Notification API', async () => {
+    const threadStore = useThreadStore();
+    const sessionStore = useSessionStore();
+    const sync = useEventSync();
+
+    await threadStore.selectThread('root-1');
+    await sessionStore.selectSession('dev-1');
+    vi.mocked(deps.api.getOverview).mockClear();
+    vi.mocked(deps.api.listThreads).mockClear();
+    vi.mocked(deps.api.getThread).mockClear();
+    vi.mocked(deps.api.listSessions).mockClear();
+
+    sync.start();
+    const handlers = deps.getCapturedHandlers();
+    expect(handlers).not.toBeNull();
+
+    // 1. snapshot
+    handlers?.onStateChange?.('connected');
+    handlers?.onSnapshot?.({ pending_approval_count: 2, active_sessions: 1, timestamp: '2026-12-02T10:00:00Z' });
+    expect(sync.connectionState).toBe('connected');
+
+    // 2. handoffs_updated with unrelated root -> should not refetch selectedThread
+    handlers?.onHandoffsUpdated?.({ pending_approval_count: 2, updated_root_ids: ['other-root'], timestamp: '2026-12-02T10:01:00Z' });
+    await Promise.resolve();
+    expect(deps.api.getOverview).toHaveBeenCalled();
+    expect(deps.api.listThreads).toHaveBeenCalled();
+    expect(deps.api.getThread).not.toHaveBeenCalled();
+
+    // 3. handoffs_updated with selected root -> must refetch selectedThread
+    handlers?.onHandoffsUpdated?.({ pending_approval_count: 1, updated_root_ids: ['root-1'], timestamp: '2026-12-02T10:02:00Z' });
+    await Promise.resolve();
+    expect(deps.api.getThread).toHaveBeenCalledWith('root-1');
+
+    // 4. sessions_updated -> refreshes sessions & overview
+    handlers?.onSessionsUpdated?.({ active_sessions: 1, blocked_session_ids: ['dev-1'], timestamp: '2026-12-02T10:03:00Z' });
+    await Promise.resolve();
+    expect(deps.api.listSessions).toHaveBeenCalled();
+
+    // 5. approval_required with Notification granted
+    const notifSpy = vi.fn();
+    class FakeNotification {
+      static permission: NotificationPermission = 'granted';
+      constructor(title: string, options?: NotificationOptions) {
+        notifSpy(title, options);
+      }
+    }
+    vi.stubGlobal('Notification', FakeNotification);
+
+    handlers?.onApprovalRequired?.({
+      message_id: 'm-99',
+      root_id: 'root-99',
+      from: 'dev',
+      to: 'test',
+      type: 'verify',
+      summary: 'Ready for QA',
+      timestamp: '2026-12-02T10:04:00Z',
+    });
+    await Promise.resolve();
+    expect(notifSpy).toHaveBeenCalledTimes(1);
+
+    // 6. approval_required when Notification is undefined -> must not throw
+    vi.stubGlobal('Notification', undefined);
+    expect(() =>
+      handlers?.onApprovalRequired?.({
+        message_id: 'm-100',
+        root_id: 'root-100',
+        from: 'dev',
+        to: 'test',
+        type: 'verify',
+        summary: 'No Notification API',
+        timestamp: '2026-12-02T10:05:00Z',
+      }),
+    ).not.toThrow();
+
+    sync.stop();
+    expect(deps.disconnectSpy).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});

@@ -1,0 +1,301 @@
+// PLAN-owned transport DTOs and SSE event contracts mirroring
+// internal/adapters/web/contract/schema/*.go 1:1.
+// DEV/TEST read-only.
+
+export type ErrorCode =
+  | 'INVALID_INPUT'
+  | 'FORBIDDEN_ORIGIN'
+  | 'PATH_OUTSIDE_WORKSPACE'
+  | 'NOT_FOUND'
+  | 'INVALID_TRANSITION'
+  | 'FILE_TOO_LARGE'
+  | 'INTERNAL_ERROR';
+
+export interface ErrorDetail {
+  code: ErrorCode;
+  message: string;
+}
+
+export interface ErrorResponse {
+  error: ErrorDetail;
+}
+
+export interface NodeRef {
+  mode?: string;
+  session_id?: string;
+}
+
+export interface StatusTransition {
+  from?: string;
+  to: string;
+  actor: string;
+  note?: string;
+  timestamp: string;
+}
+
+export interface MessageDetails {
+  // task
+  goal?: string;
+  acceptance_criteria?: string[];
+  out_of_scope?: string[];
+  // verify
+  changes_summary?: string;
+  test_commands?: string[];
+  verification_focus?: string[];
+  // fix
+  defect_id?: string;
+  severity?: string;
+  repro_steps?: string[];
+  expected?: string;
+  actual?: string;
+  // review
+  questions?: string[];
+  options?: string[];
+}
+
+export interface MessageResolution {
+  outcome: string;
+  summary: string;
+  artifacts?: string[];
+  next_recommended_action?: string;
+  resolved_by?: string;
+  resolved_at: string;
+}
+
+export type MessageStatus =
+  | 'pending_approval'
+  | 'queued'
+  | 'delivered'
+  | 'in_progress'
+  | 'waiting_response'
+  | 'resolved'
+  | 'rejected'
+  | 'cancelled';
+
+export type MessageType = 'task' | 'verify' | 'fix' | 'review';
+
+export interface Message {
+  id: string;
+  root_id: string;
+  parent_id?: string;
+  waiting_for_id?: string;
+  board_path: string;
+  type: string;
+  from: NodeRef;
+  to: NodeRef;
+  summary: string;
+  details?: MessageDetails;
+  references?: string[];
+  targets?: string[];
+  payload?: string;
+  status: string;
+  resolution?: MessageResolution;
+  reject_reason?: string;
+  history?: StatusTransition[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OverviewResponse {
+  workspace_root: string;
+  active_sessions: number;
+  blocked_sessions: number;
+  pending_approval_count: number;
+  active_threads_count: number;
+  status_counts: Record<string, number>;
+}
+
+export type ThreadBoxFilter = 'all' | 'pending_approval' | 'active';
+
+export interface ThreadFilter {
+  box?: ThreadBoxFilter;
+  to_mode?: string;
+  session_id?: string;
+}
+
+export interface ThreadSummary {
+  root_id: string;
+  subject: string;
+  latest_message_id: string;
+  latest_type: string;
+  latest_status: string;
+  latest_from: NodeRef;
+  latest_to: NodeRef;
+  has_pending_approval: boolean;
+  has_waiting_response: boolean;
+  message_count: number;
+  updated_at: string;
+}
+
+export interface ThreadListResponse {
+  threads: ThreadSummary[];
+}
+
+export interface GitDiffStat {
+  available: boolean;
+  summary?: string;
+  files?: string[];
+}
+
+export interface ThreadDetailResponse {
+  root_id: string;
+  subject: string;
+  board_path: string;
+  board_markdown: string;
+  git_diff_stat: GitDiffStat;
+  sender_violations: Record<string, number>;
+  messages: Message[];
+}
+
+export interface SendMessageRequest {
+  parent_id?: string;
+  type: string;
+  from: NodeRef;
+  to: NodeRef;
+  summary: string;
+  details?: MessageDetails;
+  references?: string[];
+  targets?: string[];
+  payload?: string;
+}
+
+export interface AskMessageRequest {
+  from: NodeRef;
+  to: NodeRef;
+  summary: string;
+  questions?: string[];
+  options?: string[];
+  references?: string[];
+}
+
+export interface AskMessageResponse {
+  parent: Message;
+  child: Message;
+}
+
+export interface ReplyMessageRequest {
+  outcome: string;
+  summary: string;
+  artifacts?: string[];
+  next_recommended_action?: string;
+  forward_to?: NodeRef;
+  forward_type?: string;
+  forward_targets?: string[];
+  forward_details?: MessageDetails;
+}
+
+export interface ReplyMessageResponse {
+  resolved: Message;
+  woken_parent?: Message;
+  forwarded?: Message;
+}
+
+export interface ApproveMessageResponse {
+  message: Message;
+  session_id?: string;
+  scope_locked: boolean;
+  buffered: boolean;
+}
+
+export interface RejectMessageRequest {
+  reason: string;
+}
+
+export interface CancelMessageRequest {
+  reason?: string;
+}
+
+export type SessionState = 'WAIT' | 'BLOCKED' | 'ACTIVE' | 'IDLE';
+
+export interface SessionEvent {
+  timestamp: string;
+  tool_call_id?: string;
+  decision: string;
+  tool: string;
+  target: string;
+  rule_name?: string;
+  reason?: string;
+}
+
+export interface SessionView {
+  id: string;
+  mode: string;
+  state: SessionState;
+  pid: number;
+  workspace: string;
+  active_handoff_id?: string;
+  active_task_summary?: string;
+  allowed_write_paths?: string[];
+  violation_count: number;
+  created_at: string;
+  updated_at: string;
+  events: SessionEvent[];
+}
+
+export interface SessionListResponse {
+  sessions: SessionView[];
+}
+
+export interface PolicyRuleView {
+  name: string;
+  mode: string;
+  type: string;
+  patterns?: string[];
+  exclude_patterns?: string[];
+  message?: string;
+}
+
+export interface SessionPolicyResponse {
+  session_id: string;
+  mode: string;
+  policy_source: string;
+  warnings?: string[];
+  allowed_write_paths?: string[];
+  rules: PolicyRuleView[];
+}
+
+export interface ResetViolationsResponse {
+  session_id: string;
+  violation_count: number;
+}
+
+export interface FileContentResponse {
+  path: string;
+  size_bytes: number;
+  content_type: string;
+  content: string;
+}
+
+export type SSEEventType =
+  | 'snapshot'
+  | 'handoffs_updated'
+  | 'approval_required'
+  | 'sessions_updated';
+
+export interface SnapshotEventData {
+  pending_approval_count: number;
+  active_sessions: number;
+  timestamp: string;
+}
+
+export interface HandoffsUpdatedEventData {
+  pending_approval_count: number;
+  updated_root_ids: string[];
+  timestamp: string;
+}
+
+export interface ApprovalRequiredEventData {
+  message_id: string;
+  root_id: string;
+  from: string;
+  to: string;
+  type: string;
+  summary: string;
+  timestamp: string;
+}
+
+export interface SessionsUpdatedEventData {
+  active_sessions: number;
+  blocked_session_ids: string[];
+  timestamp: string;
+}

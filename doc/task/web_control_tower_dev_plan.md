@@ -13,11 +13,11 @@
 
 개발을 시작하기 전에 AI가 계약이나 안정 버전 `guard`를 침범하지 못하도록 규칙을 먼저 잠근다.
 
-| 작업 | 대상 파일 | 내용 |
-| :--- | :--- | :--- |
-| **0.1 모드별 정책 설정** | `guard-policy.yaml` | `PLAN`(`doc/**`, `web/contract/**`, `contract_check_test.go`), `DEV`(`web/internal/**`, `server.go`, `assets.go`, `cmd/guard-web/**`, `web/**`), `TEST`(`*_test.go`, `test/e2e/web_*_test.go`) 쓰기 권한 분리 및 `make install` 명령 차단 추가. |
-| **0.2 레이어 우회 린트 규칙** | `.golangci.yml` | `depguard`에 `web/internal/api`, `web/internal/service`, `web/internal/middleware`의 금지 import 규칙(`storage`, `internal/hub/*`, `net/http`, `reflect`) 추가. |
-| **0.3 Makefile 안전 가드** | `Makefile` | `install` 타겟에 `ALLOW_INSTALL=1` 가드 추가(실수 덮어쓰기 방지) 및 `build-web` (`go build -o guard-web ./cmd/guard-web`) 타겟 신설. |
+| 작업                     | 대상 파일               | 내용                                                                                                                                                                                                                                 |
+| :--------------------- | :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0.1 모드별 정책 설정**      | `guard-policy.yaml` | `PLAN`(`doc/**`, `web/contract/**`, `contract_check_test.go`), `DEV`(`web/internal/**`, `server.go`, `assets.go`, `cmd/guard-web/**`, `web/**`), `TEST`(`*_test.go`, `test/e2e/web_*_test.go`) 쓰기 권한 분리 및 `make install` 명령 차단 추가. |
+| **0.2 레이어 우회 린트 규칙**   | `.golangci.yml`     | `depguard`에 `web/internal/api`, `web/internal/service`, `web/internal/middleware`의 금지 import 규칙(`storage`, `internal/hub/*`, `net/http`, `reflect`) 추가.                                                                            |
+| **0.3 Makefile 안전 가드** | `Makefile`          | `install` 타겟에 `ALLOW_INSTALL=1` 가드 추가(실수 덮어쓰기 방지) 및 `build-web` (`go build -o guard-web ./cmd/guard-web`) 타겟 신설.                                                                                                                   |
 
 - **완료 기준**: `make lint` 정상 동작, `make install` 단독 실행 시 가드로 차단됨.
 
@@ -94,13 +94,15 @@ DEV 구현 전에 모든 인터페이스와 JSON DTO를 확정하고 컴파일 �
 
 ## Stage 4: Frontend SPA 구축 및 단일 바이너리 통합 (`PLAN` → `DEV` → `TEST`)
 
-Backend API와 SSE가 `make gate-full`로 고정된 뒤 프론트엔드를 얹는다.
+Backend API와 SSE가 `make gate-full`로 고정된 뒤, [17_web_control_tower_frontend_design.md](../17_web_control_tower_frontend_design.md) 기준으로 **Vue 3 (`<script setup lang="ts">`) + TypeScript (`strict`) + Vite + Pinia (Setup Store) + Tailwind CSS (다크 모드 전용)** SPA를 SoC 4계층으로 구축한다.
 
-| 작업 | 대상 경로 | 내용 |
-| :--- | :--- | :--- |
-| **4.1 프론트엔드 스캐폴딩** | `web/` | Vite + React + TypeScript + Tailwind 초기화, `/api` 개발 프록시, `contract/schema` 1:1 TypeScript 타입 및 자동 재연결 SSE 훅 구현. |
-| **4.2 이메일 스레드형 UI** | `web/src/components/` | 3단 레이아웃(좌측: 메일함 필터·세션 목록 / 중앙: 스레드 목록 / 우측: 시간순 메시지 타래 + `References` 프리뷰 + 공유 보드 + `git diff` + 승인·반려·답장·새 메시지 발송) 및 브라우저 알림 연동. |
-| **4.3 임베드 통합 및 샌드박스 검증** | `internal/adapters/web/assets.go`, `Makefile` | `make web-build` → `web/dist`를 `//go:embed`로 `./guard-web` 단일 바이너리에 포함. `HOME=/tmp/guard-sandbox ./guard-web --addr 127.0.0.1:18787`로 수동 검증 후 `make gate-full` 최종 통과. |
+| 작업 | 담당 | 대상 경로 | 내용 |
+| :--- | :---: | :--- | :--- |
+| **4.0 계약 동결 및 가드레일** | `PLAN` | `guard-policy.yaml`, `Makefile`, `web/src/contract/{schema,api,store}.ts` | `web/src/contract/**` 쓰기 격리 규칙 추가, `web-build`/`lint-frontend`/`test-frontend` Makefile 타겟 추가, Go `contract/schema` 1:1 TypeScript DTO 및 `ApiClient`/`EventStreamClient`/`Store` 인터페이스 동결. |
+| **4.1 스캐폴딩 & Transport (`api/`)** | `DEV` | `web/{package.json,tsconfig.json,vite.config.ts,eslint.config.js,vitest.config.ts,index.html}`, `web/src/api/**` | Vite + Vue 3 + TypeScript + Tailwind + ESLint(`script-setup` 강제·`no-restricted-imports` 레이어 차단) 초기화, `/api` 프록시, `guardApi.ts`(13개 REST) 및 `sseClient.ts`(지수 백오프 재연결) 구현. |
+| **4.2 Data Store (`stores/`)** | `DEV` | `web/src/stores/**` | Pinia Setup Store 기반 `useThreadStore`, `useSessionStore`, `useFileStore`, `useEventSync`(SSE 동기화 + 브라우저 `Notification API`) 구현. |
+| **4.3 UI 컴포넌트 & 조립** | `DEV` | `web/src/components/**`, `web/src/{App.vue,main.ts,style.css}` | 경량 다크 테마 프리미티브 4종(`StatusBadge`, `ActionButton`, `ModalDialog`, `EmptyState`), 3단 레이아웃(좌측 메일함·세션 / 중앙 스레드 목록 / 우측 스레드 상세↔세션 상세 전환), `BoardViewer`/`FilePreviewDrawer`(`markdown-it`+`dompurify`), `ComposeModal`/`ReplyAskModal`/`RejectModal` 구현 및 `main.ts` 조립. |
+| **4.4 블랙박스 테스트 & 통합 검증** | `TEST` → `DEV` | `web/src/**/*.test.ts`, `internal/adapters/web/dist/**` | Vitest + `@vue/test-utils` 기반 `api/`·`stores/`·`components/` 블랙박스 테스트 작성(`make lint-frontend`, `make test-frontend`), `make web-build` → `make build-web` 단일 바이너리 통합 후 `HOME=/tmp/guard-sandbox ./guard-web --addr 127.0.0.1:18787` 수동 검증. |
 
 ---
 

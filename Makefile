@@ -1,6 +1,6 @@
-.PHONY: help build build-web install clean tools \
-        fmt fmt-check vet lint lint-web contract-check-web review-web mod-check \
-        test test-race coverage e2e \
+.PHONY: help build build-web build-web-full web-install web-build install clean tools \
+        fmt fmt-check vet lint lint-web lint-frontend contract-check-web review-web mod-check \
+        test test-race test-frontend coverage e2e \
         sec-vuln sec-secrets duplication \
         gate-fast gate gate-full
 
@@ -24,6 +24,11 @@ help:
 	@echo "Build & Install:"
 	@echo "  make build        Build $(BINARY) binary"
 	@echo "  make build-web    Build $(WEB_BINARY) standalone binary"
+	@echo "  make web-install  Install frontend dependencies (web/)"
+	@echo "  make web-build    Build frontend SPA and sync to internal/adapters/web/dist"
+	@echo "  make build-web-full  Build frontend SPA and embed into $(WEB_BINARY) binary"
+	@echo "  make lint-frontend   Run vue-tsc --noEmit and eslint in web/"
+	@echo "  make test-frontend   Run vitest in web/"
 	@echo "  make install      Install $(BINARY) to $(INSTALL_DIR) (requires ALLOW_INSTALL=1)"
 	@echo "  make clean        Remove build and coverage artifacts"
 	@echo "  make tools        Install pinned gate tools into $(TOOLS_DIR)"
@@ -58,6 +63,26 @@ build:
 
 build-web:
 	go build -o $(WEB_BINARY) ./cmd/guard-web
+
+web-install:
+	cd web && npm ci
+
+web-build:
+	cd web && npm run build
+	rm -rf internal/adapters/web/dist
+	cp -r web/dist internal/adapters/web/dist
+	@echo "✅ Frontend synced to internal/adapters/web/dist"
+
+build-web-full: web-build build-web
+	@echo "✅ Built $(WEB_BINARY) with embedded frontend"
+
+lint-frontend:
+	cd web && npm run typecheck && npm run lint
+	@echo "✅ lint-frontend passed"
+
+test-frontend:
+	cd web && npm run test -- --run
+	@echo "✅ test-frontend passed"
 
 install:
 	@if [ "$(ALLOW_INSTALL)" != "1" ]; then \

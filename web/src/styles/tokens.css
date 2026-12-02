@@ -1,0 +1,103 @@
+/*
+ * PLAN-owned Global Design Tokens for guard-web (Dark Mode Default).
+ * Single Source of Truth for colors, typography, surfaces, and status semantics.
+ * Components MUST reference these semantic tokens (e.g. bg-canvas, text-fg-primary,
+ * text-page-title) and MUST NOT hardcode raw palette colors (bg-slate-*, #hex, etc.).
+ */
+
+@theme {
+  /* === Surfaces === */
+  --color-canvas: #020617;
+  --color-surface: #0f172a;
+  --color-surface-elevated: #1e293b;
+  --color-surface-hover: #1e293b;
+  --color-surface-active: #334155;
+  --color-backdrop: rgb(2 6 23 / 0.75);
+
+  /* === Borders === */
+  --color-border-subtle: #1e293b;
+  --color-border-strong: #334155;
+
+  /* === Foreground / Text === */
+  --color-fg-primary: #f1f5f9;
+  --color-fg-secondary: #94a3b8;
+  --color-fg-muted: #64748b;
+  --color-fg-inverse: #020617;
+
+  /* === Actions / Brand === */
+  --color-action-primary: #0284c7;
+  --color-action-primary-hover: #0ea5e9;
+  --color-action-approve: #059669;
+  --color-action-approve-hover: #10b981;
+  --color-action-danger: #e11d48;
+  --color-action-danger-hover: #f43f5e;
+  --color-focus-ring: #38bdf8;
+
+  /* === Semantic Status Colors === */
+  --color-status-wait: #fcd34d;
+  --color-status-wait-bg: rgb(245 158 11 / 0.15);
+  --color-status-wait-border: rgb(245 158 11 / 0.35);
+
+  --color-status-blocked: #fda4af;
+  --color-status-blocked-bg: rgb(244 63 94 / 0.15);
+  --color-status-blocked-border: rgb(244 63 94 / 0.35);
+
+  --color-status-active: #6ee7b7;
+  --color-status-active-bg: rgb(16 185 129 / 0.15);
+  --color-status-active-border: rgb(16 185 129 / 0.35);
+
+  --color-status-info: #7dd3fc;
+  --color-status-info-bg: rgb(14 165 233 / 0.15);
+  --color-status-info-border: rgb(14 165 233 / 0.35);
+
+  --color-status-waiting: #d8b4fe;
+  --color-status-waiting-bg: rgb(168 85 247 / 0.15);
+  --color-status-waiting-border: rgb(168 85 247 / 0.35);
+
+  --color-status-idle: #94a3b8;
+  --color-status-idle-bg: rgb(100 116 139 / 0.2);
+  --color-status-idle-border: rgb(100 116 139 / 0.35);
+
+  /* === Typography === */
+  --font-sans: "Inter", "Pretendard", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-page-title: 1.125rem;
+  --text-page-title--line-height: 1.5rem;
+  --text-section-title: 0.875rem;
+  --text-section-title--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.375rem;
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1rem;
+  --text-code: 0.75rem;
+  --text-code--line-height: 1.125rem;
+
+  /* === Layout Dimensions === */
+  --spacing-sidebar: 15rem;      /* 240px */
+  --spacing-thread-list: 22.5rem; /* 360px */
+  --spacing-topbar: 3rem;        /* 48px */
+
+  /* === Radius === */
+  --radius-panel: 0.5rem;
+  --radius-control: 0.375rem;
+  --radius-badge: 9999px;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-fg-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
