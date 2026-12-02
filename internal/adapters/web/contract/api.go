@@ -11,3 +11,7 @@ type RouterConfig struct {
 	Middlewares   MiddlewareSet
 	StaticHandler http.Handler
 }
+
+// NewRouterFunc is the constructor contract for internal/adapters/web/internal/api.
+// NewRouter is the only exported symbol allowed in the api package.
+type NewRouterFunc func(cfg RouterConfig) http.Handler

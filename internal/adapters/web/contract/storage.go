@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"guard/internal/adapters/web/contract/schema"
+	"guard/internal/hub/handoff"
+	"guard/internal/hub/session"
 )
 
 // PolicySnapshot holds the loaded guardrail policy metadata and rules for a workspace.
@@ -46,3 +48,18 @@ type FileReader interface {
 type GitInspector interface {
 	DiffStat(ctx context.Context) schema.GitDiffStat
 }
+
+// NewHandoffRepoFunc is the constructor contract for storage.NewHandoffRepo.
+type NewHandoffRepoFunc func(coord handoff.Coordinator) HandoffRepo
+
+// NewSessionRepoFunc is the constructor contract for storage.NewSessionRepo.
+type NewSessionRepoFunc func(mgr *session.Manager) SessionRepo
+
+// NewPolicyRepoFunc is the constructor contract for storage.NewPolicyRepo.
+type NewPolicyRepoFunc func() PolicyRepo
+
+// NewFileReaderFunc is the constructor contract for storage.NewFileReader.
+type NewFileReaderFunc func(workspaceRoot string) FileReader
+
+// NewGitInspectorFunc is the constructor contract for storage.NewGitInspector.
+type NewGitInspectorFunc func(workspaceRoot string) GitInspector

@@ -2,6 +2,8 @@ package contract
 
 import (
 	"context"
+	"log/slog"
+	"time"
 
 	"guard/internal/adapters/web/contract/schema"
 )
@@ -44,3 +46,15 @@ type EventBroker interface {
 	Snapshot(ctx context.Context) schema.SnapshotEventData
 	Notify()
 }
+
+// NewThreadServiceFunc is the constructor contract for service.NewThreadService.
+type NewThreadServiceFunc func(workspaceRoot string, handoffs HandoffRepo, sessions SessionRepo, files FileReader, git GitInspector, events EventBroker) ThreadService
+
+// NewSessionServiceFunc is the constructor contract for service.NewSessionService.
+type NewSessionServiceFunc func(workspaceRoot string, sessions SessionRepo, handoffs HandoffRepo, policies PolicyRepo, events EventBroker) SessionService
+
+// NewFileServiceFunc is the constructor contract for service.NewFileService.
+type NewFileServiceFunc func(files FileReader) FileService
+
+// NewEventBrokerFunc is the constructor contract for service.NewEventBroker.
+type NewEventBrokerFunc func(handoffs HandoffRepo, sessions SessionRepo, pollInterval time.Duration, logger *slog.Logger) EventBroker

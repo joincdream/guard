@@ -1,0 +1,622 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"guard/internal/adapters/web/contract"
+	"guard/internal/adapters/web/contract/schema"
+	"guard/internal/adapters/web/internal/service"
+)
+
+type mockHandoffRepo struct {
+	mu       sync.Mutex
+	messages []schema.Message
+	listErr  error
+	sendFn   func(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
+	askFn    func(ctx context.Context, parentID string, req schema.AskMessageRequest, actor string) (schema.AskMessageResponse, error)
+	replyFn  func(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error)
+	apprFn   func(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
+	rejectFn func(ctx context.Context, id, reason, actor string) (schema.Message, error)
+	cancelFn func(ctx context.Context, id, reason, actor string) (schema.Message, error)
+}
+
+func (m *mockHandoffRepo) setMessages(msgs []schema.Message) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]schema.Message, len(msgs))
+	copy(cp, msgs)
+	m.messages = cp
+}
+
+func (m *mockHandoffRepo) List(_ context.Context, rootID string) ([]schema.Message, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	var out []schema.Message
+	for _, msg := range m.messages {
+		if rootID == "" || msg.RootID == rootID {
+			out = append(out, msg)
+		}
+	}
+	return out, nil
+}
+
+func (m *mockHandoffRepo) Get(_ context.Context, id string) (*schema.Message, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, msg := range m.messages {
+		if msg.ID == id {
+			cp := msg
+			return &cp, nil
+		}
+	}
+	return nil, contract.ErrNotFound
+}
+
+func (m *mockHandoffRepo) Send(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error) {
+	if m.sendFn != nil {
+		return m.sendFn(ctx, req, actor)
+	}
+	return schema.Message{ID: "hnd-new", RootID: "hnd-new", Type: req.Type, Summary: req.Summary, Status: "pending_approval"}, nil
+}
+
+func (m *mockHandoffRepo) Ask(ctx context.Context, parentID string, req schema.AskMessageRequest, actor string) (schema.AskMessageResponse, error) {
+	if m.askFn != nil {
+		return m.askFn(ctx, parentID, req, actor)
+	}
+	return schema.AskMessageResponse{
+		Parent: schema.Message{ID: parentID, Status: "waiting_response"},
+		Child:  schema.Message{ID: "hnd-child", ParentID: parentID, Status: "pending_approval"},
+	}, nil
+}
+
+func (m *mockHandoffRepo) Reply(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error) {
+	if m.replyFn != nil {
+		return m.replyFn(ctx, id, req, actor)
+	}
+	return schema.ReplyMessageResponse{Resolved: schema.Message{ID: id, Status: "resolved"}}, nil
+}
+
+func (m *mockHandoffRepo) Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error) {
+	if m.apprFn != nil {
+		return m.apprFn(ctx, id, actor)
+	}
+	return schema.ApproveMessageResponse{Message: schema.Message{ID: id, Status: "delivered"}}, nil
+}
+
+func (m *mockHandoffRepo) Reject(ctx context.Context, id, reason, actor string) (schema.Message, error) {
+	if m.rejectFn != nil {
+		return m.rejectFn(ctx, id, reason, actor)
+	}
+	return schema.Message{ID: id, Status: "rejected", RejectReason: reason}, nil
+}
+
+func (m *mockHandoffRepo) Cancel(ctx context.Context, id, reason, actor string) (schema.Message, error) {
+	if m.cancelFn != nil {
+		return m.cancelFn(ctx, id, reason, actor)
+	}
+	return schema.Message{ID: id, Status: "cancelled"}, nil
+}
+
+type mockSessionRepo struct {
+	mu       sync.Mutex
+	sessions []schema.SessionView
+}
+
+func (m *mockSessionRepo) ListActive(_ context.Context) ([]schema.SessionView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]schema.SessionView, len(m.sessions))
+	copy(cp, m.sessions)
+	return cp, nil
+}
+
+func (m *mockSessionRepo) Get(_ context.Context, id string) (*schema.SessionView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if s.ID == id {
+			cp := s
+			return &cp, nil
+		}
+	}
+	return nil, contract.ErrNotFound
+}
+
+func (m *mockSessionRepo) ResetViolations(_ context.Context, id string) (schema.ResetViolationsResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.sessions {
+		if m.sessions[i].ID == id {
+			m.sessions[i].ViolationCount = 0
+			return schema.ResetViolationsResponse{SessionID: id, ViolationCount: 0}, nil
+		}
+	}
+	return schema.ResetViolationsResponse{}, contract.ErrNotFound
+}
+
+type mockPolicyRepo struct {
+	snap contract.PolicySnapshot
+}
+
+func (m *mockPolicyRepo) LoadForWorkspace(_ string) contract.PolicySnapshot {
+	return m.snap
+}
+
+type mockFileReader struct {
+	files map[string]schema.FileContentResponse
+	err   error
+}
+
+func (m *mockFileReader) ReadWorkspaceFile(_ context.Context, relPath string) (schema.FileContentResponse, error) {
+	if m.err != nil {
+		return schema.FileContentResponse{}, m.err
+	}
+	if f, ok := m.files[relPath]; ok {
+		return f, nil
+	}
+	return schema.FileContentResponse{}, contract.ErrNotFound
+}
+
+type mockGitInspector struct {
+	stat schema.GitDiffStat
+}
+
+func (m *mockGitInspector) DiffStat(_ context.Context) schema.GitDiffStat {
+	return m.stat
+}
+
+type spyEventBroker struct {
+	notified atomic.Int64
+}
+
+func (s *spyEventBroker) Start(_ context.Context) {}
+func (s *spyEventBroker) Subscribe() (<-chan schema.SSEEvent, func()) {
+	return make(chan schema.SSEEvent), func() {}
+}
+func (s *spyEventBroker) Snapshot(_ context.Context) schema.SnapshotEventData {
+	return schema.SnapshotEventData{}
+}
+func (s *spyEventBroker) Notify() { s.notified.Add(1) }
+
+func newThreadFixtures(now time.Time) (*mockHandoffRepo, *mockSessionRepo) {
+	hRepo := &mockHandoffRepo{
+		messages: []schema.Message{
+			{
+				ID: "root-1", RootID: "root-1", Type: "task", Status: "in_progress",
+				From:    schema.NodeRef{Mode: "plan", SessionID: "plan-1"},
+				To:      schema.NodeRef{Mode: "dev", SessionID: "dev-1"},
+				Summary: "Thread 1 subject", CreatedAt: now.Add(-30 * time.Minute), UpdatedAt: now.Add(-20 * time.Minute),
+			},
+			{
+				ID: "child-1", RootID: "root-1", ParentID: "root-1", Type: "verify", Status: "pending_approval",
+				From:    schema.NodeRef{Mode: "dev", SessionID: "dev-1"},
+				To:      schema.NodeRef{Mode: "test"},
+				Summary: "Verify thread 1", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-1 * time.Minute),
+			},
+			{
+				ID: "root-2", RootID: "root-2", Type: "task", Status: "resolved",
+				From:    schema.NodeRef{Mode: "plan"},
+				To:      schema.NodeRef{Mode: "dev"},
+				Summary: "Completed thread 2", CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-1 * time.Hour),
+			},
+			{
+				ID: "root-3", RootID: "root-3", Type: "review", Status: "waiting_response",
+				From:    schema.NodeRef{Mode: "dev", SessionID: "dev-2"},
+				To:      schema.NodeRef{Mode: "plan"},
+				Summary: "Waiting thread 3", CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute),
+			},
+		},
+	}
+	sRepo := &mockSessionRepo{
+		sessions: []schema.SessionView{
+			{
+				ID: "dev-1", Mode: "DEV", UpdatedAt: now,
+				Events: []schema.SessionEvent{
+					{Timestamp: now.Add(-3 * time.Second), Decision: "deny"},
+					{Timestamp: now.Add(-2 * time.Second), Decision: "deny"},
+					{Timestamp: now.Add(-1 * time.Second), Decision: "deny"},
+				},
+			},
+			{
+				ID: "plan-1", Mode: "PLAN", UpdatedAt: now,
+				Events: []schema.SessionEvent{{Timestamp: now.Add(-1 * time.Second), Decision: "allow"}},
+			},
+		},
+	}
+	return hRepo, sRepo
+}
+
+func TestThreadService_Overview(t *testing.T) {
+	hRepo, sRepo := newThreadFixtures(time.Now().UTC())
+	svc := service.NewThreadService("/ws", hRepo, sRepo, &mockFileReader{}, &mockGitInspector{}, &spyEventBroker{})
+
+	ov, err := svc.Overview(context.Background())
+	if err != nil {
+		t.Fatalf("Overview failed: %v", err)
+	}
+	if ov.WorkspaceRoot != "/ws" || ov.ActiveSessions != 2 || ov.PendingApprovalCount != 1 || ov.ActiveThreadsCount != 2 {
+		t.Errorf("unexpected overview counts: %+v", ov)
+	}
+	if ov.StatusCounts["pending_approval"] != 1 || ov.StatusCounts["resolved"] != 1 {
+		t.Errorf("unexpected StatusCounts: %+v", ov.StatusCounts)
+	}
+}
+
+func TestThreadService_ListThreadsGrouping(t *testing.T) {
+	hRepo, sRepo := newThreadFixtures(time.Now().UTC())
+	svc := service.NewThreadService("/ws", hRepo, sRepo, &mockFileReader{}, &mockGitInspector{}, &spyEventBroker{})
+
+	allResp, err := svc.ListThreads(context.Background(), schema.ThreadFilter{Box: "all"})
+	if err != nil || len(allResp.Threads) != 3 {
+		t.Fatalf("ListThreads(all) failed: resp=%+v err=%v", allResp, err)
+	}
+	if allResp.Threads[0].RootID != "root-1" || allResp.Threads[1].RootID != "root-3" || allResp.Threads[2].RootID != "root-2" {
+		t.Errorf("unexpected thread order: %+v", allResp.Threads)
+	}
+	t0 := allResp.Threads[0]
+	if t0.Subject != "Thread 1 subject" || t0.MessageCount != 2 || !t0.HasPendingApproval || t0.LatestMessageID != "child-1" {
+		t.Errorf("unexpected ThreadSummary for root-1: %+v", t0)
+	}
+	if !allResp.Threads[1].HasWaitingResponse {
+		t.Errorf("expected HasWaitingResponse=true for root-3, got %+v", allResp.Threads[1])
+	}
+}
+
+func TestThreadService_ListThreadsFilters(t *testing.T) {
+	hRepo, sRepo := newThreadFixtures(time.Now().UTC())
+	svc := service.NewThreadService("/ws", hRepo, sRepo, &mockFileReader{}, &mockGitInspector{}, &spyEventBroker{})
+	ctx := context.Background()
+
+	assertSingleRoot := func(name string, f schema.ThreadFilter, wantRoot string) {
+		t.Helper()
+		resp, err := svc.ListThreads(ctx, f)
+		if err != nil {
+			t.Fatalf("%s failed: %v", name, err)
+		}
+		if len(resp.Threads) != 1 || resp.Threads[0].RootID != wantRoot {
+			t.Errorf("%s: expected only %q, got %+v", name, wantRoot, resp.Threads)
+		}
+	}
+
+	assertSingleRoot("pending_approval", schema.ThreadFilter{Box: "pending_approval"}, "root-1")
+	assertSingleRoot("to_mode=test", schema.ThreadFilter{ToMode: "test"}, "root-1")
+	assertSingleRoot("session_id=dev-2", schema.ThreadFilter{SessionID: "dev-2"}, "root-3")
+
+	actResp, err := svc.ListThreads(ctx, schema.ThreadFilter{Box: "active"})
+	if err != nil || len(actResp.Threads) != 2 {
+		t.Errorf("expected 2 active threads, got resp=%+v err=%v", actResp, err)
+	}
+}
+
+func TestThreadService_GetThread_SuccessAndPartialDegradation(t *testing.T) {
+	now := time.Now().UTC()
+	hRepo := &mockHandoffRepo{
+		messages: []schema.Message{
+			{
+				ID: "m2", RootID: "r1", ParentID: "r1", BoardPath: ".guard/board/r1.md",
+				From: schema.NodeRef{Mode: "dev", SessionID: "dev-1"}, To: schema.NodeRef{Mode: "test"},
+				Summary: "second", CreatedAt: now.Add(-1 * time.Minute), UpdatedAt: now,
+			},
+			{
+				ID: "r1", RootID: "r1", BoardPath: ".guard/board/r1.md",
+				From: schema.NodeRef{Mode: "plan", SessionID: "plan-1"}, To: schema.NodeRef{Mode: "dev"},
+				Summary: "root subject", CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute),
+			},
+		},
+	}
+	sRepo := &mockSessionRepo{
+		sessions: []schema.SessionView{
+			{ID: "dev-1", Mode: "DEV", ViolationCount: 3},
+			{ID: "plan-1", Mode: "PLAN", ViolationCount: 0},
+		},
+	}
+	fReader := &mockFileReader{
+		files: map[string]schema.FileContentResponse{
+			".guard/board/r1.md": {Path: ".guard/board/r1.md", Content: "# Board r1"},
+		},
+	}
+	gInsp := &mockGitInspector{
+		stat: schema.GitDiffStat{Available: true, Summary: "1 file changed", Files: []string{"a.go"}},
+	}
+
+	svc := service.NewThreadService("/ws", hRepo, sRepo, fReader, gInsp, &spyEventBroker{})
+	detail, err := svc.GetThread(context.Background(), "r1")
+	if err != nil {
+		t.Fatalf("GetThread failed: %v", err)
+	}
+	if detail.RootID != "r1" || detail.Subject != "root subject" || detail.BoardMarkdown != "# Board r1" {
+		t.Errorf("unexpected detail header: %+v", detail)
+	}
+	if len(detail.Messages) != 2 || detail.Messages[0].ID != "r1" || detail.Messages[1].ID != "m2" {
+		t.Errorf("expected chronological order [r1, m2], got %+v", detail.Messages)
+	}
+	if !detail.GitDiffStat.Available || detail.SenderViolations["dev-1"] != 3 {
+		t.Errorf("unexpected diff/violations: %+v", detail)
+	}
+
+	svcDegraded := service.NewThreadService("/ws", hRepo, sRepo, &mockFileReader{}, &mockGitInspector{}, &spyEventBroker{})
+	degraded, err := svcDegraded.GetThread(context.Background(), "r1")
+	if err != nil || degraded.BoardMarkdown != "" || degraded.GitDiffStat.Available {
+		t.Fatalf("unexpected degraded detail: %+v err=%v", degraded, err)
+	}
+
+	if _, err := svc.GetThread(context.Background(), "missing-root"); !errors.Is(err, contract.ErrNotFound) {
+		t.Errorf("expected contract.ErrNotFound for missing rootID, got %v", err)
+	}
+}
+
+func TestThreadService_MutationsValidationAndNotify(t *testing.T) {
+	broker := &spyEventBroker{}
+	svc := service.NewThreadService("/ws", &mockHandoffRepo{}, &mockSessionRepo{}, &mockFileReader{}, &mockGitInspector{}, broker)
+	ctx := context.Background()
+
+	if _, err := svc.SendMessage(ctx, schema.SendMessageRequest{}); !errors.Is(err, contract.ErrInvalidInput) {
+		t.Errorf("SendMessage empty: expected ErrInvalidInput, got %v", err)
+	}
+	if _, err := svc.AskMessage(ctx, "p1", schema.AskMessageRequest{}); !errors.Is(err, contract.ErrInvalidInput) {
+		t.Errorf("AskMessage empty: expected ErrInvalidInput, got %v", err)
+	}
+	if _, err := svc.ReplyMessage(ctx, "m1", schema.ReplyMessageRequest{}); !errors.Is(err, contract.ErrInvalidInput) {
+		t.Errorf("ReplyMessage empty: expected ErrInvalidInput, got %v", err)
+	}
+	if _, err := svc.RejectMessage(ctx, "m1", schema.RejectMessageRequest{Reason: "   "}); !errors.Is(err, contract.ErrInvalidInput) {
+		t.Errorf("RejectMessage blank reason: expected ErrInvalidInput, got %v", err)
+	}
+	if broker.notified.Load() != 0 {
+		t.Errorf("expected 0 Notify calls on validation failures, got %d", broker.notified.Load())
+	}
+
+	if _, err := svc.SendMessage(ctx, schema.SendMessageRequest{Type: "task", To: schema.NodeRef{Mode: "dev"}, Summary: "go"}); err != nil {
+		t.Fatalf("SendMessage failed: %v", err)
+	}
+	if _, err := svc.AskMessage(ctx, "p1", schema.AskMessageRequest{To: schema.NodeRef{Mode: "plan"}, Summary: "question"}); err != nil {
+		t.Fatalf("AskMessage failed: %v", err)
+	}
+	if _, err := svc.ReplyMessage(ctx, "m1", schema.ReplyMessageRequest{Outcome: "completed", Summary: "done"}); err != nil {
+		t.Fatalf("ReplyMessage failed: %v", err)
+	}
+	if _, err := svc.ApproveMessage(ctx, "m1"); err != nil {
+		t.Fatalf("ApproveMessage failed: %v", err)
+	}
+	if _, err := svc.RejectMessage(ctx, "m1", schema.RejectMessageRequest{Reason: "bad scope"}); err != nil {
+		t.Fatalf("RejectMessage failed: %v", err)
+	}
+	if _, err := svc.CancelMessage(ctx, "m1", schema.CancelMessageRequest{Reason: "cancel"}); err != nil {
+		t.Fatalf("CancelMessage failed: %v", err)
+	}
+	if broker.notified.Load() != 6 {
+		t.Errorf("expected 6 Notify calls after 6 valid mutations, got %d", broker.notified.Load())
+	}
+}
+
+func newSessionServiceFixture() (contract.SessionService, *spyEventBroker) {
+	now := time.Now().UTC()
+	hRepo := &mockHandoffRepo{
+		messages: []schema.Message{
+			{
+				ID: "hnd-wait", RootID: "hnd-wait", Status: "pending_approval",
+				From: schema.NodeRef{Mode: "dev", SessionID: "s-wait"}, To: schema.NodeRef{Mode: "test"},
+				Summary: "waiting approval",
+			},
+			{
+				ID: "hnd-act", RootID: "hnd-act", Status: "in_progress",
+				From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev", SessionID: "s-active"},
+				Summary: "active task",
+			},
+		},
+	}
+	sRepo := &mockSessionRepo{
+		sessions: []schema.SessionView{
+			{ID: "s-wait", Mode: "DEV", UpdatedAt: now, Events: []schema.SessionEvent{{Timestamp: now, Decision: "allow"}}},
+			{
+				ID: "s-blocked", Mode: "DEV", UpdatedAt: now, ViolationCount: 3,
+				Events: []schema.SessionEvent{
+					{Timestamp: now.Add(-3 * time.Second), Decision: "deny"},
+					{Timestamp: now.Add(-2 * time.Second), Decision: "deny"},
+					{Timestamp: now.Add(-1 * time.Second), Decision: "deny"},
+				},
+			},
+			{
+				ID: "s-active", Mode: "DEV", UpdatedAt: now, ActiveHandoffID: "hnd-act",
+				AllowedWritePaths: []string{"internal/adapters/web/internal/service/**"},
+				Events:            []schema.SessionEvent{{Timestamp: now.Add(-2 * time.Second), Decision: "allow"}},
+			},
+			{
+				ID: "s-idle", Mode: "PLAN", UpdatedAt: now.Add(-2 * time.Hour),
+				Events: []schema.SessionEvent{{Timestamp: now.Add(-2 * time.Hour), Decision: "allow"}},
+			},
+		},
+	}
+	pRepo := &mockPolicyRepo{
+		snap: contract.PolicySnapshot{
+			Source: "/ws/guard-policy.yaml",
+			Rules: []schema.PolicyRuleView{
+				{Name: "dev-rule", Mode: "DEV", Type: "write_deny"},
+				{Name: "plan-rule", Mode: "PLAN", Type: "write_deny"},
+				{Name: "global-rule", Mode: "ALL", Type: "exec_deny"},
+			},
+		},
+	}
+	broker := &spyEventBroker{}
+	return service.NewSessionService("/ws", sRepo, hRepo, pRepo, broker), broker
+}
+
+func TestSessionService_DerivedStates(t *testing.T) {
+	svc, _ := newSessionServiceFixture()
+	listResp, err := svc.ListSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ListSessions failed: %v", err)
+	}
+	states := make(map[string]schema.SessionView, len(listResp.Sessions))
+	for _, s := range listResp.Sessions {
+		states[s.ID] = s
+	}
+
+	want := map[string]schema.SessionState{
+		"s-wait":    schema.SessionStateWait,
+		"s-blocked": schema.SessionStateBlocked,
+		"s-active":  schema.SessionStateActive,
+		"s-idle":    schema.SessionStateIdle,
+	}
+	for id, wantState := range want {
+		if states[id].State != wantState {
+			t.Errorf("%s: expected %q, got %q", id, wantState, states[id].State)
+		}
+	}
+	if states["s-active"].ActiveTaskSummary != "active task" {
+		t.Errorf("s-active: expected ActiveTaskSummary 'active task', got %q", states["s-active"].ActiveTaskSummary)
+	}
+}
+
+func TestSessionService_PolicyAndReset(t *testing.T) {
+	svc, broker := newSessionServiceFixture()
+	ctx := context.Background()
+
+	pol, err := svc.GetSessionPolicy(ctx, "s-active")
+	if err != nil {
+		t.Fatalf("GetSessionPolicy failed: %v", err)
+	}
+	if pol.SessionID != "s-active" || pol.Mode != "DEV" || pol.PolicySource != "/ws/guard-policy.yaml" {
+		t.Errorf("unexpected policy response header: %+v", pol)
+	}
+	if len(pol.AllowedWritePaths) != 1 || pol.AllowedWritePaths[0] != "internal/adapters/web/internal/service/**" {
+		t.Errorf("unexpected AllowedWritePaths: %+v", pol.AllowedWritePaths)
+	}
+	for _, r := range pol.Rules {
+		if r.Mode == "PLAN" {
+			t.Errorf("DEV session policy should not include PLAN-only rule: %+v", r)
+		}
+	}
+
+	if _, err := svc.GetSessionPolicy(ctx, "missing"); !errors.Is(err, contract.ErrNotFound) {
+		t.Errorf("expected ErrNotFound for missing session policy, got %v", err)
+	}
+
+	res, err := svc.ResetViolations(ctx, "s-blocked")
+	if err != nil || res.SessionID != "s-blocked" || res.ViolationCount != 0 {
+		t.Fatalf("unexpected ResetViolations: res=%+v err=%v", res, err)
+	}
+	if broker.notified.Load() != 1 {
+		t.Errorf("expected 1 Notify call after ResetViolations, got %d", broker.notified.Load())
+	}
+}
+
+func TestFileService_DelegatesAndPropagatesErrors(t *testing.T) {
+	okSvc := service.NewFileService(&mockFileReader{
+		files: map[string]schema.FileContentResponse{
+			"doc/a.md": {Path: "doc/a.md", SizeBytes: 4, ContentType: "text/markdown", Content: "test"},
+		},
+	})
+	got, err := okSvc.ReadFile(context.Background(), "doc/a.md")
+	if err != nil || got.Content != "test" {
+		t.Fatalf("ReadFile failed: got=%+v err=%v", got, err)
+	}
+
+	for _, wantErr := range []error{contract.ErrPathOutsideWorkspace, contract.ErrFileTooLarge, contract.ErrNotFound} {
+		errSvc := service.NewFileService(&mockFileReader{err: wantErr})
+		if _, err := errSvc.ReadFile(context.Background(), "x"); !errors.Is(err, wantErr) {
+			t.Errorf("expected %v, got %v", wantErr, err)
+		}
+	}
+}
+
+func waitForBrokerEvents(t *testing.T, ch <-chan schema.SSEEvent) {
+	t.Helper()
+	gotHandoffs := false
+	gotApproval := false
+	deadline := time.After(2 * time.Second)
+	for !gotHandoffs || !gotApproval {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatalf("subscriber channel closed unexpectedly")
+			}
+			if ev.Type == schema.SSEEventHandoffsUpdated {
+				gotHandoffs = true
+			}
+			if ev.Type == schema.SSEEventApprovalRequired {
+				gotApproval = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for SSE events: gotHandoffs=%v gotApproval=%v", gotHandoffs, gotApproval)
+		}
+	}
+}
+
+func waitForChannelClose(t *testing.T, ch <-chan schema.SSEEvent) {
+	t.Helper()
+	deadline := time.After(1 * time.Second)
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("subscriber channel was not closed after EventBroker shutdown")
+		}
+	}
+}
+
+func TestEventBroker_ConcurrencyNonBlockingAndShutdown(t *testing.T) {
+	hRepo := &mockHandoffRepo{}
+	sRepo := &mockSessionRepo{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	broker := service.NewEventBroker(hRepo, sRepo, 20*time.Millisecond, logger)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		broker.Start(ctx)
+	}()
+
+	fastCh, unsubFast := broker.Subscribe()
+	defer unsubFast()
+	_, unsubSlow := broker.Subscribe()
+	defer unsubSlow()
+
+	hRepo.setMessages([]schema.Message{
+		{
+			ID: "hnd-1", RootID: "hnd-1", Type: "task", Status: "pending_approval",
+			From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"},
+			Summary: "new pending approval", UpdatedAt: time.Now().UTC(),
+		},
+	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			broker.Notify()
+		}()
+	}
+	wg.Wait()
+
+	waitForBrokerEvents(t, fastCh)
+
+	if snap := broker.Snapshot(context.Background()); snap.PendingApprovalCount != 1 {
+		t.Errorf("expected Snapshot PendingApprovalCount=1, got %d", snap.PendingApprovalCount)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("EventBroker.Start did not return after ctx cancel")
+	}
+
+	waitForChannelClose(t, fastCh)
+}

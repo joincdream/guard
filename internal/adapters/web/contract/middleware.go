@@ -1,6 +1,9 @@
 package contract
 
-import "net/http"
+import (
+	"log/slog"
+	"net/http"
+)
 
 // Middleware wraps an http.Handler with cross-cutting HTTP behavior.
 type Middleware func(http.Handler) http.Handler
@@ -11,3 +14,7 @@ type MiddlewareSet struct {
 	Logging     Middleware
 	OriginCheck Middleware
 }
+
+// NewMiddlewareSetFunc is the constructor contract for internal/adapters/web/internal/middleware.
+// NewMiddlewareSet is the only exported symbol allowed in the middleware package.
+type NewMiddlewareSetFunc func(logger *slog.Logger) MiddlewareSet

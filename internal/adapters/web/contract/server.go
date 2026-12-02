@@ -27,3 +27,6 @@ type Server interface {
 	// Handler returns the root http.Handler for httptest unit/integration testing.
 	Handler() http.Handler
 }
+
+// NewServerFunc is the constructor contract for internal/adapters/web.NewServer.
+type NewServerFunc func(cfg ServerConfig) (Server, error)

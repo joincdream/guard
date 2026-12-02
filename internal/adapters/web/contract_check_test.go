@@ -6,13 +6,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"guard/internal/adapters/web"
 	"guard/internal/adapters/web/contract"
@@ -20,35 +17,34 @@ import (
 	"guard/internal/adapters/web/internal/middleware"
 	"guard/internal/adapters/web/internal/service"
 	"guard/internal/adapters/web/internal/storage"
-	"guard/internal/hub/handoff"
-	"guard/internal/hub/session"
 )
 
 // Compile-time constructor signature locks (PLAN-owned, DEV/TEST read-only).
+// Signatures are defined in internal/adapters/web/contract/*.go (SSOT).
 // Run `make contract-check-web` after Stage 2 to verify every layer constructor
-// returns the exact contract interface without bypassing it.
+// matches its contract function type without bypassing it.
 var (
 	// Storage constructors
-	_ func(handoff.Coordinator) contract.HandoffRepo = storage.NewHandoffRepo
-	_ func(*session.Manager) contract.SessionRepo    = storage.NewSessionRepo
-	_ func() contract.PolicyRepo                     = storage.NewPolicyRepo
-	_ func(string) contract.FileReader               = storage.NewFileReader
-	_ func(string) contract.GitInspector             = storage.NewGitInspector
+	_ contract.NewHandoffRepoFunc  = storage.NewHandoffRepo
+	_ contract.NewSessionRepoFunc  = storage.NewSessionRepo
+	_ contract.NewPolicyRepoFunc   = storage.NewPolicyRepo
+	_ contract.NewFileReaderFunc   = storage.NewFileReader
+	_ contract.NewGitInspectorFunc = storage.NewGitInspector
 
 	// Service constructors
-	_ func(string, contract.HandoffRepo, contract.SessionRepo, contract.FileReader, contract.GitInspector, contract.EventBroker) contract.ThreadService = service.NewThreadService
-	_ func(string, contract.SessionRepo, contract.HandoffRepo, contract.PolicyRepo, contract.EventBroker) contract.SessionService                       = service.NewSessionService
-	_ func(contract.FileReader) contract.FileService                                                                                                    = service.NewFileService
-	_ func(contract.HandoffRepo, contract.SessionRepo, time.Duration, *slog.Logger) contract.EventBroker                                                = service.NewEventBroker
+	_ contract.NewThreadServiceFunc  = service.NewThreadService
+	_ contract.NewSessionServiceFunc = service.NewSessionService
+	_ contract.NewFileServiceFunc    = service.NewFileService
+	_ contract.NewEventBrokerFunc    = service.NewEventBroker
 
 	// Middleware constructor
-	_ func(*slog.Logger) contract.MiddlewareSet = middleware.NewMiddlewareSet
+	_ contract.NewMiddlewareSetFunc = middleware.NewMiddlewareSet
 
 	// API router constructor
-	_ func(contract.RouterConfig) http.Handler = api.NewRouter
+	_ contract.NewRouterFunc = api.NewRouter
 
 	// Root server constructor
-	_ func(contract.ServerConfig) (contract.Server, error) = web.NewServer
+	_ contract.NewServerFunc = web.NewServer
 )
 
 // TestWebInternalContractSurface enforces via Go AST inspection that DEV code under
@@ -103,14 +99,13 @@ func TestWebInternalContractSurface(t *testing.T) {
 				t.Fatalf("parse %s: %v", fullPath, err)
 			}
 
-			// 1. Whitelist exported top-level declarations and methods.
+			// 1. Whitelist exported top-level declarations (methods on unexported types
+			// are allowed so concrete implementations can satisfy contract/stdlib interfaces).
 			for _, decl := range file.Decls {
 				switch d := decl.(type) {
 				case *ast.FuncDecl:
-					if d.Name.IsExported() {
-						if d.Recv != nil || !whitelist[d.Name.Name] {
-							t.Errorf("%s: unapproved exported func/method %q (only contract constructors allowed)", fullPath, d.Name.Name)
-						}
+					if d.Recv == nil && d.Name.IsExported() && !whitelist[d.Name.Name] {
+						t.Errorf("%s: unapproved exported func %q (only contract constructors allowed)", fullPath, d.Name.Name)
 					}
 				case *ast.GenDecl:
 					for _, spec := range d.Specs {

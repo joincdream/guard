@@ -220,9 +220,9 @@ AI 에이전트가 인터페이스나 개발 범위를 임의로 우회하지 �
      - `web/internal/middleware/**` → `web/internal/service`, `web/internal/storage`, `guard/internal/hub/*` import 금지
    - **구현체 은닉 + 컴파일 타임 생성자 락**:
      - 모든 구현체 struct는 unexported(`type threadService struct{}`)로 숨기고, 생성자는 반드시 `contract.<Interface>` 타입을 반환.
-     - `PLAN`이 `contract_check_test.go`(DEV 수정 금지)에 생성자 시그니처 락을 선언해 반환 타입이나 파라미터 변경 시 컴파일 즉시 실패.
+     - `PLAN`이 `contract/*.go`에 생성자 함수 타입(`New*Func`)을 단일 원천으로 선언하고, `contract_check_test.go`(DEV 수정 금지)에서 이를 참조해 반환 타입이나 파라미터 변경 시 컴파일 즉시 실패하도록 락을 건다.
      ```go
-     var _ func(contract.HandoffRepo, contract.SessionRepo, contract.GitInspector) contract.ThreadService = service.NewThreadService
+     var _ contract.NewThreadServiceFunc = service.NewThreadService
      ```
    - **인터페이스 적용 범위 기준**: 레이어 간 경계(`storage ↔ service ↔ api`)와 외부 I/O 경계(`FileReader`, `GitInspector`, `EventBroker`)에만 단일 구현 인터페이스를 두고, 패키지 내부 헬퍼·순수 변환 함수·DTO(`schema`)에는 불필요한 인터페이스를 두지 않는다.
 3. **3차 — 블랙박스 계약 검증 (`TEST` 모드)**
@@ -259,6 +259,9 @@ type Server interface {
 	// Handler returns the root http.Handler (used for httptest unit/integration tests).
 	Handler() http.Handler
 }
+
+// NewServerFunc is the constructor contract for internal/adapters/web.NewServer.
+type NewServerFunc func(cfg ServerConfig) (Server, error)
 ```
 - `Handler() http.Handler`를 인터페이스에 포함해, 테스트 코드가 실제 포트를 열지 않고도 `httptest.NewServer(srv.Handler())` 또는 `httptest.NewRecorder()`로 모든 API와 미들웨어를 검증할 수 있게 한다.
 - `PreToolUse` 훅의 정책 판정 경로에는 `internal/adapters/web`을 전혀 연결하지 않는다.
@@ -538,14 +541,16 @@ type Server interface {
 ### 5.3 에러 처리 전략
 
 1. **도메인 에러 → HTTP 상태 코드 중앙 매핑 (`internal/api/response.go`)**
-   | 내부 에러 (`errors.Is`) | HTTP 상태 | 에러 코드 |
-   | :--- | :---: | :--- |
-   | `handoff.ErrNotFound`, `os.ErrNotExist` | `404` | `NOT_FOUND` |
-   | `handoff.ErrInvalidItem`, `handoff.ErrInvalidSessionID`, JSON 파싱/검증 오류 | `400` | `INVALID_INPUT` |
-   | `handoff.ErrInvalidTransition`, `handoff.ErrParentNotActive` | `409` | `INVALID_TRANSITION` |
-   | `storage.ErrPathOutsideWorkspace` | `403` | `PATH_OUTSIDE_WORKSPACE` |
-   | `storage.ErrFileTooLarge` | `413` | `FILE_TOO_LARGE` |
-   | 기타 미분류 에러 | `500` | `INTERNAL_ERROR` |
+
+| 내부 에러 (`errors.Is`)                                                    | HTTP 상태 | 에러 코드                    |
+| :--------------------------------------------------------------------- | :-----: | :----------------------- |
+| `contract.ErrNotFound`, `os.ErrNotExist`                               |  `404`  | `NOT_FOUND`              |
+| `contract.ErrInvalidInput`, JSON 파싱/검증 오류                            |  `400`  | `INVALID_INPUT`          |
+| `contract.ErrInvalidTransition`                                        |  `409`  | `INVALID_TRANSITION`     |
+| `contract.ErrPathOutsideWorkspace`                                     |  `403`  | `PATH_OUTSIDE_WORKSPACE` |
+| `contract.ErrForbiddenOrigin`                                          |  `403`  | `FORBIDDEN_ORIGIN`       |
+| `contract.ErrFileTooLarge`                                             |  `413`  | `FILE_TOO_LARGE`         |
+| 기타 미분류 에러                                                              |  `500`  | `INTERNAL_ERROR`         |
 
 2. **부분 실패 허용 (Graceful Degradation)**
    - `GET /api/threads/{root_id}`에서 `git diff --stat`이 실패(git 미설치, git 저장소 아님, 2초 타임아웃)해도 API 전체를 실패시키지 않고 `git_diff_stat.available: false`로 내려준다.
