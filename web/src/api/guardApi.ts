@@ -11,6 +11,8 @@ import type {
   ReplyMessageRequest,
   ReplyMessageResponse,
   ResetViolationsResponse,
+  ResolveMessageRequest,
+  ResolveMessageResponse,
   SendMessageRequest,
   SessionListResponse,
   SessionPolicyResponse,
@@ -58,6 +60,13 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
 
     replyMessage(id: string, req: ReplyMessageRequest): Promise<ReplyMessageResponse> {
       return http.post<ReplyMessageResponse>(`/api/messages/${encodeURIComponent(id)}/reply`, req);
+    },
+
+    resolveMessage(id: string, req?: ResolveMessageRequest): Promise<ResolveMessageResponse> {
+      return http.post<ResolveMessageResponse>(
+        `/api/messages/${encodeURIComponent(id)}/resolve`,
+        req ?? {},
+      );
     },
 
     approveMessage(id: string): Promise<ApproveMessageResponse> {

@@ -190,6 +190,18 @@ export interface ReplyMessageResponse {
   forwarded?: Message;
 }
 
+export interface ResolveMessageRequest {
+  outcome?: string;
+  summary?: string;
+  artifacts?: string[];
+  next_recommended_action?: string;
+}
+
+export interface ResolveMessageResponse {
+  resolved: Message;
+  woken_parent?: Message;
+}
+
 export interface ApproveMessageResponse {
   message: Message;
   session_id?: string;

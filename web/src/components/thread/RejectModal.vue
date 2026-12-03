@@ -22,7 +22,7 @@ const reason = ref('');
 const validationError = ref<string | null>(null);
 
 const dialogTitle = computed(() =>
-  props.mode === 'reject' ? '승인 대기 메시지 반려' : '메시지 취소',
+  props.mode === 'reject' ? '승인 대기 메시지 반려' : '작업 취소',
 );
 
 watch(
@@ -68,6 +68,13 @@ function handleSubmit(): void {
       </p>
 
       <div
+        v-if="mode === 'cancel'"
+        class="rounded-control border border-status-wait-border bg-status-wait-bg px-3 py-2 text-meta text-status-wait"
+      >
+        메시지가 삭제되지 않고 CANCELLED 상태로 중단되며, 연결된 파일 수정 잠금(Scope Lock)이 해제됩니다.
+      </div>
+
+      <div
         v-if="validationError || submitError"
         class="rounded-control border border-status-blocked-border bg-status-blocked-bg px-3 py-2 text-meta text-status-blocked"
       >
@@ -99,7 +106,7 @@ function handleSubmit(): void {
         :loading="submitting"
         @click="handleSubmit"
       >
-        {{ mode === 'reject' ? '반려 확정' : '취소 확정' }}
+        {{ mode === 'reject' ? '반려 확정' : '작업 취소 확정' }}
       </ActionButton>
     </template>
   </ModalDialog>

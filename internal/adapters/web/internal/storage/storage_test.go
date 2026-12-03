@@ -333,6 +333,116 @@ func TestHandoffRepo_RejectAndCancel(t *testing.T) {
 	}
 }
 
+func seedStorageSessions(t *testing.T, ws string, mgr *session.Manager) {
+	t.Helper()
+	for _, s := range []*session.Session{
+		{ID: "dev-01", Mode: "DEV", PID: os.Getpid(), Workspace: ws},
+		{ID: "plan-01", Mode: "PLAN", PID: os.Getpid(), Workspace: ws},
+	} {
+		if err := mgr.Create(s); err != nil {
+			t.Fatalf("create %s: %v", s.ID, err)
+		}
+	}
+}
+
+func TestHandoffRepo_Resolve_DeliveredAndConflicts(t *testing.T) {
+	ws, mgr, coord := newIsolatedHandoffEnv(t)
+	seedStorageSessions(t, ws, mgr)
+
+	repo := storage.NewHandoffRepo(coord)
+	ctx := context.Background()
+
+	msg1, err := repo.Send(ctx, schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
+		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "resolve delivered",
+	}, "human")
+	if err != nil {
+		t.Fatalf("Send msg1 failed: %v", err)
+	}
+	if _, err := repo.Resolve(ctx, msg1.ID, schema.ResolveMessageRequest{}, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
+		t.Errorf("pending_approval Resolve: expected ErrInvalidTransition, got %v", err)
+	}
+
+	if _, err := repo.Approve(ctx, msg1.ID, "human"); err != nil {
+		t.Fatalf("Approve msg1 failed: %v", err)
+	}
+	res1, err := repo.Resolve(ctx, msg1.ID, schema.ResolveMessageRequest{}, "human")
+	if err != nil {
+		t.Fatalf("Resolve delivered msg1 failed: %v", err)
+	}
+	if res1.Resolved.Status != string(handoff.StatusResolved) {
+		t.Errorf("expected resolved status, got %q", res1.Resolved.Status)
+	}
+	if res1.Resolved.Resolution == nil || res1.Resolved.Resolution.Outcome != "completed" || res1.Resolved.Resolution.Summary != "" {
+		t.Errorf("unexpected resolution defaults: %+v", res1.Resolved.Resolution)
+	}
+	if _, err := repo.Resolve(ctx, msg1.ID, schema.ResolveMessageRequest{}, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
+		t.Errorf("already resolved Resolve: expected ErrInvalidTransition, got %v", err)
+	}
+}
+
+func TestHandoffRepo_Resolve_ChildWakesParent(t *testing.T) {
+	ws, mgr, coord := newIsolatedHandoffEnv(t)
+	seedStorageSessions(t, ws, mgr)
+
+	repo := storage.NewHandoffRepo(coord)
+	ctx := context.Background()
+
+	parentMsg, err := repo.Send(ctx, schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
+		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "parent task",
+	}, "human")
+	if err != nil {
+		t.Fatalf("Send parentMsg failed: %v", err)
+	}
+	if _, err := repo.Approve(ctx, parentMsg.ID, "human"); err != nil {
+		t.Fatalf("Approve parentMsg failed: %v", err)
+	}
+	if _, err := coord.Start(ctx, parentMsg.ID, "dev-01", "dev-01"); err != nil {
+		t.Fatalf("Start parentMsg failed: %v", err)
+	}
+
+	asked, err := repo.Ask(ctx, parentMsg.ID, schema.AskMessageRequest{
+		From: schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
+		To:   schema.NodeRef{Mode: "plan", SessionID: "plan-01"}, Summary: "sub question",
+	}, "dev-01")
+	if err != nil {
+		t.Fatalf("Ask failed: %v", err)
+	}
+	if _, err := repo.Resolve(ctx, parentMsg.ID, schema.ResolveMessageRequest{}, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
+		t.Errorf("waiting_response Resolve: expected ErrInvalidTransition, got %v", err)
+	}
+	if asked.Child.Status == string(handoff.StatusPendingApproval) {
+		if _, err := repo.Approve(ctx, asked.Child.ID, "human"); err != nil {
+			t.Fatalf("Approve child failed: %v", err)
+		}
+	}
+
+	childRes, err := repo.Resolve(ctx, asked.Child.ID, schema.ResolveMessageRequest{
+		Outcome:               "answered",
+		Summary:               "clarified",
+		Artifacts:             []string{"doc/a.md"},
+		NextRecommendedAction: "proceed",
+	}, "human")
+	if err != nil {
+		t.Fatalf("Resolve child failed: %v", err)
+	}
+	assertChildResolvedWithParent(t, childRes, parentMsg.ID)
+}
+
+func assertChildResolvedWithParent(t *testing.T, res schema.ResolveMessageResponse, wantParentID string) {
+	t.Helper()
+	if res.Resolved.Status != string(handoff.StatusResolved) {
+		t.Errorf("expected child resolved, got %q", res.Resolved.Status)
+	}
+	if res.Resolved.Resolution == nil || res.Resolved.Resolution.Outcome != "answered" || res.Resolved.Resolution.Summary != "clarified" {
+		t.Errorf("unexpected child resolution: %+v", res.Resolved.Resolution)
+	}
+	if res.WokenParent == nil || res.WokenParent.ID != wantParentID {
+		t.Errorf("expected woken_parent=%q, got %+v", wantParentID, res.WokenParent)
+	}
+}
+
 func TestSessionRepoAndPolicyRepo(t *testing.T) {
 	ws := t.TempDir()
 	mgr := session.NewManager(filepath.Join(t.TempDir(), "sessions"))

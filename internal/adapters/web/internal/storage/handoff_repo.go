@@ -135,6 +135,31 @@ func (r *handoffRepo) Reply(ctx context.Context, id string, req schema.ReplyMess
 	return out, nil
 }
 
+func (r *handoffRepo) Resolve(ctx context.Context, id string, req schema.ResolveMessageRequest, actor string) (schema.ResolveMessageResponse, error) {
+	if r.coord == nil {
+		return schema.ResolveMessageResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+	}
+	res, err := r.coord.Resolve(ctx, handoff.ResolveRequest{
+		TicketID:              id,
+		Outcome:               req.Outcome,
+		Summary:               req.Summary,
+		Artifacts:             cloneStrings(req.Artifacts),
+		NextRecommendedAction: req.NextRecommendedAction,
+		Actor:                 actor,
+	})
+	if err != nil {
+		return schema.ResolveMessageResponse{}, mapHandoffErr(err)
+	}
+	out := schema.ResolveMessageResponse{
+		Resolved: toSchemaMessage(res.Resolved),
+	}
+	if res.WokenParent != nil {
+		wp := toSchemaMessage(*res.WokenParent)
+		out.WokenParent = &wp
+	}
+	return out, nil
+}
+
 func (r *handoffRepo) Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error) {
 	if r.coord == nil {
 		return schema.ApproveMessageResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)

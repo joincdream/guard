@@ -18,6 +18,7 @@ func (h *threadHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/messages", h.handleSendMessage)
 	mux.HandleFunc("POST /api/messages/{id}/ask", h.handleAskMessage)
 	mux.HandleFunc("POST /api/messages/{id}/reply", h.handleReplyMessage)
+	mux.HandleFunc("POST /api/messages/{id}/resolve", h.handleResolveMessage)
 	mux.HandleFunc("POST /api/messages/{id}/approve", h.handleApproveMessage)
 	mux.HandleFunc("POST /api/messages/{id}/reject", h.handleRejectMessage)
 	mux.HandleFunc("POST /api/messages/{id}/cancel", h.handleCancelMessage)
@@ -133,6 +134,27 @@ func (h *threadHandler) handleReplyMessage(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 
 	resp, err := h.svc.ReplyMessage(ctx, r.PathValue("id"), req)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *threadHandler) handleResolveMessage(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		return
+	}
+	var req schema.ResolveMessageRequest
+	if err := decodeJSONBody(w, r, &req, true); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	ctx, cancel := withRequestTimeout(r)
+	defer cancel()
+
+	resp, err := h.svc.ResolveMessage(ctx, r.PathValue("id"), req)
 	if err != nil {
 		writeDomainError(w, err)
 		return

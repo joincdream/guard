@@ -22,6 +22,7 @@ type HandoffRepo interface {
 	Send(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
 	Ask(ctx context.Context, parentID string, req schema.AskMessageRequest, actor string) (schema.AskMessageResponse, error)
 	Reply(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error)
+	Resolve(ctx context.Context, id string, req schema.ResolveMessageRequest, actor string) (schema.ResolveMessageResponse, error)
 	Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
 	Reject(ctx context.Context, id, reason, actor string) (schema.Message, error)
 	Cancel(ctx context.Context, id, reason, actor string) (schema.Message, error)

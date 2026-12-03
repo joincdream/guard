@@ -19,6 +19,7 @@ type ThreadService interface {
 	SendMessage(ctx context.Context, req schema.SendMessageRequest) (schema.Message, error)
 	AskMessage(ctx context.Context, parentID string, req schema.AskMessageRequest) (schema.AskMessageResponse, error)
 	ReplyMessage(ctx context.Context, id string, req schema.ReplyMessageRequest) (schema.ReplyMessageResponse, error)
+	ResolveMessage(ctx context.Context, id string, req schema.ResolveMessageRequest) (schema.ResolveMessageResponse, error)
 	ApproveMessage(ctx context.Context, id string) (schema.ApproveMessageResponse, error)
 	RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.Message, error)
 	CancelMessage(ctx context.Context, id string, req schema.CancelMessageRequest) (schema.Message, error)

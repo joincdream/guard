@@ -111,6 +111,7 @@ function createUiFixtures() {
     sendMessage: vi.fn().mockResolvedValue(pendingMsg),
     askMessage: vi.fn().mockResolvedValue({ parent: pendingMsg, child: pendingMsg }),
     replyMessage: vi.fn().mockResolvedValue({ resolved: { ...pendingMsg, status: 'resolved' } }),
+    resolveMessage: vi.fn().mockResolvedValue({ resolved: { ...pendingMsg, status: 'resolved' } }),
     approveMessage: vi.fn().mockResolvedValue({
       message: { ...pendingMsg, status: 'delivered' },
       session_id: 'dev-01',
@@ -265,6 +266,201 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(document.body.querySelector('script')).toBeNull();
     expect(document.body.querySelector('[onerror]')).toBeNull();
     expect(document.body.querySelector('a[href^="javascript:"]')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('TC-FE-UI-07: renders status-specific message actions without Ask/Reply buttons', async () => {
+    const makeMsg = (id: string, status: Message['status'], parentId?: string): Message => ({
+      id,
+      root_id: 'hnd-root-1',
+      parent_id: parentId,
+      board_path: '.guard/board/hnd-root-1.md',
+      type: 'task',
+      from: { mode: 'plan', session_id: 'plan-01' },
+      to: { mode: 'dev', session_id: 'dev-01' },
+      summary: `msg-${id}`,
+      status,
+      created_at: '2026-12-03T10:00:00Z',
+      updated_at: '2026-12-03T10:00:00Z',
+    });
+
+    const cases: Array<{
+      name: string;
+      msg: Message;
+      wantButtons: string[];
+      forbidButtons: string[];
+    }> = [
+      {
+        name: 'delivered root',
+        msg: makeMsg('m-del-root', 'delivered'),
+        wantButtons: ['완료 처리', '작업 취소'],
+        forbidButtons: ['완료 및 회신', '답장', '질문', '승인', '반려'],
+      },
+      {
+        name: 'delivered child',
+        msg: makeMsg('m-del-child', 'delivered', 'hnd-root-1'),
+        wantButtons: ['완료 및 회신', '작업 취소'],
+        forbidButtons: ['완료 처리', '답장', '질문'],
+      },
+      {
+        name: 'in_progress root',
+        msg: makeMsg('m-ip-root', 'in_progress'),
+        wantButtons: ['완료 처리', '작업 취소'],
+        forbidButtons: ['완료 및 회신', '답장', '질문'],
+      },
+      {
+        name: 'in_progress child',
+        msg: makeMsg('m-ip-child', 'in_progress', 'hnd-root-1'),
+        wantButtons: ['완료 및 회신', '작업 취소'],
+        forbidButtons: ['완료 처리', '답장', '질문'],
+      },
+      {
+        name: 'waiting_response',
+        msg: makeMsg('m-wait', 'waiting_response'),
+        wantButtons: ['작업 취소'],
+        forbidButtons: ['완료 처리', '완료 및 회신', '답장', '질문'],
+      },
+      {
+        name: 'queued',
+        msg: makeMsg('m-queued', 'queued'),
+        wantButtons: ['작업 취소'],
+        forbidButtons: ['완료 처리', '답장', '질문', '승인', '반려'],
+      },
+      {
+        name: 'resolved terminal',
+        msg: makeMsg('m-resolved', 'resolved'),
+        wantButtons: [],
+        forbidButtons: ['완료 처리', '완료 및 회신', '작업 취소', '답장', '질문', '승인', '반려'],
+      },
+    ];
+
+    for (const tc of cases) {
+      vi.mocked(api.getThread).mockResolvedValueOnce({
+        root_id: 'hnd-root-1',
+        subject: 'Frontend Stage 4 Review',
+        board_path: '.guard/board/hnd-root-1.md',
+        board_markdown: '# Board',
+        git_diff_stat: { available: false },
+        sender_violations: {},
+        messages: [tc.msg],
+      });
+
+      const wrapper = mount(App, { global: { plugins: [createPinia()] } });
+      await flushPromises();
+
+      const threadBtn = findButtonByText(wrapper, /Frontend Stage 4 Review/);
+      await threadBtn?.trigger('click');
+      await flushPromises();
+
+      const btnTexts = wrapper.findAll('button').map((b) => b.text().trim());
+      for (const want of tc.wantButtons) {
+        expect(btnTexts, `${tc.name}: expected button "${want}"`).toContain(want);
+      }
+      for (const forbid of tc.forbidButtons) {
+        expect(btnTexts, `${tc.name}: forbidden button "${forbid}"`).not.toContain(forbid);
+      }
+
+      if (tc.wantButtons.includes('작업 취소')) {
+        const cancelBtn = findButtonByText(wrapper, /^\s*작업 취소\s*$/);
+        const title = cancelBtn?.attributes('title') ?? '';
+        expect(title, `${tc.name}: cancel tooltip should mention Scope Lock`).toContain('Scope Lock');
+      }
+
+      wrapper.unmount();
+    }
+  });
+
+  it('TC-FE-UI-08: submits ResolveModal without summary for root ticket and shows reply notice for child ticket', async () => {
+    const deliveredRoot: Message = {
+      id: 'hnd-del-root',
+      root_id: 'hnd-root-1',
+      board_path: '.guard/board/hnd-root-1.md',
+      type: 'task',
+      from: { mode: 'plan', session_id: 'plan-01' },
+      to: { mode: 'dev', session_id: 'dev-01' },
+      summary: 'Root delivered task',
+      status: 'delivered',
+      created_at: '2026-12-03T10:00:00Z',
+      updated_at: '2026-12-03T10:00:00Z',
+    };
+    const inProgressChild: Message = {
+      id: 'hnd-ip-child',
+      root_id: 'hnd-root-1',
+      parent_id: 'hnd-del-root',
+      board_path: '.guard/board/hnd-root-1.md',
+      type: 'review',
+      from: { mode: 'dev', session_id: 'dev-01' },
+      to: { mode: 'plan', session_id: 'plan-01' },
+      summary: 'Child question',
+      status: 'in_progress',
+      created_at: '2026-12-03T10:05:00Z',
+      updated_at: '2026-12-03T10:05:00Z',
+    };
+
+    vi.mocked(api.getThread).mockResolvedValue({
+      root_id: 'hnd-root-1',
+      subject: 'Frontend Stage 4 Review',
+      board_path: '.guard/board/hnd-root-1.md',
+      board_markdown: '# Board',
+      git_diff_stat: { available: false },
+      sender_violations: {},
+      messages: [deliveredRoot, inProgressChild],
+    });
+
+    const wrapper = mount(App, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+
+    const threadBtn = findButtonByText(wrapper, /Frontend Stage 4 Review/);
+    await threadBtn?.trigger('click');
+    await flushPromises();
+
+    // 1. 일반 루트 티켓: 완료 처리 클릭 -> 요약 입력 없이 바로 제출
+    const resolveRootBtn = findButtonByText(wrapper, /^\s*완료 처리\s*$/);
+    expect(resolveRootBtn).toBeDefined();
+    await resolveRootBtn?.trigger('click');
+    await flushPromises();
+
+    expect(document.body.textContent ?? '').not.toContain('상위 티켓에 회신 알림이 전달됩니다');
+
+    const rootModalButtons = Array.from(document.body.querySelectorAll('button'));
+    const rootSubmit = [...rootModalButtons].reverse().find((b) => /완료 처리|확인|제출/i.test(b.textContent ?? ''));
+    expect(rootSubmit).toBeDefined();
+    rootSubmit?.click();
+    await flushPromises();
+
+    expect(api.resolveMessage).toHaveBeenCalledWith(
+      'hnd-del-root',
+      expect.objectContaining({ outcome: 'completed' }),
+    );
+
+    // 2. 하위 질문 티켓: 완료 및 회신 클릭 -> 안내 배너 노출 및 선택 요약 제출
+    vi.mocked(api.resolveMessage).mockClear();
+    const resolveChildBtn = findButtonByText(wrapper, /^\s*완료 및 회신\s*$/);
+    expect(resolveChildBtn).toBeDefined();
+    await resolveChildBtn?.trigger('click');
+    await flushPromises();
+
+    expect(document.body.textContent ?? '').toContain('상위 티켓에 회신 알림이 전달됩니다');
+
+    const textareaEl = document.body.querySelector('textarea');
+    expect(textareaEl).not.toBeNull();
+    if (textareaEl) {
+      textareaEl.value = '확인 후 회신합니다';
+      textareaEl.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await flushPromises();
+
+    const childModalButtons = Array.from(document.body.querySelectorAll('button'));
+    const childSubmit = [...childModalButtons].reverse().find((b) => /완료 및 회신|완료 처리|확인|제출/i.test(b.textContent ?? ''));
+    expect(childSubmit).toBeDefined();
+    childSubmit?.click();
+    await flushPromises();
+
+    expect(api.resolveMessage).toHaveBeenCalledWith(
+      'hnd-ip-child',
+      expect.objectContaining({ outcome: 'completed', summary: '확인 후 회신합니다' }),
+    );
+
     wrapper.unmount();
   });
 });

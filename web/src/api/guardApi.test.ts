@@ -10,6 +10,7 @@ import type {
   OverviewResponse,
   ReplyMessageResponse,
   ResetViolationsResponse,
+  ResolveMessageResponse,
   SessionListResponse,
   SessionPolicyResponse,
   ThreadDetailResponse,
@@ -224,5 +225,42 @@ describe('createGuardApi (REST Transport)', () => {
 
     await api.listSessions();
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('http://127.0.0.1:18787/api/sessions');
+  });
+
+  it('TC-FE-API-08: resolveMessage sends POST /api/messages/{id}/resolve with optional payload and maps 409', async () => {
+    const resolveResp: ResolveMessageResponse = {
+      resolved: makeMessage({
+        status: 'resolved',
+        resolution: { outcome: 'completed', summary: '', resolved_at: '2026-12-04T00:00:00Z' },
+      }),
+    };
+    const conflictErr: ErrorResponse = {
+      error: { code: 'INVALID_TRANSITION', message: 'cannot resolve waiting_response' },
+    };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(resolveResp, 200))
+      .mockResolvedValueOnce(jsonResponse(resolveResp, 200))
+      .mockResolvedValueOnce(jsonResponse(conflictErr, 409));
+
+    const api = createGuardApi({ fetchImpl: fetchMock });
+
+    await expect(api.resolveMessage('hnd-001')).resolves.toEqual(resolveResp);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/messages/hnd-001/resolve');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+
+    await expect(
+      api.resolveMessage('hnd-001', { outcome: 'completed', summary: '수동 완료' }),
+    ).resolves.toEqual(resolveResp);
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}')) as {
+      outcome?: string;
+      summary?: string;
+    };
+    expect(secondBody).toEqual({ outcome: 'completed', summary: '수동 완료' });
+
+    await expect(api.resolveMessage('hnd-001')).rejects.toMatchObject({
+      status: 409,
+      code: 'INVALID_TRANSITION',
+    });
   });
 });

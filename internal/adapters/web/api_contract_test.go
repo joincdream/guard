@@ -528,3 +528,125 @@ func TestAPI_StaticAssetsAndSPAFallback(t *testing.T) {
 		t.Errorf("GET /api/does-not-exist: expected 404, got %d", notFound.StatusCode)
 	}
 }
+
+func TestAPI_ResolveMessage_EmptyBodyAndErrors(t *testing.T) {
+	env := newAPITestEnv(t)
+	seedTestSessions(t, env)
+
+	msg := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
+		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "resolve with empty body",
+	}, "", http.StatusCreated)
+
+	pendingErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", nil, "", http.StatusConflict)
+	if pendingErr.Error.Code != schema.ErrCodeInvalidTransition {
+		t.Errorf("pending_approval resolve: expected INVALID_TRANSITION, got %+v", pendingErr)
+	}
+
+	doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/approve", nil, "", http.StatusOK)
+
+	resEmpty := doExpectJSON[schema.ResolveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", nil, "http://127.0.0.1:8787", http.StatusOK)
+	if resEmpty.Resolved.Status != string(handoff.StatusResolved) {
+		t.Errorf("expected resolved status, got %+v", resEmpty)
+	}
+	if resEmpty.Resolved.Resolution == nil || resEmpty.Resolved.Resolution.Outcome != "completed" {
+		t.Errorf("expected default outcome=completed, got %+v", resEmpty.Resolved.Resolution)
+	}
+
+	dupErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", "{}", "", http.StatusConflict)
+	if dupErr.Error.Code != schema.ErrCodeInvalidTransition {
+		t.Errorf("already resolved: expected INVALID_TRANSITION, got %+v", dupErr)
+	}
+
+	badJSON := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", "{invalid", "", http.StatusBadRequest)
+	if badJSON.Error.Code != schema.ErrCodeInvalidInput {
+		t.Errorf("malformed JSON: expected INVALID_INPUT, got %+v", badJSON)
+	}
+	missingErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/hnd-does-not-exist/resolve", "{}", "", http.StatusNotFound)
+	if missingErr.Error.Code != schema.ErrCodeNotFound {
+		t.Errorf("missing ID: expected NOT_FOUND, got %+v", missingErr)
+	}
+	replyEmptyErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/reply", schema.ReplyMessageRequest{Outcome: "completed"}, "", http.StatusBadRequest)
+	if replyEmptyErr.Error.Code != schema.ErrCodeInvalidInput {
+		t.Errorf("reply blank summary regression: expected INVALID_INPUT, got %+v", replyEmptyErr)
+	}
+}
+
+func TestAPI_ResolveMessage_ChildWakesParentAndSSE(t *testing.T) {
+	env := newAPITestEnv(t)
+	seedTestSessions(t, env)
+
+	parent := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
+		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "in_progress parent",
+	}, "", http.StatusCreated)
+	doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/approve", nil, "", http.StatusOK)
+	if _, err := env.coord.Start(context.Background(), parent.ID, "dev-01", "dev-01"); err != nil {
+		t.Fatalf("Coordinator.Start: %v", err)
+	}
+
+	asked := doExpectJSON[schema.AskMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/ask", schema.AskMessageRequest{
+		From: schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
+		To:   schema.NodeRef{Mode: "plan", SessionID: "plan-01"}, Summary: "clarification needed",
+	}, "", http.StatusCreated)
+	if asked.Child.Status == string(handoff.StatusPendingApproval) {
+		doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+asked.Child.ID+"/approve", nil, "", http.StatusOK)
+	}
+
+	waitErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/resolve", "{}", "", http.StatusConflict)
+	if waitErr.Error.Code != schema.ErrCodeInvalidTransition {
+		t.Errorf("waiting_response resolve: expected INVALID_TRANSITION, got %+v", waitErr)
+	}
+
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer sseCancel()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, env.httpSrv.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatalf("new SSE request: %v", err)
+	}
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("GET /api/events: %v", err)
+	}
+	defer closeMust(t, sseResp.Body)
+	eventsCh := startSSEReader(sseResp.Body)
+	select {
+	case <-eventsCh:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for initial snapshot")
+	}
+
+	childRes := doExpectJSON[schema.ResolveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+asked.Child.ID+"/resolve", schema.ResolveMessageRequest{
+		Outcome: "completed",
+		Summary: "answered by human",
+	}, "", http.StatusOK)
+	if childRes.Resolved.Status != string(handoff.StatusResolved) || childRes.WokenParent == nil || childRes.WokenParent.ID != parent.ID {
+		t.Errorf("unexpected child resolve response: %+v", childRes)
+	}
+	if childRes.Resolved.Resolution == nil || childRes.Resolved.Resolution.Summary != "answered by human" {
+		t.Errorf("expected summary preserved, got %+v", childRes.Resolved.Resolution)
+	}
+
+	waitForSSEEventType(t, eventsCh, string(schema.SSEEventHandoffsUpdated))
+
+	parentRes := doExpectJSON[schema.ResolveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/resolve", "{}", "", http.StatusOK)
+	if parentRes.Resolved.Status != string(handoff.StatusResolved) {
+		t.Errorf("expected parent resolved with {}, got %+v", parentRes)
+	}
+}
+
+func waitForSSEEventType(t *testing.T, eventsCh <-chan rawSSE, wantEvent string) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-eventsCh:
+			if ev.event == wantEvent {
+				_ = decodeStrict[schema.HandoffsUpdatedEventData](t, strings.NewReader(ev.data))
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for %q SSE event", wantEvent)
+		}
+	}
+}

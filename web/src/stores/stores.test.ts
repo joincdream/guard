@@ -121,6 +121,7 @@ function createMockDeps(): MockDeps {
       child: makeMessage({ id: 'msg-child', parent_id: 'msg-1' }),
     }),
     replyMessage: vi.fn().mockResolvedValue({ resolved: makeMessage({ status: 'resolved' }) }),
+    resolveMessage: vi.fn().mockResolvedValue({ resolved: makeMessage({ status: 'resolved' }) }),
     approveMessage: vi.fn().mockResolvedValue({ message: makeMessage({ status: 'delivered' }), scope_locked: true, buffered: false }),
     rejectMessage: vi.fn().mockResolvedValue(makeMessage({ status: 'rejected', reject_reason: 'bad' })),
     cancelMessage: vi.fn().mockResolvedValue(makeMessage({ status: 'cancelled' })),
@@ -212,6 +213,29 @@ describe('Pinia Stores (Blackbox)', () => {
 
     await store.cancelMessage('msg-1', { reason: 'cancel' });
     expect(deps.api.cancelMessage).toHaveBeenCalledWith('msg-1', { reason: 'cancel' });
+    expect(store.actionPendingId).toBeNull();
+  });
+
+  it('TC-FE-STR-02b: useThreadStore resolveMessage handles success, resyncs views, and records error on failure', async () => {
+    const store = useThreadStore();
+    await store.selectThread('root-1');
+    vi.mocked(deps.api.getOverview).mockClear();
+    vi.mocked(deps.api.listThreads).mockClear();
+    vi.mocked(deps.api.getThread).mockClear();
+
+    const res = await store.resolveMessage('msg-1');
+    expect(res.resolved.status).toBe('resolved');
+    expect(deps.api.resolveMessage).toHaveBeenCalledWith('msg-1', undefined);
+    expect(store.actionPendingId).toBeNull();
+    expect(deps.api.getOverview).toHaveBeenCalled();
+    expect(deps.api.listThreads).toHaveBeenCalled();
+    expect(deps.api.getThread).toHaveBeenCalledWith('root-1');
+
+    vi.mocked(deps.api.resolveMessage).mockRejectedValueOnce(
+      makeApiError(409, 'INVALID_TRANSITION', 'already resolved'),
+    );
+    await expect(store.resolveMessage('msg-1', { outcome: 'completed' })).rejects.toThrow();
+    expect(store.error).toBeTruthy();
     expect(store.actionPendingId).toBeNull();
   });
 

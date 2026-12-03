@@ -18,8 +18,7 @@ const emit = defineEmits<{
   approve: [id: string];
   reject: [message: Message];
   cancel: [message: Message];
-  reply: [message: Message];
-  ask: [message: Message];
+  resolve: [message: Message];
   openFile: [path: string];
 }>();
 
@@ -140,8 +139,7 @@ const violationEntries = computed(() => {
         @approve="emit('approve', $event)"
         @reject="emit('reject', $event)"
         @cancel="emit('cancel', $event)"
-        @reply="emit('reply', $event)"
-        @ask="emit('ask', $event)"
+        @resolve="emit('resolve', $event)"
         @open-file="emit('openFile', $event)"
       />
     </div>

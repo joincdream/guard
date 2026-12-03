@@ -21,8 +21,9 @@ type mockHandoffRepo struct {
 	listErr  error
 	sendFn   func(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
 	askFn    func(ctx context.Context, parentID string, req schema.AskMessageRequest, actor string) (schema.AskMessageResponse, error)
-	replyFn  func(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error)
-	apprFn   func(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
+	replyFn   func(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error)
+	resolveFn func(ctx context.Context, id string, req schema.ResolveMessageRequest, actor string) (schema.ResolveMessageResponse, error)
+	apprFn    func(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
 	rejectFn func(ctx context.Context, id, reason, actor string) (schema.Message, error)
 	cancelFn func(ctx context.Context, id, reason, actor string) (schema.Message, error)
 }
@@ -84,6 +85,26 @@ func (m *mockHandoffRepo) Reply(ctx context.Context, id string, req schema.Reply
 		return m.replyFn(ctx, id, req, actor)
 	}
 	return schema.ReplyMessageResponse{Resolved: schema.Message{ID: id, Status: "resolved"}}, nil
+}
+
+func (m *mockHandoffRepo) Resolve(ctx context.Context, id string, req schema.ResolveMessageRequest, actor string) (schema.ResolveMessageResponse, error) {
+	if m.resolveFn != nil {
+		return m.resolveFn(ctx, id, req, actor)
+	}
+	outcome := req.Outcome
+	if outcome == "" {
+		outcome = "completed"
+	}
+	return schema.ResolveMessageResponse{
+		Resolved: schema.Message{
+			ID:     id,
+			Status: "resolved",
+			Resolution: &schema.MessageResolution{
+				Outcome: outcome,
+				Summary: req.Summary,
+			},
+		},
+	}, nil
 }
 
 func (m *mockHandoffRepo) Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error) {
@@ -385,6 +406,9 @@ func TestThreadService_MutationsValidationAndNotify(t *testing.T) {
 	if _, err := svc.ReplyMessage(ctx, "m1", schema.ReplyMessageRequest{Outcome: "completed", Summary: "done"}); err != nil {
 		t.Fatalf("ReplyMessage failed: %v", err)
 	}
+	if _, err := svc.ResolveMessage(ctx, "m1", schema.ResolveMessageRequest{}); err != nil {
+		t.Fatalf("ResolveMessage failed: %v", err)
+	}
 	if _, err := svc.ApproveMessage(ctx, "m1"); err != nil {
 		t.Fatalf("ApproveMessage failed: %v", err)
 	}
@@ -394,8 +418,44 @@ func TestThreadService_MutationsValidationAndNotify(t *testing.T) {
 	if _, err := svc.CancelMessage(ctx, "m1", schema.CancelMessageRequest{Reason: "cancel"}); err != nil {
 		t.Fatalf("CancelMessage failed: %v", err)
 	}
-	if broker.notified.Load() != 6 {
-		t.Errorf("expected 6 Notify calls after 6 valid mutations, got %d", broker.notified.Load())
+	if broker.notified.Load() != 7 {
+		t.Errorf("expected 7 Notify calls after 7 valid mutations, got %d", broker.notified.Load())
+	}
+}
+
+func TestThreadService_ResolveMessage_NotifyAndError(t *testing.T) {
+	broker := &spyEventBroker{}
+	woken := &schema.Message{ID: "parent-1", Status: "in_progress"}
+	hRepo := &mockHandoffRepo{
+		resolveFn: func(_ context.Context, id string, req schema.ResolveMessageRequest, _ string) (schema.ResolveMessageResponse, error) {
+			if id == "bad-state" {
+				return schema.ResolveMessageResponse{}, contract.ErrInvalidTransition
+			}
+			return schema.ResolveMessageResponse{
+				Resolved:    schema.Message{ID: id, Status: "resolved", Resolution: &schema.MessageResolution{Outcome: "completed", Summary: req.Summary}},
+				WokenParent: woken,
+			}, nil
+		},
+	}
+	svc := service.NewThreadService("/ws", hRepo, &mockSessionRepo{}, &mockFileReader{}, &mockGitInspector{}, broker)
+	ctx := context.Background()
+
+	if _, err := svc.ResolveMessage(ctx, "bad-state", schema.ResolveMessageRequest{}); !errors.Is(err, contract.ErrInvalidTransition) {
+		t.Fatalf("expected ErrInvalidTransition, got %v", err)
+	}
+	if broker.notified.Load() != 0 {
+		t.Errorf("expected 0 Notify calls on ResolveMessage error, got %d", broker.notified.Load())
+	}
+
+	resp, err := svc.ResolveMessage(ctx, "child-1", schema.ResolveMessageRequest{Summary: "checked"})
+	if err != nil {
+		t.Fatalf("ResolveMessage failed: %v", err)
+	}
+	if resp.Resolved.Status != "resolved" || resp.WokenParent == nil || resp.WokenParent.ID != "parent-1" {
+		t.Errorf("unexpected ResolveMessage response: %+v", resp)
+	}
+	if broker.notified.Load() != 1 {
+		t.Errorf("expected 1 Notify call on ResolveMessage success, got %d", broker.notified.Load())
 	}
 }
 

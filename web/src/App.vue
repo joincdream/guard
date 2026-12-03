@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type {
-  AskMessageRequest,
   Message,
-  ReplyMessageRequest,
+  ResolveMessageRequest,
   SendMessageRequest,
   ThreadBoxFilter,
 } from './contract/schema';
@@ -13,7 +12,7 @@ import SidebarPane from './components/layout/SidebarPane.vue';
 import SessionDetailPane from './components/session/SessionDetailPane.vue';
 import ComposeModal from './components/thread/ComposeModal.vue';
 import RejectModal from './components/thread/RejectModal.vue';
-import ReplyAskModal from './components/thread/ReplyAskModal.vue';
+import ResolveModal from './components/thread/ResolveModal.vue';
 import ThreadDetailPane from './components/thread/ThreadDetailPane.vue';
 import ThreadListPane from './components/thread/ThreadListPane.vue';
 import { useEventSync } from './stores/useEventSync';
@@ -27,8 +26,7 @@ const fileStore = useFileStore();
 const eventSync = useEventSync();
 
 const composeOpen = ref(false);
-const replyAskOpen = ref(false);
-const replyAskMode = ref<'reply' | 'ask'>('reply');
+const resolveOpen = ref(false);
 const rejectCancelOpen = ref(false);
 const rejectCancelMode = ref<'reject' | 'cancel'>('reject');
 const activeTargetMessage = ref<Message | null>(null);
@@ -106,18 +104,10 @@ function openCancelModal(msg: Message): void {
   rejectCancelOpen.value = true;
 }
 
-function openReplyModal(msg: Message): void {
+function openResolveModal(msg: Message): void {
   modalError.value = null;
   activeTargetMessage.value = msg;
-  replyAskMode.value = 'reply';
-  replyAskOpen.value = true;
-}
-
-function openAskModal(msg: Message): void {
-  modalError.value = null;
-  activeTargetMessage.value = msg;
-  replyAskMode.value = 'ask';
-  replyAskOpen.value = true;
+  resolveOpen.value = true;
 }
 
 async function handleSendMessage(req: SendMessageRequest): Promise<void> {
@@ -130,23 +120,13 @@ async function handleSendMessage(req: SendMessageRequest): Promise<void> {
   }
 }
 
-async function handleSubmitReply(id: string, req: ReplyMessageRequest): Promise<void> {
+async function handleSubmitResolve(id: string, req: ResolveMessageRequest): Promise<void> {
   modalError.value = null;
   try {
-    await threadStore.replyMessage(id, req);
-    replyAskOpen.value = false;
+    await threadStore.resolveMessage(id, req);
+    resolveOpen.value = false;
   } catch {
-    modalError.value = threadStore.error ?? '답장 전송에 실패했습니다.';
-  }
-}
-
-async function handleSubmitAsk(parentId: string, req: AskMessageRequest): Promise<void> {
-  modalError.value = null;
-  try {
-    await threadStore.askMessage(parentId, req);
-    replyAskOpen.value = false;
-  } catch {
-    modalError.value = threadStore.error ?? '질문 전송에 실패했습니다.';
+    modalError.value = threadStore.error ?? '완료 처리에 실패했습니다.';
   }
 }
 
@@ -245,8 +225,7 @@ onBeforeUnmount(() => {
         @approve="handleApprove"
         @reject="openRejectModal"
         @cancel="openCancelModal"
-        @reply="openReplyModal"
-        @ask="openAskModal"
+        @resolve="openResolveModal"
         @open-file="fileStore.openFile"
       />
     </template>
@@ -260,17 +239,15 @@ onBeforeUnmount(() => {
     @submit="handleSendMessage"
   />
 
-  <ReplyAskModal
-    :open="replyAskOpen"
-    :mode="replyAskMode"
+  <ResolveModal
+    :open="resolveOpen"
     :target-message="activeTargetMessage"
     :submitting="
       activeTargetMessage !== null && threadStore.actionPendingId === activeTargetMessage.id
     "
     :submit-error="modalError"
-    @close="replyAskOpen = false"
-    @submit-reply="handleSubmitReply"
-    @submit-ask="handleSubmitAsk"
+    @close="resolveOpen = false"
+    @submit-resolve="handleSubmitResolve"
   />
 
   <RejectModal

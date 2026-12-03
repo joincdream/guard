@@ -240,6 +240,22 @@ func (s *threadService) ReplyMessage(ctx context.Context, id string, req schema.
 	return res, nil
 }
 
+func (s *threadService) ResolveMessage(ctx context.Context, id string, req schema.ResolveMessageRequest) (schema.ResolveMessageResponse, error) {
+	if s.handoffs == nil {
+		return schema.ResolveMessageResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(id)
+	if trimmedID == "" {
+		return schema.ResolveMessageResponse{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
+	}
+	res, err := s.handoffs.Resolve(ctx, trimmedID, req, defaultWebActor)
+	if err != nil {
+		return schema.ResolveMessageResponse{}, err
+	}
+	s.notify()
+	return res, nil
+}
+
 func (s *threadService) ApproveMessage(ctx context.Context, id string) (schema.ApproveMessageResponse, error) {
 	if s.handoffs == nil {
 		return schema.ApproveMessageResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)

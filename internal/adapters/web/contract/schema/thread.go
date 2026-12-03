@@ -211,6 +211,20 @@ type ReplyMessageResponse struct {
 	Forwarded   *Message `json:"forwarded,omitempty"`
 }
 
+// ResolveMessageRequest is the optional payload for POST /api/messages/{id}/resolve.
+type ResolveMessageRequest struct {
+	Outcome               string   `json:"outcome,omitempty"`
+	Summary               string   `json:"summary,omitempty"`
+	Artifacts             []string `json:"artifacts,omitempty"`
+	NextRecommendedAction string   `json:"next_recommended_action,omitempty"`
+}
+
+// ResolveMessageResponse is the response for POST /api/messages/{id}/resolve.
+type ResolveMessageResponse struct {
+	Resolved    Message  `json:"resolved"`
+	WokenParent *Message `json:"woken_parent,omitempty"`
+}
+
 // ApproveMessageResponse is the response for POST /api/messages/{id}/approve.
 type ApproveMessageResponse struct {
 	Message     Message `json:"message"`

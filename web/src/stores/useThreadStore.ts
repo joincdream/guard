@@ -10,6 +10,8 @@ import type {
   RejectMessageRequest,
   ReplyMessageRequest,
   ReplyMessageResponse,
+  ResolveMessageRequest,
+  ResolveMessageResponse,
   SendMessageRequest,
   ThreadBoxFilter,
   ThreadDetailResponse,
@@ -146,6 +148,14 @@ export const useThreadStore = defineStore('thread', () => {
     return runAction(id, () => api.replyMessage(id, req), (res) => res.resolved.root_id);
   }
 
+  function resolveMessage(
+    id: string,
+    req?: ResolveMessageRequest,
+  ): Promise<ResolveMessageResponse> {
+    const { api } = getStoreDependencies();
+    return runAction(id, () => api.resolveMessage(id, req), (res) => res.resolved.root_id);
+  }
+
   function approveMessage(id: string): Promise<ApproveMessageResponse> {
     const { api } = getStoreDependencies();
     return runAction(id, () => api.approveMessage(id), (res) => res.message.root_id);
@@ -180,6 +190,7 @@ export const useThreadStore = defineStore('thread', () => {
     sendMessage,
     askMessage,
     replyMessage,
+    resolveMessage,
     approveMessage,
     rejectMessage,
     cancelMessage,

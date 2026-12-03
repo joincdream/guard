@@ -14,6 +14,8 @@ import type {
   ReplyMessageRequest,
   ReplyMessageResponse,
   ResetViolationsResponse,
+  ResolveMessageRequest,
+  ResolveMessageResponse,
   SendMessageRequest,
   SessionPolicyResponse,
   SessionView,
@@ -47,6 +49,7 @@ export interface ThreadStoreContract {
   sendMessage(req: SendMessageRequest): Promise<Message>;
   askMessage(id: string, req: AskMessageRequest): Promise<AskMessageResponse>;
   replyMessage(id: string, req: ReplyMessageRequest): Promise<ReplyMessageResponse>;
+  resolveMessage(id: string, req?: ResolveMessageRequest): Promise<ResolveMessageResponse>;
   approveMessage(id: string): Promise<ApproveMessageResponse>;
   rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
   cancelMessage(id: string, req?: CancelMessageRequest): Promise<Message>;

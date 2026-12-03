@@ -6,10 +6,9 @@ import {
   ArrowRight,
   Ban,
   Check,
+  CheckCircle2,
   FileText,
-  HelpCircle,
   Lock,
-  Reply,
   XCircle,
 } from 'lucide-vue-next';
 import type { Message } from '../../contract/schema';
@@ -31,16 +30,19 @@ const emit = defineEmits<{
   approve: [id: string];
   reject: [message: Message];
   cancel: [message: Message];
-  reply: [message: Message];
-  ask: [message: Message];
+  resolve: [message: Message];
   openFile: [path: string];
 }>();
 
 const isPending = computed(() => props.actionPendingId === props.message.id);
 const canApproveOrReject = computed(() => props.message.status === 'pending_approval');
-const canReplyOrAsk = computed(() =>
-  ['delivered', 'in_progress', 'waiting_response'].includes(props.message.status),
+const canResolve = computed(() =>
+  ['delivered', 'in_progress'].includes(props.message.status),
 );
+const isChildInquiry = computed(
+  () => Boolean(props.message.parent_id && props.message.parent_id.trim() !== ''),
+);
+const resolveLabel = computed(() => (isChildInquiry.value ? '완료 및 회신' : '완료 처리'));
 const canCancel = computed(() =>
   ['pending_approval', 'queued', 'delivered', 'in_progress', 'waiting_response'].includes(
     props.message.status,
@@ -236,7 +238,7 @@ function formatNode(mode?: string, sessionId?: string): string {
     </details>
 
     <footer
-      v-if="canApproveOrReject || canReplyOrAsk || canCancel"
+      v-if="canApproveOrReject || canResolve || canCancel"
       class="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3"
     >
       <ActionButton
@@ -258,31 +260,23 @@ function formatNode(mode?: string, sessionId?: string): string {
         <span>반려</span>
       </ActionButton>
       <ActionButton
-        v-if="canReplyOrAsk"
+        v-if="canResolve"
         variant="primary"
         :disabled="isPending"
-        @click="emit('reply', message)"
+        @click="emit('resolve', message)"
       >
-        <Reply class="h-4 w-4" />
-        <span>답장</span>
-      </ActionButton>
-      <ActionButton
-        v-if="canReplyOrAsk"
-        variant="ghost"
-        :disabled="isPending"
-        @click="emit('ask', message)"
-      >
-        <HelpCircle class="h-4 w-4" />
-        <span>질문</span>
+        <CheckCircle2 class="h-4 w-4" />
+        <span>{{ resolveLabel }}</span>
       </ActionButton>
       <ActionButton
         v-if="canCancel"
         variant="ghost"
         :disabled="isPending"
+        title="메시지가 삭제되지 않고 CANCELLED 상태로 중단되며, 연결된 파일 수정 잠금(Scope Lock)이 해제됩니다."
         @click="emit('cancel', message)"
       >
         <Ban class="h-4 w-4" />
-        <span>취소</span>
+        <span>작업 취소</span>
       </ActionButton>
     </footer>
   </article>
