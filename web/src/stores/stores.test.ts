@@ -258,6 +258,26 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
   });
 
+  it('TC-FE-STR-01d: selectThread and selectSession record errors and reset loading on API failure', async () => {
+    const threadStore = useThreadStore();
+    vi.mocked(deps.api.getThread).mockRejectedValueOnce(
+      makeApiError(500, 'INTERNAL_ERROR', 'thread load failed'),
+    );
+    await expect(threadStore.selectThread('root-1')).resolves.toBeUndefined();
+    expect(threadStore.selectedRootId).toBe('root-1');
+    expect(threadStore.loading).toBe(false);
+    expect(threadStore.error).toContain('thread load failed');
+
+    const sessionStore = useSessionStore();
+    vi.mocked(deps.api.getSessionPolicy).mockRejectedValueOnce(
+      makeApiError(500, 'INTERNAL_ERROR', 'policy load failed'),
+    );
+    await expect(sessionStore.selectSession('dev-1')).resolves.toBeUndefined();
+    expect(sessionStore.selectedSessionId).toBe('dev-1');
+    expect(sessionStore.loading).toBe(false);
+    expect(sessionStore.error).toContain('policy load failed');
+  });
+
   it('TC-FE-STR-02: useThreadStore executes all 6 message actions and clears actionPendingId', async () => {
     const store = useThreadStore();
     await store.selectThread('root-1');

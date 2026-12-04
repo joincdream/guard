@@ -60,6 +60,37 @@ const currentListTitle = computed(() => {
   }
 });
 
+const visibleActiveSessions = computed(() => {
+  const mode = threadStore.toModeFilter.trim().toLowerCase();
+  if (mode === '') {
+    return sessionStore.sessions;
+  }
+  return sessionStore.sessions.filter((sess) => sess.mode.toLowerCase() === mode);
+});
+
+const currentThreadIndex = computed(() => {
+  if (!threadStore.selectedRootId) {
+    return -1;
+  }
+  return threadStore.threads.findIndex((t) => t.root_id === threadStore.selectedRootId);
+});
+
+const prevRootId = computed(() => {
+  const idx = currentThreadIndex.value;
+  if (idx <= 0) {
+    return null;
+  }
+  return threadStore.threads[idx - 1]?.root_id ?? null;
+});
+
+const nextRootId = computed(() => {
+  const idx = currentThreadIndex.value;
+  if (idx < 0 || idx >= threadStore.threads.length - 1) {
+    return null;
+  }
+  return threadStore.threads[idx + 1]?.root_id ?? null;
+});
+
 function readNotificationPermission(): string {
   if (typeof globalThis === 'undefined' || !('Notification' in globalThis)) {
     return 'unsupported';
@@ -80,12 +111,22 @@ async function handleRequestNotification(): Promise<void> {
 
 async function handleSelectBox(box: ThreadBoxFilter): Promise<void> {
   sessionStore.clearSelection();
+  threadStore.clearSelection();
   await threadStore.setBoxFilter(box);
 }
 
 async function handleSelectLabel(mode: string): Promise<void> {
   sessionStore.clearSelection();
+  threadStore.clearSelection();
   await threadStore.setToModeFilter(mode);
+}
+
+function handleBackFromThread(): void {
+  threadStore.clearSelection();
+}
+
+function handleBackFromSession(): void {
+  sessionStore.clearSelection();
 }
 
 async function handleSelectThread(rootId: string): Promise<void> {
@@ -135,6 +176,7 @@ async function handleSendMessage(req: SendMessageRequest): Promise<void> {
   modalError.value = null;
   try {
     await threadStore.sendMessage(req);
+    sessionStore.clearSelection();
     composeOpen.value = false;
   } catch {
     modalError.value = threadStore.error ?? '메시지 발송에 실패했습니다.';
@@ -210,25 +252,13 @@ onBeforeUnmount(() => {
         :box-filter="threadStore.boxFilter"
         :to-mode-filter="threadStore.toModeFilter"
         :sessions="sessionStore.sessions"
-        :selected-session-id="sessionStore.selectedSessionId"
         @compose="openComposeModal"
         @select-box="handleSelectBox"
         @select-label="handleSelectLabel"
-        @select-session="handleSelectSession"
       />
     </template>
 
-    <template #list>
-      <ThreadListPane
-        :view-title="currentListTitle"
-        :threads="threadStore.threads"
-        :selected-root-id="threadStore.selectedRootId"
-        :loading="threadStore.loading"
-        @select-thread="handleSelectThread"
-      />
-    </template>
-
-    <template #detail>
+    <template #main>
       <SessionDetailPane
         v-if="sessionStore.selectedSessionId"
         :session="selectedSession"
@@ -236,19 +266,36 @@ onBeforeUnmount(() => {
         :loading="sessionStore.loading"
         :resetting="resettingSession"
         :error="sessionStore.error"
+        :back-label="currentListTitle"
+        @back="handleBackFromSession"
         @reset-violations="handleResetViolations"
       />
       <ThreadDetailPane
-        v-else
+        v-else-if="threadStore.selectedRootId"
         :thread="threadStore.selectedThread"
         :loading="threadStore.loading"
         :action-pending-id="threadStore.actionPendingId"
         :error="threadStore.error"
+        :back-label="currentListTitle"
+        :prev-root-id="prevRootId"
+        :next-root-id="nextRootId"
+        @back="handleBackFromThread"
+        @navigate="handleSelectThread"
         @approve="handleApprove"
         @reject="openRejectModal"
         @cancel="openCancelModal"
         @resolve="openResolveModal"
         @open-file="fileStore.openFile"
+      />
+      <ThreadListPane
+        v-else
+        :view-title="currentListTitle"
+        :threads="threadStore.threads"
+        :selected-root-id="threadStore.selectedRootId"
+        :active-sessions="visibleActiveSessions"
+        :loading="threadStore.loading"
+        @select-thread="handleSelectThread"
+        @select-session="handleSelectSession"
       />
     </template>
   </AppShell>

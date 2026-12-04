@@ -61,11 +61,8 @@ const emit = defineEmits<{
       <aside class="w-sidebar shrink-0 overflow-y-auto border-r border-border-subtle bg-surface">
         <slot name="sidebar" />
       </aside>
-      <section class="w-thread-list shrink-0 overflow-y-auto border-r border-border-subtle bg-surface">
-        <slot name="list" />
-      </section>
       <main class="min-w-0 flex-1 overflow-y-auto bg-canvas">
-        <slot name="detail" />
+        <slot name="main" />
       </main>
     </div>
   </div>

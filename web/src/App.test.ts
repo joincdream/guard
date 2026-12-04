@@ -139,6 +139,31 @@ function findButtonByText(wrapper: ReturnType<typeof mount>, pattern: RegExp) {
   return buttons.find((btn) => pattern.test(btn.text()));
 }
 
+function findSidebarButton(wrapper: ReturnType<typeof mount>, pattern: RegExp) {
+  const aside = wrapper.find('aside');
+  if (!aside.exists()) return undefined;
+  return aside.findAll('button').find((btn) => pattern.test(btn.text()));
+}
+
+function findSidebarLabelButton(wrapper: ReturnType<typeof mount>, label: string) {
+  const pattern = new RegExp(`^\\s*${label}(\\s*\\d+)?\\s*$`);
+  return findSidebarButton(wrapper, pattern);
+}
+
+function findMainButton(wrapper: ReturnType<typeof mount>, pattern: RegExp) {
+  const main = wrapper.find('main');
+  if (!main.exists()) return undefined;
+  return main.findAll('button').find((btn) => pattern.test(btn.text()));
+}
+
+function findSessionChip(wrapper: ReturnType<typeof mount>, sessionId: string) {
+  const main = wrapper.find('main');
+  if (!main.exists()) return undefined;
+  return main
+    .findAll('button')
+    .find((btn) => btn.text().includes(sessionId) && !btn.text().includes('hnd-root-'));
+}
+
 function findListViewHeader(wrapper: ReturnType<typeof mount>, expectedTitle: string) {
   const heading = wrapper.findAll('h2').find((h) => h.text().trim() === expectedTitle);
   const containerText = heading?.element.parentElement?.textContent ?? '';
@@ -231,11 +256,11 @@ describe('App.vue (UI Integration Blackbox)', () => {
     wrapper.unmount();
   });
 
-  it('TC-FE-UI-05: selects active session, displays policy, and resets violations', async () => {
+  it('TC-FE-UI-05: selects active session from list strip, displays policy, and resets violations', async () => {
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const sessionBtn = findButtonByText(wrapper, /dev-01/);
+    const sessionBtn = findSessionChip(wrapper, 'dev-01');
     expect(sessionBtn).toBeDefined();
     await sessionBtn?.trigger('click');
     await flushPromises();
@@ -243,7 +268,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(api.getSessionPolicy).toHaveBeenCalledWith('dev-01');
     expect(wrapper.text()).toContain('lock-contract');
 
-    const resetBtn = findButtonByText(wrapper, /위반 초기화|Reset/i);
+    const resetBtn = findButtonByText(wrapper, /위반 초기화|초기화|Reset/i);
     expect(resetBtn).toBeDefined();
     await resetBtn?.trigger('click');
     await flushPromises();
@@ -470,32 +495,84 @@ describe('App.vue (UI Integration Blackbox)', () => {
     wrapper.unmount();
   });
 
-  it('TC-FE-UI-09: renders Gmail-style mailbox order, labels section, and list header without top mode bar', async () => {
+  it('TC-FE-UI-09: renders 2-pane shell without sidebar sessions section and shows 3-state label indicators', async () => {
+    vi.mocked(api.listSessions).mockResolvedValueOnce({
+      sessions: [
+        {
+          id: 'dev-01',
+          mode: 'DEV',
+          state: 'BLOCKED',
+          pid: 4242,
+          workspace: '/workspace/guard-demo',
+          violation_count: 3,
+          created_at: '2026-12-02T09:00:00Z',
+          updated_at: '2026-12-02T10:00:00Z',
+          events: [],
+        },
+        {
+          id: 'test-01',
+          mode: 'TEST',
+          state: 'ACTIVE',
+          pid: 4243,
+          workspace: '/workspace/guard-demo',
+          violation_count: 0,
+          created_at: '2026-12-02T09:05:00Z',
+          updated_at: '2026-12-02T10:00:00Z',
+          events: [],
+        },
+      ],
+    });
+
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const buttonTexts = wrapper.findAll('button').map((b) => b.text().trim());
-    const inboxIdx = buttonTexts.findIndex((t) => t.startsWith('받은 편지함'));
-    const pendingIdx = buttonTexts.findIndex((t) => t.startsWith('승인 대기'));
-    const activeIdx = buttonTexts.findIndex((t) => t.startsWith('진행 중'));
+    // 2-pane layout: 3rd fixed thread-list section must not exist
+    expect(wrapper.find('.w-thread-list').exists()).toBe(false);
 
+    // Sidebar has only Mailbox + Labels (no Active Sessions section)
+    const aside = wrapper.find('aside');
+    expect(aside.exists()).toBe(true);
+    expect(aside.text()).not.toContain('활성 세션');
+
+    const sidebarTexts = aside.findAll('button').map((b) => b.text().trim());
+    const inboxIdx = sidebarTexts.findIndex((t) => t.startsWith('받은 편지함'));
+    const pendingIdx = sidebarTexts.findIndex((t) => t.startsWith('승인 대기'));
+    const activeIdx = sidebarTexts.findIndex((t) => t.startsWith('진행 중'));
     expect(inboxIdx).toBeGreaterThanOrEqual(0);
     expect(pendingIdx).toBeGreaterThan(inboxIdx);
     expect(activeIdx).toBeGreaterThan(pendingIdx);
 
-    const inboxBtn = findButtonByText(wrapper, /^\s*받은 편지함/);
-    const pendingBtn = findButtonByText(wrapper, /^\s*승인 대기/);
-    const activeBtn = findButtonByText(wrapper, /^\s*진행 중/);
+    const inboxBtn = findSidebarButton(wrapper, /^\s*받은 편지함/);
+    const pendingBtn = findSidebarButton(wrapper, /^\s*승인 대기/);
+    const activeBtn = findSidebarButton(wrapper, /^\s*진행 중/);
     expect(inboxBtn?.classes()).toContain('bg-surface-active');
     expect(pendingBtn?.classes()).not.toContain('bg-surface-active');
     expect(activeBtn?.classes()).not.toContain('bg-surface-active');
 
-    for (const label of ['PLAN', 'DEV', 'TEST', 'REVIEW']) {
-      const pattern = new RegExp(`^\\s*${label}\\s*$`);
-      const matched = wrapper.findAll('button').filter((btn) => pattern.test(btn.text()));
-      expect(matched, `label button ${label} should appear exactly once (sidebar only)`).toHaveLength(1);
-      expect(matched[0]?.classes()).not.toContain('bg-surface-active');
-    }
+    // Label 3-state indicators
+    const planLabel = findSidebarLabelButton(wrapper, 'PLAN');
+    const reviewLabel = findSidebarLabelButton(wrapper, 'REVIEW');
+    const testLabel = findSidebarLabelButton(wrapper, 'TEST');
+    const devLabel = findSidebarLabelButton(wrapper, 'DEV');
+    expect(planLabel).toBeDefined();
+    expect(reviewLabel).toBeDefined();
+    expect(testLabel).toBeDefined();
+    expect(devLabel).toBeDefined();
+
+    // Inactive labels (PLAN, REVIEW): muted dot, no count
+    expect(planLabel?.find('.bg-fg-muted').exists()).toBe(true);
+    expect(planLabel?.text().trim()).toBe('PLAN');
+    expect(reviewLabel?.find('.bg-fg-muted').exists()).toBe(true);
+    expect(reviewLabel?.text().trim()).toBe('REVIEW');
+
+    // Active non-blocked label (TEST): active dot + count 1
+    expect(testLabel?.find('.bg-status-active').exists()).toBe(true);
+    expect(testLabel?.text()).toMatch(/TEST\s*1\b/);
+
+    // Blocked label (DEV): blocked dot + count 1 highlighted with text-status-blocked
+    expect(devLabel?.find('.bg-status-blocked').exists()).toBe(true);
+    expect(devLabel?.find('.text-status-blocked').exists()).toBe(true);
+    expect(devLabel?.text()).toMatch(/DEV\s*1\b/);
 
     // Top horizontal ALL mode filter button must be removed
     expect(findButtonByText(wrapper, /^\s*ALL\s*$/i)).toBeUndefined();
@@ -513,7 +590,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await flushPromises();
 
     vi.mocked(api.listThreads).mockClear();
-    const devLabelBtn = findButtonByText(wrapper, /^\s*DEV\s*$/);
+    const devLabelBtn = findSidebarLabelButton(wrapper, 'DEV');
     expect(devLabelBtn).toBeDefined();
     await devLabelBtn?.trigger('click');
     await flushPromises();
@@ -522,13 +599,13 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(api.listThreads).toHaveBeenLastCalledWith(
       expect.objectContaining({ box: 'all', to_mode: 'dev' }),
     );
-    expect(wrapper.text()).toContain('라벨 · DEV');
+    expect(findListViewHeader(wrapper, '라벨 · DEV').heading).toBeDefined();
     expect(devLabelBtn?.classes()).toContain('bg-surface-active');
-    expect(findButtonByText(wrapper, /^\s*받은 편지함/)?.classes()).not.toContain('bg-surface-active');
+    expect(findSidebarButton(wrapper, /^\s*받은 편지함/)?.classes()).not.toContain('bg-surface-active');
 
     // Return from label to mailbox
     vi.mocked(api.listThreads).mockClear();
-    const pendingBtn = findButtonByText(wrapper, /^\s*승인 대기/);
+    const pendingBtn = findSidebarButton(wrapper, /^\s*승인 대기/);
     expect(pendingBtn).toBeDefined();
     await pendingBtn?.trigger('click');
     await flushPromises();
@@ -539,11 +616,11 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(pendingCall?.to_mode).toBeUndefined();
     expect(pendingBtn?.classes()).toContain('bg-surface-active');
     expect(devLabelBtn?.classes()).not.toContain('bg-surface-active');
-    expect(wrapper.text()).not.toContain('라벨 · DEV');
+    expect(findListViewHeader(wrapper, '승인 대기').heading).toBeDefined();
 
     // Return to Inbox
     vi.mocked(api.listThreads).mockClear();
-    const inboxBtn = findButtonByText(wrapper, /^\s*받은 편지함/);
+    const inboxBtn = findSidebarButton(wrapper, /^\s*받은 편지함/);
     await inboxBtn?.trigger('click');
     await flushPromises();
 
@@ -556,55 +633,167 @@ describe('App.vue (UI Integration Blackbox)', () => {
     wrapper.unmount();
   });
 
-  it('TC-FE-UI-11: clears mailbox/label highlight on session selection and restores label view on label click', async () => {
+  it('TC-FE-UI-11: filters session strip by view, opens SessionDetailPane on chip click, and returns to list', async () => {
+    vi.mocked(api.listSessions).mockResolvedValueOnce({
+      sessions: [
+        {
+          id: 'dev-01',
+          mode: 'DEV',
+          state: 'BLOCKED',
+          pid: 4242,
+          workspace: '/workspace/guard-demo',
+          violation_count: 3,
+          created_at: '2026-12-02T09:00:00Z',
+          updated_at: '2026-12-02T10:00:00Z',
+          events: [],
+        },
+        {
+          id: 'test-01',
+          mode: 'TEST',
+          state: 'ACTIVE',
+          pid: 4243,
+          workspace: '/workspace/guard-demo',
+          violation_count: 0,
+          created_at: '2026-12-02T09:05:00Z',
+          updated_at: '2026-12-02T10:00:00Z',
+          events: [],
+        },
+      ],
+    });
+
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const sessionBtn = findButtonByText(wrapper, /dev-01/);
-    expect(sessionBtn).toBeDefined();
-    await sessionBtn?.trigger('click');
+    // Mailbox view shows all active session chips
+    expect(findSessionChip(wrapper, 'dev-01')).toBeDefined();
+    expect(findSessionChip(wrapper, 'test-01')).toBeDefined();
+
+    // Label view filters session chips to matching mode only
+    const devLabelBtn = findSidebarLabelButton(wrapper, 'DEV');
+    await devLabelBtn?.trigger('click');
+    await flushPromises();
+
+    expect(findSessionChip(wrapper, 'dev-01')).toBeDefined();
+    expect(findSessionChip(wrapper, 'test-01')).toBeUndefined();
+
+    // Click session chip -> switch main pane to SessionDetailPane
+    await findSessionChip(wrapper, 'dev-01')?.trigger('click');
     await flushPromises();
 
     expect(api.getSessionPolicy).toHaveBeenCalledWith('dev-01');
-    expect(wrapper.text()).toContain('lock-contract');
-    expect(sessionBtn?.classes()).toContain('bg-surface-active');
-    expect(findButtonByText(wrapper, /^\s*받은 편지함/)?.classes()).not.toContain('bg-surface-active');
+    expect(wrapper.find('main').text()).toContain('lock-contract');
+    expect(findListViewHeader(wrapper, '라벨 · DEV').heading).toBeUndefined();
 
-    vi.mocked(api.listThreads).mockClear();
-    const reviewLabelBtn = findButtonByText(wrapper, /^\s*REVIEW\s*$/);
-    expect(reviewLabelBtn).toBeDefined();
-    await reviewLabelBtn?.trigger('click');
+    // Click back button inside <main> -> return to list view
+    const backBtn = findMainButton(wrapper, /라벨 · DEV/);
+    expect(backBtn).toBeDefined();
+    await backBtn?.trigger('click');
     await flushPromises();
 
-    expect(api.listThreads).toHaveBeenCalledTimes(1);
-    expect(api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'all', to_mode: 'review' }),
-    );
-    expect(wrapper.text()).toContain('라벨 · REVIEW');
-    expect(wrapper.text()).not.toContain('lock-contract');
-    expect(reviewLabelBtn?.classes()).toContain('bg-surface-active');
-    expect(findButtonByText(wrapper, /dev-01/)?.classes()).not.toContain('bg-surface-active');
+    expect(findListViewHeader(wrapper, '라벨 · DEV').heading).toBeDefined();
+    expect(wrapper.find('main').text()).not.toContain('lock-contract');
 
     wrapper.unmount();
   });
 
-  it('TC-FE-UI-12: collapses and expands active sessions section on header toggle', async () => {
+  it('TC-FE-UI-12: switches main pane to ThreadDetailPane, navigates prev/next threads, and returns to list', async () => {
+    const threeThreads: ThreadSummary[] = [
+      {
+        root_id: 'hnd-root-1',
+        subject: 'First Thread',
+        latest_message_id: 'm-1',
+        latest_type: 'task',
+        latest_status: 'pending_approval',
+        latest_from: { mode: 'plan', session_id: 'plan-01' },
+        latest_to: { mode: 'dev', session_id: 'dev-01' },
+        has_pending_approval: true,
+        has_waiting_response: false,
+        message_count: 1,
+        updated_at: '2026-12-02T10:00:00Z',
+      },
+      {
+        root_id: 'hnd-root-2',
+        subject: 'Second Thread',
+        latest_message_id: 'm-2',
+        latest_type: 'verify',
+        latest_status: 'in_progress',
+        latest_from: { mode: 'dev', session_id: 'dev-01' },
+        latest_to: { mode: 'test', session_id: 'test-01' },
+        has_pending_approval: false,
+        has_waiting_response: false,
+        message_count: 2,
+        updated_at: '2026-12-02T10:05:00Z',
+      },
+      {
+        root_id: 'hnd-root-3',
+        subject: 'Third Thread',
+        latest_message_id: 'm-3',
+        latest_type: 'review',
+        latest_status: 'resolved',
+        latest_from: { mode: 'test', session_id: 'test-01' },
+        latest_to: { mode: 'review', session_id: 'rev-01' },
+        has_pending_approval: false,
+        has_waiting_response: false,
+        message_count: 3,
+        updated_at: '2026-12-02T10:10:00Z',
+      },
+    ];
+    vi.mocked(api.listThreads).mockResolvedValue({ threads: threeThreads });
+    vi.mocked(api.getThread).mockImplementation(async (rootId: string) => ({
+      root_id: rootId,
+      subject: threeThreads.find((t) => t.root_id === rootId)?.subject ?? rootId,
+      board_path: `.guard/board/${rootId}.md`,
+      board_markdown: `# Board ${rootId}`,
+      git_diff_stat: { available: false },
+      sender_violations: {},
+      messages: [],
+    }));
+
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const sessionPattern = /dev-01[\s\S]*BLOCKED|BLOCKED[\s\S]*dev-01/i;
-    expect(findButtonByText(wrapper, sessionPattern)).toBeDefined();
-
-    const sessionsToggleBtn = findButtonByText(wrapper, /활성 세션/);
-    expect(sessionsToggleBtn).toBeDefined();
-
-    await sessionsToggleBtn?.trigger('click');
+    // Click middle thread (root-2)
+    await findButtonByText(wrapper, /Second Thread/)?.trigger('click');
     await flushPromises();
-    expect(findButtonByText(wrapper, sessionPattern)).toBeUndefined();
 
-    await sessionsToggleBtn?.trigger('click');
+    expect(api.getThread).toHaveBeenLastCalledWith('hnd-root-2');
+    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeUndefined();
+    expect(wrapper.find('main').text()).toContain('Second Thread');
+
+    const prevBtn = () => findButtonByText(wrapper, /^\s*이전\s*$/);
+    const nextBtn = () => findButtonByText(wrapper, /^\s*다음\s*$/);
+    expect(prevBtn()?.attributes('disabled')).toBeUndefined();
+    expect(nextBtn()?.attributes('disabled')).toBeUndefined();
+
+    // Navigate prev -> root-1 (prev becomes disabled)
+    await prevBtn()?.trigger('click');
     await flushPromises();
-    expect(findButtonByText(wrapper, sessionPattern)).toBeDefined();
+    expect(api.getThread).toHaveBeenLastCalledWith('hnd-root-1');
+    expect(wrapper.find('main').text()).toContain('First Thread');
+    expect(prevBtn()?.attributes('disabled')).toBeDefined();
+    expect(nextBtn()?.attributes('disabled')).toBeUndefined();
+
+    // Navigate next twice -> root-2 -> root-3 (next becomes disabled)
+    await nextBtn()?.trigger('click');
+    await flushPromises();
+    expect(api.getThread).toHaveBeenLastCalledWith('hnd-root-2');
+
+    await nextBtn()?.trigger('click');
+    await flushPromises();
+    expect(api.getThread).toHaveBeenLastCalledWith('hnd-root-3');
+    expect(wrapper.find('main').text()).toContain('Third Thread');
+    expect(nextBtn()?.attributes('disabled')).toBeDefined();
+    expect(prevBtn()?.attributes('disabled')).toBeUndefined();
+
+    // Back to list view via <main> detail toolbar back button
+    const backBtn = findMainButton(wrapper, /받은 편지함/);
+    expect(backBtn).toBeDefined();
+    await backBtn?.trigger('click');
+    await flushPromises();
+
+    const { heading, containerText } = findListViewHeader(wrapper, '받은 편지함');
+    expect(heading).toBeDefined();
+    expect(containerText).toMatch(/받은 편지함\s*3\b/);
 
     wrapper.unmount();
   });
@@ -632,7 +821,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const testLabelBtn = findButtonByText(wrapper, /^\s*TEST\s*$/);
+    const testLabelBtn = findSidebarLabelButton(wrapper, 'TEST');
     expect(testLabelBtn).toBeDefined();
     await testLabelBtn?.trigger('click');
     await flushPromises();
@@ -646,47 +835,97 @@ describe('App.vue (UI Integration Blackbox)', () => {
     wrapper.unmount();
   });
 
-  it('TC-FE-UI-14: preserves single-active highlight across consecutive label switches and session-to-mailbox return', async () => {
+  it('TC-FE-UI-14: enforces 3-state single selection on sidebar navigation and compose from session detail', async () => {
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const devLabelBtn = findButtonByText(wrapper, /^\s*DEV\s*$/);
-    const testLabelBtn = findButtonByText(wrapper, /^\s*TEST\s*$/);
-    await devLabelBtn?.trigger('click');
+    // 1. Thread detail -> click mailbox in sidebar -> returns to list view
+    await findButtonByText(wrapper, /Frontend Stage 4 Review/)?.trigger('click');
     await flushPromises();
-    expect(devLabelBtn?.classes()).toContain('bg-surface-active');
-
-    await testLabelBtn?.trigger('click');
-    await flushPromises();
-    expect(devLabelBtn?.classes()).not.toContain('bg-surface-active');
-    expect(testLabelBtn?.classes()).toContain('bg-surface-active');
-    expect(wrapper.text()).toContain('라벨 · TEST');
-
-    // Select session, then return via mailbox ("진행 중")
-    const sessionBtn = findButtonByText(wrapper, /dev-01/);
-    await sessionBtn?.trigger('click');
-    await flushPromises();
-    expect(testLabelBtn?.classes()).not.toContain('bg-surface-active');
-    expect(sessionBtn?.classes()).toContain('bg-surface-active');
+    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeUndefined();
 
     vi.mocked(api.listThreads).mockClear();
-    const activeBoxBtn = findButtonByText(wrapper, /^\s*진행 중/);
-    expect(activeBoxBtn).toBeDefined();
-    await activeBoxBtn?.trigger('click');
+    await findSidebarButton(wrapper, /^\s*승인 대기/)?.trigger('click');
+    await flushPromises();
+    expect(api.listThreads).toHaveBeenCalledTimes(1);
+    expect(findListViewHeader(wrapper, '승인 대기').heading).toBeDefined();
+
+    // 2. Session detail -> click label in sidebar -> returns to list view
+    await findSessionChip(wrapper, 'dev-01')?.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('main').text()).toContain('lock-contract');
+
+    vi.mocked(api.listThreads).mockClear();
+    await findSidebarLabelButton(wrapper, 'TEST')?.trigger('click');
+    await flushPromises();
+    expect(api.listThreads).toHaveBeenCalledTimes(1);
+    expect(findListViewHeader(wrapper, '라벨 · TEST').heading).toBeDefined();
+    expect(wrapper.find('main').text()).not.toContain('lock-contract');
+
+    // 3. Session detail -> compose new message -> switches to new ThreadDetailPane
+    await findSidebarButton(wrapper, /^\s*받은 편지함/)?.trigger('click');
+    await flushPromises();
+    await findSessionChip(wrapper, 'dev-01')?.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('main').text()).toContain('lock-contract');
+
+    vi.mocked(api.sendMessage).mockResolvedValueOnce({
+      id: 'hnd-msg-composed',
+      root_id: 'hnd-root-composed',
+      board_path: '.guard/board/hnd-root-composed.md',
+      type: 'task',
+      from: { mode: 'plan' },
+      to: { mode: 'dev' },
+      summary: 'Composed Task',
+      status: 'pending_approval',
+      created_at: '2026-12-05T00:00:00Z',
+      updated_at: '2026-12-05T00:00:00Z',
+    });
+    vi.mocked(api.getThread).mockResolvedValueOnce({
+      root_id: 'hnd-root-composed',
+      subject: 'Composed Task',
+      board_path: '.guard/board/hnd-root-composed.md',
+      board_markdown: '# Composed',
+      git_diff_stat: { available: false },
+      sender_violations: {},
+      messages: [],
+    });
+
+    await findSidebarButton(wrapper, /새 메시지/)?.trigger('click');
     await flushPromises();
 
-    expect(api.listThreads).toHaveBeenCalledTimes(1);
-    const activeCall = vi.mocked(api.listThreads).mock.calls[0]?.[0];
-    expect(activeCall?.box).toBe('active');
-    expect(activeCall?.to_mode).toBeUndefined();
-    expect(activeBoxBtn?.classes()).toContain('bg-surface-active');
-    expect(findButtonByText(wrapper, /dev-01/)?.classes()).not.toContain('bg-surface-active');
-    expect(wrapper.text()).not.toContain('lock-contract');
+    const modalForm = document.body.querySelector('form');
+    expect(modalForm).not.toBeNull();
+    const formInputs = Array.from(modalForm?.querySelectorAll('input, textarea') ?? []) as Array<
+      HTMLInputElement | HTMLTextAreaElement
+    >;
+    const summaryInput =
+      formInputs.find(
+        (el) =>
+          el.required ||
+          /제목|요약|핵심|summary|한 줄/i.test(
+            `${el.placeholder} ${el.getAttribute('aria-label') ?? ''} ${el.closest('label')?.textContent ?? ''}`,
+          ),
+      ) ?? formInputs.find((el) => el.tagName === 'INPUT' && (!el.type || el.type === 'text'));
+    expect(summaryInput).toBeDefined();
+    if (summaryInput) {
+      summaryInput.value = 'Composed Task';
+      summaryInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await flushPromises();
+
+    modalForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushPromises();
+
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    expect(api.getThread).toHaveBeenCalledWith('hnd-root-composed');
+    expect(wrapper.find('main').text()).toContain('Composed Task');
+    expect(wrapper.find('main').text()).not.toContain('lock-contract');
 
     wrapper.unmount();
   });
 
-  it('TC-FE-UI-15: handles zero active sessions and zero overview counts without error on toggle', async () => {
+  it('TC-FE-UI-15: hides session strip and shows inactive labels when active sessions and counts are zero', async () => {
     vi.mocked(api.getOverview).mockResolvedValueOnce({
       workspace_root: '/workspace/guard-demo',
       active_sessions: 0,
@@ -700,29 +939,28 @@ describe('App.vue (UI Integration Blackbox)', () => {
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const pendingBtn = findButtonByText(wrapper, /^\s*승인 대기/);
-    expect(findButtonByText(wrapper, /^\s*받은 편지함/)).toBeDefined();
+    const pendingBtn = findSidebarButton(wrapper, /^\s*승인 대기/);
+    expect(findSidebarButton(wrapper, /^\s*받은 편지함/)).toBeDefined();
     expect(pendingBtn).toBeDefined();
     const pendingCountEl = pendingBtn?.findAll('span').find((s) => s.text().trim() === '0');
     expect(pendingCountEl).toBeDefined();
     expect(pendingCountEl?.classes()).not.toContain('text-status-wait');
-    expect(findButtonByText(wrapper, /^\s*진행 중/)).toBeDefined();
-    expect(findButtonByText(wrapper, /dev-01[\s\S]*BLOCKED|BLOCKED[\s\S]*dev-01/i)).toBeUndefined();
+    expect(findSidebarButton(wrapper, /^\s*진행 중/)).toBeDefined();
 
-    const sessionsToggleBtn = findButtonByText(wrapper, /활성 세션/);
-    expect(sessionsToggleBtn).toBeDefined();
-    expect(sessionsToggleBtn?.attributes('aria-expanded')).toBe('true');
-    expect(wrapper.text()).toContain('활성 세션 없음');
+    // No session chips rendered in <main> (only thread rows remain)
+    const sessionChips = wrapper
+      .find('main')
+      .findAll('button')
+      .filter((btn) => !btn.text().includes('hnd-root-'));
+    expect(sessionChips).toHaveLength(0);
 
-    await sessionsToggleBtn?.trigger('click');
-    await flushPromises();
-    expect(sessionsToggleBtn?.attributes('aria-expanded')).toBe('false');
-    expect(wrapper.text()).not.toContain('활성 세션 없음');
-
-    await sessionsToggleBtn?.trigger('click');
-    await flushPromises();
-    expect(sessionsToggleBtn?.attributes('aria-expanded')).toBe('true');
-    expect(wrapper.text()).toContain('활성 세션 없음');
+    // All 4 labels show inactive muted dot and no session count
+    for (const label of ['PLAN', 'DEV', 'TEST', 'REVIEW']) {
+      const btn = findSidebarLabelButton(wrapper, label);
+      expect(btn).toBeDefined();
+      expect(btn?.find('.bg-fg-muted').exists()).toBe(true);
+      expect(btn?.text().trim()).toBe(label);
+    }
 
     wrapper.unmount();
   });
@@ -732,7 +970,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await flushPromises();
 
     vi.mocked(api.listThreads).mockRejectedValueOnce(new Error('network timeout'));
-    const planLabelBtn = findButtonByText(wrapper, /^\s*PLAN\s*$/);
+    const planLabelBtn = findSidebarLabelButton(wrapper, 'PLAN');
     expect(planLabelBtn).toBeDefined();
     await planLabelBtn?.trigger('click');
     await flushPromises();
@@ -757,7 +995,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
         },
       ],
     });
-    const inboxBtn = findButtonByText(wrapper, /^\s*받은 편지함/);
+    const inboxBtn = findSidebarButton(wrapper, /^\s*받은 편지함/);
     await inboxBtn?.trigger('click');
     await flushPromises();
 
@@ -767,6 +1005,59 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(containerText).toMatch(/받은 편지함\s*1\b/);
     expect(wrapper.text()).toContain('Recovered Thread');
     expect(wrapper.text()).not.toContain('Frontend Stage 4 Review');
+
+    wrapper.unmount();
+  });
+
+  it('TC-FE-UI-17: shows error banners on detail load failure and handles missing session with back navigation', async () => {
+    const wrapper = mount(App, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+
+    // 1. Thread detail load failure
+    vi.mocked(api.getThread).mockRejectedValueOnce(new Error('thread fetch failed'));
+    await findButtonByText(wrapper, /Frontend Stage 4 Review/)?.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('main').text()).toContain('thread fetch failed');
+    expect(wrapper.find('main').text()).not.toContain('스레드를 선택하세요');
+    const threadBackBtn = findMainButton(wrapper, /받은 편지함/);
+    expect(threadBackBtn).toBeDefined();
+    await threadBackBtn?.trigger('click');
+    await flushPromises();
+    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeDefined();
+
+    // 2. Session policy load failure
+    vi.mocked(api.getSessionPolicy).mockRejectedValueOnce(new Error('policy fetch failed'));
+    await findSessionChip(wrapper, 'dev-01')?.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('main').text()).toContain('policy fetch failed');
+    const policyBackBtn = findMainButton(wrapper, /받은 편지함/);
+    expect(policyBackBtn).toBeDefined();
+    await policyBackBtn?.trigger('click');
+    await flushPromises();
+    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeDefined();
+
+    // 3. Selected session disappears from sessions list -> shows missing-session notice and allows back
+    await findSessionChip(wrapper, 'dev-01')?.trigger('click');
+    await flushPromises();
+
+    const connectCall = vi.mocked(events.connect).mock.calls[0]?.[0];
+    vi.mocked(api.listSessions).mockResolvedValueOnce({ sessions: [] });
+    connectCall?.onSessionsUpdated?.({
+      active_sessions: 0,
+      blocked_session_ids: [],
+      timestamp: '2026-12-05T00:10:00Z',
+    });
+    await flushPromises();
+
+    expect(wrapper.find('main').text()).not.toContain('lock-contract');
+    expect(wrapper.find('main').text()).toContain('세션을 찾을 수 없습니다');
+    const missingBackBtn = findMainButton(wrapper, /받은 편지함/);
+    expect(missingBackBtn).toBeDefined();
+    await missingBackBtn?.trigger('click');
+    await flushPromises();
+    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeDefined();
 
     wrapper.unmount();
   });
