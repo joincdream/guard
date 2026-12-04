@@ -92,11 +92,13 @@ export const useThreadStore = defineStore('thread', () => {
 
   async function setBoxFilter(box: ThreadBoxFilter): Promise<void> {
     boxFilter.value = box;
+    toModeFilter.value = '';
     await fetchThreads();
   }
 
   async function setToModeFilter(mode: string): Promise<void> {
     toModeFilter.value = mode;
+    boxFilter.value = 'all';
     await fetchThreads();
   }
 

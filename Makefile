@@ -1,5 +1,5 @@
-.PHONY: help build build-web build-web-full web-install web-build install clean tools \
-        fmt fmt-check vet lint lint-web lint-frontend contract-check-web review-web mod-check \
+.PHONY: help build build-web build-web-full web-install web-build install clean clean-threads tools \
+        fmt fmt-check vet lint lint-web lint-frontend contract-check-web contract-check-frontend review-web mod-check \
         test test-race test-frontend coverage e2e \
         sec-vuln sec-secrets duplication \
         gate-fast gate gate-full
@@ -31,6 +31,7 @@ help:
 	@echo "  make test-frontend   Run vitest in web/"
 	@echo "  make install      Install $(BINARY) to $(INSTALL_DIR) (requires ALLOW_INSTALL=1)"
 	@echo "  make clean        Remove build and coverage artifacts"
+	@echo "  make clean-threads  Reset handoff threads (.guard/state.db & .guard/board; pass ROOT_ID=<id> for one thread)"
 	@echo "  make tools        Install pinned gate tools into $(TOOLS_DIR)"
 	@echo ""
 	@echo "Quality Gate Tiers:"
@@ -45,6 +46,7 @@ help:
 	@echo "  make lint         Run golangci-lint (includes gocyclo, gocognit, gosec, depguard)"
 	@echo "  make lint-web     Run golangci-lint on guard-web packages only"
 	@echo "  make contract-check-web  Verify compile-time constructor locks & AST surface (-tags=contract_lock)"
+	@echo "  make contract-check-frontend  Verify frontend TypeScript contracts & design-token invariants"
 	@echo "  make review-web   Run full deterministic review checks for guard-web"
 	@echo "  make mod-check    Verify go.mod/go.sum integrity and tidiness"
 	@echo "  make test         Run all unit/integration tests"
@@ -95,6 +97,43 @@ install:
 
 clean:
 	rm -rf $(BINARY) $(WEB_BINARY) $(BUILD_DIR)
+
+clean-threads:
+	@set -e; \
+	if [ -n "$(ROOT_ID)" ]; then \
+		printf '%s' "$(ROOT_ID)" | grep -Eq '^[A-Za-z0-9._-]+$$' || (echo "❌ Invalid ROOT_ID: $(ROOT_ID)" && exit 1); \
+		command -v sqlite3 >/dev/null 2>&1 || (echo "❌ sqlite3 not found. Install sqlite3 to delete a single thread." && exit 1); \
+		if [ ! -f ".guard/state.db" ]; then \
+			echo "ℹ️  No .guard/state.db found."; \
+			exit 0; \
+		fi; \
+		board_paths=$$(sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; SELECT board_path FROM handoff_tickets WHERE root_id = '$(ROOT_ID)';"); \
+		sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; BEGIN; DELETE FROM handoff_transitions WHERE ticket_id IN (SELECT id FROM handoff_tickets WHERE root_id = '$(ROOT_ID)'); DELETE FROM handoff_tickets WHERE root_id = '$(ROOT_ID)'; COMMIT;"; \
+		printf '%s\n' "$$board_paths" | while IFS= read -r p; do \
+			case "$$p" in \
+				"$(CURDIR)/.guard/board/"*|".guard/board/"*) rm -f "$$p" ;; \
+			esac; \
+		done; \
+		echo "✅ Deleted handoff thread: $(ROOT_ID)"; \
+	else \
+		if [ -f ".guard/state.db" ] && command -v sqlite3 >/dev/null 2>&1; then \
+			sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; BEGIN; DELETE FROM handoff_transitions; DELETE FROM handoff_tickets; COMMIT;"; \
+			rm -rf .guard/board; \
+			echo "✅ Cleared all handoff threads in .guard/state.db and removed .guard/board"; \
+		else \
+			rm -rf .guard/state.db .guard/state.db-wal .guard/state.db-shm .guard/board; \
+			echo "✅ Removed .guard/state.db* and .guard/board"; \
+			if pgrep -f 'guard-web' >/dev/null 2>&1; then \
+				echo "⚠️  guard-web is still running and may hold an unlinked state.db; restart guard-web to apply."; \
+			fi; \
+		fi; \
+		if [ "$(CLEAN_LEGACY)" = "1" ]; then \
+			rm -f "$(HOME)/.guard/handoff/queue.json"; \
+			echo "✅ Removed legacy queue $(HOME)/.guard/handoff/queue.json"; \
+		elif [ -f "$(HOME)/.guard/handoff/queue.json" ]; then \
+			echo "⚠️  Legacy queue exists at $(HOME)/.guard/handoff/queue.json (run 'CLEAN_LEGACY=1 make clean-threads' to remove it too)"; \
+		fi; \
+	fi
 
 # ==============================================================================
 # Tooling Setup
@@ -153,6 +192,10 @@ contract-check-web:
 	go test -tags=contract_lock -run '^TestWebInternalContractSurface$$' ./internal/adapters/web/...
 	@echo "✅ contract-check-web passed"
 
+contract-check-frontend:
+	cd web && npm run typecheck && node scripts/contract-check.mjs
+	@echo "✅ contract-check-frontend passed"
+
 review-web:
 	@pkgs="./internal/adapters/web/..."; \
 	if [ -d "./cmd/guard-web" ]; then pkgs="$$pkgs ./cmd/guard-web/..."; fi; \
@@ -166,6 +209,7 @@ review-web:
 	@pkgs="./internal/adapters/web/..."; \
 	if [ -d "./cmd/guard-web" ]; then pkgs="$$pkgs ./cmd/guard-web/..."; fi; \
 	go test -race -count=1 $$pkgs
+	@$(MAKE) contract-check-frontend
 	@echo "✅ review-web passed"
 
 mod-check:

@@ -1,22 +1,15 @@
 <script setup lang="ts">
 import { ArrowRight, MessageSquare } from 'lucide-vue-next';
-import type { ThreadSummary } from '../../contract/schema';
+import type {
+  ThreadListPaneEmits,
+  ThreadListPaneProps,
+} from '../../contract/components';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
-defineProps<{
-  threads: ThreadSummary[];
-  selectedRootId: string | null;
-  toModeFilter: string;
-  loading: boolean;
-}>();
+defineProps<ThreadListPaneProps>();
 
-const emit = defineEmits<{
-  selectThread: [rootId: string];
-  changeToMode: [mode: string];
-}>();
-
-const modes = ['', 'plan', 'dev', 'test', 'review'];
+const emit = defineEmits<ThreadListPaneEmits>();
 
 function formatNode(mode?: string, sessionId?: string): string {
   if (mode && sessionId) {
@@ -31,21 +24,13 @@ function formatNode(mode?: string, sessionId?: string): string {
 
 <template>
   <div class="flex h-full flex-col">
-    <div class="flex items-center gap-1 border-b border-border-subtle px-3 py-2.5">
-      <button
-        v-for="mode in modes"
-        :key="mode || 'all'"
-        type="button"
-        class="rounded-control px-2 py-1 font-mono text-code uppercase transition-colors"
-        :class="
-          toModeFilter === mode
-            ? 'bg-surface-active font-semibold text-fg-primary'
-            : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
-        "
-        @click="emit('changeToMode', mode)"
-      >
-        {{ mode || 'ALL' }}
-      </button>
+    <div class="flex items-center justify-between gap-2 border-b border-border-subtle px-3.5 py-2.5">
+      <h2 class="truncate text-section-title font-semibold text-fg-primary">
+        {{ viewTitle }}
+      </h2>
+      <span class="shrink-0 font-mono text-meta text-fg-muted">
+        {{ threads.length }}
+      </span>
     </div>
 
     <div

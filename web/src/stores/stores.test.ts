@@ -157,7 +157,7 @@ describe('Pinia Stores (Blackbox)', () => {
     vi.restoreAllMocks();
   });
 
-  it('TC-FE-STR-01: useThreadStore fetches overview/threads, applies filters, and manages selection', async () => {
+  it('TC-FE-STR-01: useThreadStore fetches overview/threads, enforces single-active filters, and manages selection', async () => {
     const store = useThreadStore();
 
     await store.fetchOverview();
@@ -166,17 +166,34 @@ describe('Pinia Stores (Blackbox)', () => {
     await store.fetchThreads();
     expect(store.threads).toHaveLength(1);
 
+    vi.mocked(deps.api.listThreads).mockClear();
     await store.setBoxFilter('pending_approval');
     expect(store.boxFilter).toBe('pending_approval');
+    expect(store.toModeFilter).toBe('');
+    expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
       expect.objectContaining({ box: 'pending_approval' }),
     );
+    expect(vi.mocked(deps.api.listThreads).mock.calls[0]?.[0]?.to_mode).toBeUndefined();
 
+    vi.mocked(deps.api.listThreads).mockClear();
     await store.setToModeFilter('dev');
+    expect(store.boxFilter).toBe('all');
     expect(store.toModeFilter).toBe('dev');
+    expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'pending_approval', to_mode: 'dev' }),
+      expect.objectContaining({ box: 'all', to_mode: 'dev' }),
     );
+
+    vi.mocked(deps.api.listThreads).mockClear();
+    await store.setBoxFilter('active');
+    expect(store.boxFilter).toBe('active');
+    expect(store.toModeFilter).toBe('');
+    expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
+    expect(deps.api.listThreads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ box: 'active' }),
+    );
+    expect(vi.mocked(deps.api.listThreads).mock.calls[0]?.[0]?.to_mode).toBeUndefined();
 
     await store.selectThread('root-1');
     expect(store.selectedRootId).toBe('root-1');
@@ -185,6 +202,60 @@ describe('Pinia Stores (Blackbox)', () => {
     store.clearSelection();
     expect(store.selectedRootId).toBeNull();
     expect(store.selectedThread).toBeNull();
+  });
+
+  it('TC-FE-STR-01b: useThreadStore handles consecutive label switches and empty label reset', async () => {
+    const store = useThreadStore();
+
+    vi.mocked(deps.api.listThreads).mockClear();
+    await store.setToModeFilter('dev');
+    expect(store.boxFilter).toBe('all');
+    expect(store.toModeFilter).toBe('dev');
+    expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
+    expect(deps.api.listThreads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ box: 'all', to_mode: 'dev' }),
+    );
+
+    vi.mocked(deps.api.listThreads).mockClear();
+    await store.setToModeFilter('review');
+    expect(store.boxFilter).toBe('all');
+    expect(store.toModeFilter).toBe('review');
+    expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
+    expect(deps.api.listThreads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ box: 'all', to_mode: 'review' }),
+    );
+
+    vi.mocked(deps.api.listThreads).mockClear();
+    await store.setToModeFilter('');
+    expect(store.boxFilter).toBe('all');
+    expect(store.toModeFilter).toBe('');
+    expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
+    const resetArg = vi.mocked(deps.api.listThreads).mock.calls[0]?.[0];
+    expect(resetArg?.box).toBe('all');
+    expect(resetArg?.to_mode).toBeUndefined();
+  });
+
+  it('TC-FE-STR-01c: useThreadStore records error and resets loading when filter fetch fails', async () => {
+    const store = useThreadStore();
+    await store.setBoxFilter('pending_approval');
+
+    vi.mocked(deps.api.listThreads).mockRejectedValueOnce(
+      makeApiError(500, 'INTERNAL_ERROR', 'server unavailable'),
+    );
+    await expect(store.setToModeFilter('dev')).resolves.toBeUndefined();
+
+    expect(store.boxFilter).toBe('all');
+    expect(store.toModeFilter).toBe('dev');
+    expect(store.loading).toBe(false);
+    expect(store.error).toContain('server unavailable');
+
+    vi.mocked(deps.api.listThreads).mockClear();
+    await store.setBoxFilter('pending_approval');
+    expect(store.boxFilter).toBe('pending_approval');
+    expect(store.toModeFilter).toBe('');
+    expect(store.loading).toBe(false);
+    expect(store.error).toBeNull();
+    expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
   });
 
   it('TC-FE-STR-02: useThreadStore executes all 6 message actions and clears actionPendingId', async () => {

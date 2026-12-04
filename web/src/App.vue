@@ -44,6 +44,22 @@ const selectedSession = computed(() => {
   );
 });
 
+const currentListTitle = computed(() => {
+  const mode = threadStore.toModeFilter.trim();
+  if (mode !== '') {
+    return `라벨 · ${mode.toUpperCase()}`;
+  }
+  switch (threadStore.boxFilter) {
+    case 'pending_approval':
+      return '승인 대기';
+    case 'active':
+      return '진행 중';
+    case 'all':
+    default:
+      return '받은 편지함';
+  }
+});
+
 function readNotificationPermission(): string {
   if (typeof globalThis === 'undefined' || !('Notification' in globalThis)) {
     return 'unsupported';
@@ -65,6 +81,11 @@ async function handleRequestNotification(): Promise<void> {
 async function handleSelectBox(box: ThreadBoxFilter): Promise<void> {
   sessionStore.clearSelection();
   await threadStore.setBoxFilter(box);
+}
+
+async function handleSelectLabel(mode: string): Promise<void> {
+  sessionStore.clearSelection();
+  await threadStore.setToModeFilter(mode);
 }
 
 async function handleSelectThread(rootId: string): Promise<void> {
@@ -187,22 +208,23 @@ onBeforeUnmount(() => {
       <SidebarPane
         :overview="threadStore.overview"
         :box-filter="threadStore.boxFilter"
+        :to-mode-filter="threadStore.toModeFilter"
         :sessions="sessionStore.sessions"
         :selected-session-id="sessionStore.selectedSessionId"
         @compose="openComposeModal"
         @select-box="handleSelectBox"
+        @select-label="handleSelectLabel"
         @select-session="handleSelectSession"
       />
     </template>
 
     <template #list>
       <ThreadListPane
+        :view-title="currentListTitle"
         :threads="threadStore.threads"
         :selected-root-id="threadStore.selectedRootId"
-        :to-mode-filter="threadStore.toModeFilter"
         :loading="threadStore.loading"
         @select-thread="handleSelectThread"
-        @change-to-mode="threadStore.setToModeFilter"
       />
     </template>
 
