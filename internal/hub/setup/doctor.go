@@ -144,6 +144,23 @@ func checkHooksJSON(workspaceRoot string, fix bool) CheckResult {
 			res.Message = i18n.T("cli.doctor.msg.doc002_duplicate", strings.Join(dupKeys, ", "))
 			return res
 		}
+		if hasStop, stopErr := HasWorkspaceStopHook(workspaceRoot); stopErr == nil && !hasStop {
+			res.Fixable = true
+			if fix {
+				if _, mergeErr := MergeWorkspaceHook(workspaceRoot, false); mergeErr != nil {
+					res.Severity = SeverityError
+					res.Message = i18n.T("cli.doctor.msg.doc002_fix_err", mergeErr)
+					return res
+				}
+				res.Severity = SeverityFixed
+				res.Fixed = true
+				res.Message = i18n.T("cli.doctor.msg.doc002_fixed")
+				return res
+			}
+			res.Severity = SeverityWarn
+			res.Message = ".agents/hooks.json is missing guard Stop hook (run 'guard doctor --fix' to upgrade)"
+			return res
+		}
 		res.Severity = SeverityOK
 		res.Fixable = true
 		res.Message = i18n.T("cli.doctor.msg.doc002_ok")

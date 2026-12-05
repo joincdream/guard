@@ -1,4 +1,4 @@
-import type { MessageStatus, NodeRef } from '../contract/schema';
+import type { MessageStatus, NodeRef, SessionView } from '../contract/schema';
 
 export function formatNodeLabel(node?: NodeRef): string {
   const mode = node?.mode?.trim() ?? '';
@@ -36,4 +36,29 @@ export function normalizeMessageStatus(raw: string): MessageStatus {
     return 'rejected';
   }
   return 'sent';
+}
+
+export function isSessionWorking(sess: SessionView): boolean {
+  if (sess.activity_state !== undefined) {
+    return sess.activity_state === 'working';
+  }
+  return sess.state.toUpperCase() === 'ACTIVE';
+}
+
+export function formatElapsed(isoTimestamp: string | undefined, nowMs: number): string {
+  if (!isoTimestamp) {
+    return '';
+  }
+  const ts = Date.parse(isoTimestamp);
+  if (Number.isNaN(ts)) {
+    return '';
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) {
+    return `${diffSec}s`;
+  }
+  if (diffSec < 3600) {
+    return `${Math.floor(diffSec / 60)}m`;
+  }
+  return `${Math.floor(diffSec / 3600)}h`;
 }

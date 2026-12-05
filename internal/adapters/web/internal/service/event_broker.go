@@ -320,18 +320,24 @@ func (b *eventBroker) diffAndBroadcastSessions(sessions []schema.SessionView, ms
 	}
 
 	blockedIDs := make([]string, 0)
+	workingIDs := make([]string, 0)
 	for _, sess := range sessions {
 		if deriveSessionState(sess, msgs, now) == schema.SessionStateBlocked {
 			blockedIDs = append(blockedIDs, sess.ID)
 		}
+		if eff, _ := effectiveActivity(sess, now); eff == schema.ActivityStateWorking {
+			workingIDs = append(workingIDs, sess.ID)
+		}
 	}
 	sort.Strings(blockedIDs)
+	sort.Strings(workingIDs)
 
 	b.broadcast(schema.SSEEvent{
 		Type: schema.SSEEventSessionsUpdated,
 		Data: schema.SessionsUpdatedEventData{
 			ActiveSessions:    len(sessions),
 			BlockedSessionIDs: blockedIDs,
+			WorkingSessionIDs: workingIDs,
 			Timestamp:         now,
 		},
 	})
@@ -436,10 +442,18 @@ func snapshotSessionFingerprints(sessions []schema.SessionView, msgs []schema.Me
 	fps := make(map[string]string, len(sessions))
 	for _, sess := range sessions {
 		state := deriveSessionState(sess, msgs, now)
+		eff, effTool := effectiveActivity(sess, now)
+		var lastActNano int64
+		if sess.LastActivityAt != nil {
+			lastActNano = sess.LastActivityAt.UnixNano()
+		}
 		fps[sess.ID] = fmt.Sprintf(
-			"%s|%s|%s|%d|%d|%d",
+			"%s|%s|%s|%s|%d|%s|%d|%d|%d",
 			sess.Mode,
 			state,
+			eff,
+			effTool,
+			lastActNano,
 			sess.ActiveHandoffID,
 			sess.ViolationCount,
 			len(sess.Events),

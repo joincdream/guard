@@ -38,10 +38,21 @@ func standardGuardPreToolUseEntry() map[string]any {
 	}
 }
 
+func standardGuardStopEntry() map[string]any {
+	return map[string]any{
+		"type":    "command",
+		"command": "guard hook --event Stop",
+		"timeout": 5,
+	}
+}
+
 func standardGuardHookBlock() map[string]any {
 	return map[string]any{
 		"PreToolUse": []any{
 			standardGuardPreToolUseEntry(),
+		},
+		"Stop": []any{
+			standardGuardStopEntry(),
 		},
 	}
 }
@@ -71,6 +82,29 @@ func InspectWorkspaceHook(workspaceRoot string) (exists bool, validJSON bool, ha
 	}
 
 	return true, true, hasGuardPreToolUseHook(root), nil
+}
+
+// HasWorkspaceStopHook reports whether <workspaceRoot>/.agents/hooks.json has an enabled guard Stop hook.
+func HasWorkspaceStopHook(workspaceRoot string) (bool, error) {
+	if strings.TrimSpace(workspaceRoot) == "" {
+		return false, errors.New("workspace root is required")
+	}
+	hookPath := filepath.Join(workspaceRoot, ".agents", "hooks.json")
+	data, readErr := os.ReadFile(hookPath)
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, readErr
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return false, nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil || root == nil {
+		return false, nil
+	}
+	return hasGuardStopHook(root), nil
 }
 
 // MergeWorkspaceHook safely registers the guard PreToolUse hook inside
@@ -107,7 +141,9 @@ func MergeWorkspaceHook(workspaceRoot string, dryRun bool) (HookMergeResult, err
 		sort.Strings(res.PreservedKeys)
 	}
 
-	if fileExists && hasGuardPreToolUseHook(root) {
+	hasPre := hasGuardPreToolUseHook(root)
+	hasStop := hasGuardStopHook(root)
+	if fileExists && hasPre && hasStop {
 		res.Status = StatusSkipped
 		return res, nil
 	}
@@ -124,15 +160,29 @@ func MergeWorkspaceHook(workspaceRoot string, dryRun bool) (HookMergeResult, err
 		if !ok {
 			return res, fmt.Errorf("%w: top-level 'guard' entry is not a JSON object", ErrInvalidHooksJSON)
 		}
-		rawPre, hasPre := guardMap["PreToolUse"]
-		if !hasPre || rawPre == nil {
-			guardMap["PreToolUse"] = []any{standardGuardPreToolUseEntry()}
-		} else {
-			preList, ok := rawPre.([]any)
-			if !ok {
-				return res, fmt.Errorf("%w: 'guard.PreToolUse' is not a JSON array", ErrInvalidHooksJSON)
+		if !hasPre {
+			rawPre, hasRawPre := guardMap["PreToolUse"]
+			if !hasRawPre || rawPre == nil {
+				guardMap["PreToolUse"] = []any{standardGuardPreToolUseEntry()}
+			} else {
+				preList, ok := rawPre.([]any)
+				if !ok {
+					return res, fmt.Errorf("%w: 'guard.PreToolUse' is not a JSON array", ErrInvalidHooksJSON)
+				}
+				guardMap["PreToolUse"] = append(preList, standardGuardPreToolUseEntry())
 			}
-			guardMap["PreToolUse"] = append(preList, standardGuardPreToolUseEntry())
+		}
+		if !hasStop {
+			rawStop, hasRawStop := guardMap["Stop"]
+			if !hasRawStop || rawStop == nil {
+				guardMap["Stop"] = []any{standardGuardStopEntry()}
+			} else {
+				stopList, ok := rawStop.([]any)
+				if !ok {
+					return res, fmt.Errorf("%w: 'guard.Stop' is not a JSON array", ErrInvalidHooksJSON)
+				}
+				guardMap["Stop"] = append(stopList, standardGuardStopEntry())
+			}
 		}
 		root["guard"] = guardMap
 	}
@@ -244,6 +294,82 @@ func isGuardHookCommand(cmd string) bool {
 		cmd == "guard" ||
 		strings.HasSuffix(cmd, "/guard hook") ||
 		strings.HasSuffix(cmd, "/guard")
+}
+
+func hasGuardStopHook(root map[string]any) bool {
+	for _, rawBlock := range root {
+		if blockHasGuardStopHook(rawBlock) {
+			return true
+		}
+	}
+	return false
+}
+
+func blockHasGuardStopHook(rawBlock any) bool {
+	if rawBlock == nil {
+		return false
+	}
+	blockMap, ok := rawBlock.(map[string]any)
+	if !ok {
+		return false
+	}
+	if enabled, exists := blockMap["enabled"]; exists {
+		if enabledBool, ok := enabled.(bool); ok && !enabledBool {
+			return false
+		}
+	}
+	rawStop, exists := blockMap["Stop"]
+	if !exists || rawStop == nil {
+		return false
+	}
+	stopList, ok := rawStop.([]any)
+	if !ok {
+		return false
+	}
+	for _, entry := range stopList {
+		entryMap, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if cmd, ok := entryMap["command"].(string); ok && isGuardStopHookCommand(cmd) {
+			return true
+		}
+		if rawHooks, ok := entryMap["hooks"].([]any); ok {
+			for _, h := range rawHooks {
+				hMap, ok := h.(map[string]any)
+				if !ok {
+					continue
+				}
+				if cmd, ok := hMap["command"].(string); ok && isGuardStopHookCommand(cmd) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isGuardStopHookCommand(cmd string) bool {
+	fields := strings.Fields(strings.TrimSpace(cmd))
+	if len(fields) < 3 {
+		return false
+	}
+	bin := fields[0]
+	if bin != "guard" && !strings.HasSuffix(bin, "/guard") {
+		return false
+	}
+	if fields[1] != "hook" {
+		return false
+	}
+	for i := 2; i < len(fields); i++ {
+		if strings.EqualFold(fields[i], "--event=Stop") {
+			return true
+		}
+		if fields[i] == "--event" && i+1 < len(fields) && strings.EqualFold(fields[i+1], "Stop") {
+			return true
+		}
+	}
+	return false
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {

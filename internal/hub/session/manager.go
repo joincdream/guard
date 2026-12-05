@@ -105,6 +105,9 @@ func (m *Manager) Create(sess *Session) error {
 	}
 	sess.UpdatedAt = now
 	sess.Mode = normalizeMode(sess.Mode)
+	if strings.TrimSpace(string(sess.ActivityState)) == "" {
+		sess.ActivityState = ActivityIdle
+	}
 	if sess.Events == nil {
 		sess.Events = []Event{}
 	}
@@ -331,8 +334,44 @@ func (m *Manager) AppendEvent(id string, ev Event) (*Session, error) {
 		if ev.Decision == "deny" {
 			sess.ViolationCount++
 		}
+		sess.ActivityState = ActivityWorking
+		sess.CurrentTool = strings.TrimSpace(ev.Tool)
+		sess.LastActivityAt = ev.Timestamp
 		sess.UpdatedAt = time.Now()
 
+		if err := m.Save(sess); err != nil {
+			return err
+		}
+		updated = sess
+		return nil
+	})
+	return updated, err
+}
+
+// SetActivity atomically updates ActivityState, CurrentTool, LastActivityAt, and UpdatedAt
+// for an existing session under an exclusive file lock.
+// When state is ActivityIdle, CurrentTool is always cleared.
+func (m *Manager) SetActivity(id string, state ActivityState, currentTool string) (*Session, error) {
+	normalized := ActivityState(strings.ToLower(strings.TrimSpace(string(state))))
+	if normalized != ActivityWorking {
+		normalized = ActivityIdle
+	}
+
+	var updated *Session
+	err := m.withSessionLock(id, func() error {
+		sess, err := m.Get(id)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		sess.ActivityState = normalized
+		if normalized == ActivityIdle {
+			sess.CurrentTool = ""
+		} else {
+			sess.CurrentTool = strings.TrimSpace(currentTool)
+		}
+		sess.LastActivityAt = now
+		sess.UpdatedAt = now
 		if err := m.Save(sess); err != nil {
 			return err
 		}

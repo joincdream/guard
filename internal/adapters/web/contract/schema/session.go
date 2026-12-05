@@ -27,20 +27,33 @@ type SessionEvent struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
+// SessionActivityState represents the live hook-driven execution state of an agent session.
+type SessionActivityState string
+
+const (
+	// ActivityStateWorking indicates the session is actively executing a turn or tool call.
+	ActivityStateWorking SessionActivityState = "working"
+	// ActivityStateIdle indicates the session is idle / waiting between turns.
+	ActivityStateIdle SessionActivityState = "idle"
+)
+
 // SessionView describes an active agent session enriched with HOTL state and task summary.
 type SessionView struct {
-	ID                string         `json:"id"`
-	Mode              string         `json:"mode"`
-	State             SessionState   `json:"state"`
-	PID               int            `json:"pid"`
-	Workspace         string         `json:"workspace"`
-	ActiveHandoffID   string         `json:"active_handoff_id,omitempty"`
-	ActiveTaskSummary string         `json:"active_task_summary,omitempty"`
-	AllowedWritePaths []string       `json:"allowed_write_paths,omitempty"`
-	ViolationCount    int            `json:"violation_count"`
-	CreatedAt         time.Time      `json:"created_at"`
-	UpdatedAt         time.Time      `json:"updated_at"`
-	Events            []SessionEvent `json:"events"`
+	ID                string               `json:"id"`
+	Mode              string               `json:"mode"`
+	State             SessionState         `json:"state"`
+	ActivityState     SessionActivityState `json:"activity_state"`
+	CurrentTool       string               `json:"current_tool,omitempty"`
+	LastActivityAt    *time.Time           `json:"last_activity_at,omitempty"`
+	PID               int                  `json:"pid"`
+	Workspace         string               `json:"workspace"`
+	ActiveHandoffID   string               `json:"active_handoff_id,omitempty"`
+	ActiveTaskSummary string               `json:"active_task_summary,omitempty"`
+	AllowedWritePaths []string             `json:"allowed_write_paths,omitempty"`
+	ViolationCount    int                  `json:"violation_count"`
+	CreatedAt         time.Time            `json:"created_at"`
+	UpdatedAt         time.Time            `json:"updated_at"`
+	Events            []SessionEvent       `json:"events"`
 }
 
 // SessionListResponse wraps the list of active sessions.

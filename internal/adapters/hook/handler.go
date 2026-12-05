@@ -45,14 +45,40 @@ func NewHandler(sessionMgr *session.Manager, workspaceRoot string, stdout, stder
 
 // HandleEvent dispatches Antigravity hook lifecycle events.
 // "PreToolUse" (default) preserves the low-latency policy evaluation hot path without touching SQLite.
+// "Stop" transitions the session activity state back to idle (always fail-open).
 // "SessionStart" and "PreInvocation" inspect delivered handoff tickets and return injectSteps.
 func (h *Handler) HandleEvent(event string, r io.Reader) error {
 	ev := strings.TrimSpace(event)
 	if ev == "" || strings.EqualFold(ev, "PreToolUse") {
 		return h.Handle(r)
 	}
+	if strings.EqualFold(ev, "Stop") {
+		return h.handleStop(r)
+	}
 	if strings.EqualFold(ev, "SessionStart") || strings.EqualFold(ev, "PreInvocation") {
 		return h.handleHandoffInjection(ev, r)
+	}
+	return h.writeDecision(Output{Decision: "allow"})
+}
+
+func (h *Handler) handleStop(r io.Reader) error {
+	var input Input
+	if r != nil {
+		if raw, err := io.ReadAll(r); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			_ = json.Unmarshal(raw, &input)
+		}
+	}
+
+	effectiveWorkspace := h.workspaceRoot
+	if payloadCWD := input.ExtractCWD(); payloadCWD != "" {
+		effectiveWorkspace = payloadCWD
+	}
+
+	sessionID, _, hasSession := h.resolveSessionAndMode(&input, effectiveWorkspace)
+	if hasSession && strings.TrimSpace(sessionID) != "" {
+		if _, err := h.sessionMgr.SetActivity(sessionID, session.ActivityIdle, ""); err != nil {
+			h.debugf("set session activity idle failed (%s): %v", sessionID, err)
+		}
 	}
 	return h.writeDecision(Output{Decision: "allow"})
 }
@@ -71,7 +97,17 @@ func (h *Handler) handleHandoffInjection(event string, r io.Reader) error {
 	}
 
 	sessionID, _, hasSession := h.resolveSessionAndMode(&input, effectiveWorkspace)
-	if !hasSession || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(effectiveWorkspace) == "" {
+	if !hasSession || strings.TrimSpace(sessionID) == "" {
+		return h.writeDecision(Output{Decision: "allow"})
+	}
+
+	if strings.EqualFold(event, "PreInvocation") {
+		if _, actErr := h.sessionMgr.SetActivity(sessionID, session.ActivityWorking, ""); actErr != nil {
+			h.debugf("set session activity working failed (%s): %v", sessionID, actErr)
+		}
+	}
+
+	if strings.TrimSpace(effectiveWorkspace) == "" {
 		return h.writeDecision(Output{Decision: "allow"})
 	}
 

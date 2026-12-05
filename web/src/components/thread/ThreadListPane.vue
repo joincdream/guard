@@ -1,11 +1,17 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { ArrowRight, MessageSquare } from 'lucide-vue-next';
 import type {
   ThreadListPaneEmits,
   ThreadListPaneProps,
 } from '../../contract/components';
 import type { SessionView } from '../../contract/schema';
-import { formatNodeLabel, formatNodeTooltip } from '../../utils/format';
+import {
+  formatElapsed,
+  formatNodeLabel,
+  formatNodeTooltip,
+  isSessionWorking,
+} from '../../utils/format';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
@@ -13,8 +19,51 @@ defineProps<ThreadListPaneProps>();
 
 const emit = defineEmits<ThreadListPaneEmits>();
 
+const nowMs = ref(Date.now());
+let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+
+onMounted(() => {
+  elapsedTimer = setInterval(() => {
+    nowMs.value = Date.now();
+  }, 1000);
+});
+
+onBeforeUnmount(() => {
+  if (elapsedTimer !== undefined) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+  }
+});
+
 function isSessionBlocked(sess: SessionView): boolean {
   return sess.violation_count > 0 || sess.state.toUpperCase() === 'BLOCKED';
+}
+
+function hasHotlAttentionState(sess: SessionView): boolean {
+  const st = sess.state.toUpperCase();
+  return st === 'WAIT' || st === 'BLOCKED';
+}
+
+function sessionDotClass(sess: SessionView): string {
+  if (isSessionBlocked(sess)) {
+    return 'bg-status-blocked';
+  }
+  if (isSessionWorking(sess)) {
+    return 'bg-status-active animate-pulse';
+  }
+  return 'bg-status-idle';
+}
+
+function sessionActivityDetail(sess: SessionView): string {
+  const tool = sess.current_tool?.trim() ?? '';
+  const elapsed = formatElapsed(sess.last_activity_at ?? sess.updated_at, nowMs.value);
+  if (tool && elapsed) {
+    return `${tool} · ${elapsed}`;
+  }
+  if (tool) {
+    return tool;
+  }
+  return elapsed;
 }
 </script>
 
@@ -42,13 +91,33 @@ function isSessionBlocked(sess: SessionView): boolean {
       >
         <span
           class="h-2 w-2 shrink-0 rounded-badge"
-          :class="isSessionBlocked(sess) ? 'bg-status-blocked' : 'bg-status-active'"
+          :class="sessionDotClass(sess)"
         />
         <span class="font-mono text-code font-semibold text-fg-primary">
           {{ sess.mode.toUpperCase() }}({{ sess.id.slice(0, 8) }})
         </span>
-        <span class="font-mono text-code text-fg-secondary">
+        <span
+          v-if="hasHotlAttentionState(sess)"
+          class="font-mono text-code font-semibold"
+          :class="
+            sess.state.toUpperCase() === 'BLOCKED'
+              ? 'text-status-blocked'
+              : 'text-status-wait'
+          "
+        >
           {{ sess.state }}
+        </span>
+        <span
+          v-if="isSessionWorking(sess)"
+          class="font-mono text-code font-medium text-status-active"
+        >
+          WORKING<template v-if="sessionActivityDetail(sess)"> ({{ sessionActivityDetail(sess) }})</template>
+        </span>
+        <span
+          v-else
+          class="font-mono text-code text-status-idle"
+        >
+          IDLE
         </span>
         <span
           v-if="sess.violation_count > 0"

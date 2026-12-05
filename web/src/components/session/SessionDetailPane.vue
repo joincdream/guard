@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ArrowLeft, RotateCcw } from 'lucide-vue-next';
 import type {
   SessionDetailPaneEmits,
   SessionDetailPaneProps,
 } from '../../contract/components';
+import { formatElapsed, isSessionWorking } from '../../utils/format';
 import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
@@ -15,6 +16,45 @@ const props = defineProps<SessionDetailPaneProps>();
 const emit = defineEmits<SessionDetailPaneEmits>();
 
 const eventFilter = ref<'ALL' | 'DENY'>('ALL');
+const nowMs = ref(Date.now());
+let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+
+onMounted(() => {
+  elapsedTimer = setInterval(() => {
+    nowMs.value = Date.now();
+  }, 1000);
+});
+
+onBeforeUnmount(() => {
+  if (elapsedTimer !== undefined) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+  }
+});
+
+const isWorking = computed(() => (props.session ? isSessionWorking(props.session) : false));
+
+const hasHotlAttentionState = computed(() => {
+  if (!props.session) {
+    return false;
+  }
+  const st = props.session.state.toUpperCase();
+  return st === 'WAIT' || st === 'BLOCKED';
+});
+
+const workingElapsed = computed(() => {
+  if (!props.session) {
+    return '';
+  }
+  return formatElapsed(props.session.last_activity_at ?? props.session.updated_at, nowMs.value);
+});
+
+const lastActivityTimestamp = computed(() => {
+  if (!props.session) {
+    return '';
+  }
+  return props.session.last_activity_at ?? props.session.updated_at;
+});
 
 const filteredEvents = computed(() => {
   if (!props.session) {
@@ -74,11 +114,45 @@ function handleReset(): void {
     >
       <header class="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
         <div class="flex flex-col gap-1.5">
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <h2 class="font-mono text-page-title font-semibold text-fg-primary">
               {{ session.mode }} · {{ session.id }}
             </h2>
-            <StatusBadge :label="session.state" />
+            <StatusBadge
+              v-if="hasHotlAttentionState"
+              :label="session.state"
+            />
+            <StatusBadge :label="isWorking ? 'WORKING' : 'IDLE'" />
+          </div>
+          <div class="flex flex-wrap items-center gap-2 font-mono text-code">
+            <span
+              class="h-2 w-2 shrink-0 rounded-badge"
+              :class="isWorking ? 'bg-status-active animate-pulse' : 'bg-status-idle'"
+            />
+            <template v-if="isWorking">
+              <span class="font-medium text-status-active">WORKING</span>
+              <span
+                v-if="session.current_tool"
+                class="text-fg-primary"
+              >
+                {{ session.current_tool }}
+              </span>
+              <span
+                v-if="workingElapsed"
+                class="text-fg-secondary"
+              >
+                · {{ workingElapsed }}
+              </span>
+            </template>
+            <template v-else>
+              <span class="text-status-idle">IDLE</span>
+              <span
+                v-if="lastActivityTimestamp"
+                class="text-fg-muted"
+              >
+                · last activity {{ lastActivityTimestamp }}
+              </span>
+            </template>
           </div>
           <div class="flex flex-wrap items-center gap-3 font-mono text-code text-fg-secondary">
             <span>PID: {{ session.pid }}</span>

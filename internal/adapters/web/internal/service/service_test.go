@@ -797,3 +797,168 @@ func TestEventBroker_ConcurrencyNonBlockingAndShutdown(t *testing.T) {
 
 	waitForChannelClose(t, fastCh)
 }
+
+func (m *mockSessionRepo) setSessions(sessions []schema.SessionView) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]schema.SessionView, len(sessions))
+	copy(cp, sessions)
+	m.sessions = cp
+}
+
+func TestSessionService_AG4_StaleTimeoutLegacyFallbackAndHOTLPriority(t *testing.T) {
+	now := time.Now().UTC()
+	recent9m := now.Add(-9 * time.Minute)
+	stale11m := now.Add(-11 * time.Minute)
+	recent10s := now.Add(-10 * time.Second)
+
+	hRepo := &mockHandoffRepo{
+		messages: []schema.Message{
+			{
+				ID: "hnd-wait-ag4", RootID: "hnd-wait-ag4", Status: "pending_approval",
+				From: schema.NodeRef{Mode: "dev", SessionID: "s-working-wait"}, To: schema.NodeRef{Mode: "test"},
+				Summary: "pending while working",
+			},
+		},
+	}
+	sRepo := &mockSessionRepo{
+		sessions: []schema.SessionView{
+			{
+				ID: "s-working-fresh", Mode: "DEV",
+				ActivityState: schema.ActivityStateWorking, CurrentTool: "run_command",
+				LastActivityAt: &recent9m, UpdatedAt: recent9m,
+			},
+			{
+				ID: "s-working-stale", Mode: "DEV",
+				ActivityState: schema.ActivityStateWorking, CurrentTool: "edit_file",
+				LastActivityAt: &stale11m, UpdatedAt: stale11m,
+			},
+			{
+				ID: "s-legacy-active", Mode: "PLAN",
+				ActivityState: "", UpdatedAt: now.Add(-2 * time.Minute),
+			},
+			{
+				ID: "s-legacy-idle", Mode: "PLAN",
+				ActivityState: "", UpdatedAt: now.Add(-6 * time.Minute),
+			},
+			{
+				ID: "s-working-wait", Mode: "DEV",
+				ActivityState: schema.ActivityStateWorking, CurrentTool: "wakeup",
+				LastActivityAt: &recent10s, UpdatedAt: recent10s,
+			},
+		},
+	}
+	svc := service.NewSessionService("/ws", sRepo, hRepo, &mockPolicyRepo{}, &spyEventBroker{})
+
+	resp, err := svc.ListSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ListSessions failed: %v", err)
+	}
+	byID := make(map[string]schema.SessionView, len(resp.Sessions))
+	for _, s := range resp.Sessions {
+		byID[s.ID] = s
+	}
+
+	cases := []struct {
+		id           string
+		wantActivity schema.SessionActivityState
+		wantTool     string
+		wantState    schema.SessionState
+	}{
+		{id: "s-working-fresh", wantActivity: schema.ActivityStateWorking, wantTool: "run_command", wantState: schema.SessionStateActive},
+		{id: "s-working-stale", wantActivity: schema.ActivityStateIdle, wantTool: "", wantState: schema.SessionStateIdle},
+		{id: "s-legacy-active", wantActivity: schema.ActivityStateWorking, wantTool: "", wantState: schema.SessionStateActive},
+		{id: "s-legacy-idle", wantActivity: schema.ActivityStateIdle, wantTool: "", wantState: schema.SessionStateIdle},
+		{id: "s-working-wait", wantActivity: schema.ActivityStateWorking, wantTool: "wakeup", wantState: schema.SessionStateWait},
+	}
+	for _, tc := range cases {
+		got := byID[tc.id]
+		if got.ActivityState != tc.wantActivity || got.CurrentTool != tc.wantTool || got.State != tc.wantState {
+			t.Errorf("%s: got activity=%q tool=%q state=%q, want %q/%q/%q",
+				tc.id, got.ActivityState, got.CurrentTool, got.State, tc.wantActivity, tc.wantTool, tc.wantState)
+		}
+	}
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func waitForSessionsUpdatedWorking(t *testing.T, ch <-chan schema.SSEEvent, wantWorking []string) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-ch:
+			if ev.Type != schema.SSEEventSessionsUpdated {
+				continue
+			}
+			data, ok := ev.Data.(schema.SessionsUpdatedEventData)
+			if !ok {
+				t.Fatalf("unexpected SessionsUpdatedEventData type: %T", ev.Data)
+			}
+			if sameStringSlice(data.WorkingSessionIDs, wantWorking) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for sessions_updated with WorkingSessionIDs=%v", wantWorking)
+		}
+	}
+}
+
+func TestEventBroker_AG4_WorkingToIdleBroadcastWithUnchangedEventCount(t *testing.T) {
+	now := time.Now().UTC()
+	hRepo := &mockHandoffRepo{}
+	sRepo := &mockSessionRepo{
+		sessions: []schema.SessionView{
+			{
+				ID: "s-work", Mode: "DEV",
+				ActivityState: schema.ActivityStateWorking, CurrentTool: "edit_file",
+				LastActivityAt: &now, UpdatedAt: now,
+				Events: []schema.SessionEvent{{Timestamp: now, Decision: "allow", Tool: "edit_file"}},
+			},
+		},
+	}
+
+	broker := service.NewEventBroker(hRepo, sRepo, 20*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go broker.Start(ctx)
+
+	ch, unsub := broker.Subscribe()
+	defer unsub()
+
+	time.Sleep(50 * time.Millisecond)
+
+	// 1. Transition working -> idle WITHOUT changing len(Events) (Stop hook behavior).
+	stopTime := now.Add(2 * time.Second)
+	sRepo.setSessions([]schema.SessionView{
+		{
+			ID: "s-work", Mode: "DEV",
+			ActivityState: schema.ActivityStateIdle, CurrentTool: "",
+			LastActivityAt: &stopTime, UpdatedAt: stopTime,
+			Events: []schema.SessionEvent{{Timestamp: now, Decision: "allow", Tool: "edit_file"}},
+		},
+	})
+	waitForSessionsUpdatedWorking(t, ch, nil)
+
+	// 2. Transition idle -> working (e.g. PTY wakeup) with same event count -> WorkingSessionIDs contains "s-work".
+	wakeTime := stopTime.Add(2 * time.Second)
+	sRepo.setSessions([]schema.SessionView{
+		{
+			ID: "s-work", Mode: "DEV",
+			ActivityState: schema.ActivityStateWorking, CurrentTool: "wakeup",
+			LastActivityAt: &wakeTime, UpdatedAt: wakeTime,
+			Events: []schema.SessionEvent{{Timestamp: now, Decision: "allow", Tool: "edit_file"}},
+		},
+	})
+	waitForSessionsUpdatedWorking(t, ch, []string{"s-work"})
+}

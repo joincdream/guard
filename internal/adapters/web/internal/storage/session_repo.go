@@ -114,9 +114,11 @@ func toSchemaSessionView(sess *session.Session) schema.SessionView {
 			Reason:     ev.Reason,
 		})
 	}
-	return schema.SessionView{
+	view := schema.SessionView{
 		ID:                sess.ID,
 		Mode:              sess.Mode,
+		ActivityState:     schema.SessionActivityState(sess.ActivityState),
+		CurrentTool:       sess.CurrentTool,
 		PID:               sess.PID,
 		Workspace:         sess.Workspace,
 		ActiveHandoffID:   sess.ActiveHandoffID,
@@ -126,4 +128,9 @@ func toSchemaSessionView(sess *session.Session) schema.SessionView {
 		UpdatedAt:         sess.UpdatedAt,
 		Events:            events,
 	}
+	if !sess.LastActivityAt.IsZero() {
+		ts := sess.LastActivityAt
+		view.LastActivityAt = &ts
+	}
+	return view
 }

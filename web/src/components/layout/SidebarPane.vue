@@ -8,6 +8,7 @@ import type {
   SidebarPaneProps,
 } from '../../contract/components';
 import ActionButton from '../ui/ActionButton.vue';
+import { isSessionWorking } from '../../utils/format';
 
 const props = defineProps<SidebarPaneProps>();
 
@@ -28,11 +29,13 @@ const labelItems = computed(() =>
     const hasBlocked = matched.some(
       (sess) => sess.violation_count > 0 || sess.state.toUpperCase() === 'BLOCKED',
     );
+    const hasWorking = matched.some((sess) => isSessionWorking(sess));
     return {
       mode,
       upperMode: mode.toUpperCase(),
       count: matched.length,
       hasBlocked,
+      hasWorking,
     };
   }),
 );
@@ -126,7 +129,9 @@ const labelItems = computed(() =>
                 ? 'bg-fg-muted'
                 : item.hasBlocked
                   ? 'bg-status-blocked'
-                  : 'bg-status-active'
+                  : item.hasWorking
+                    ? 'bg-status-active animate-pulse'
+                    : 'bg-status-idle'
             "
           />
           <span class="font-mono text-code">{{ item.upperMode }}</span>

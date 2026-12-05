@@ -10,6 +10,13 @@
         ],
         "matcher": "*"
       }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "guard hook --event Stop",
+        "timeout": 5
+      }
     ]
   },
   "obsidian-chatlog": {

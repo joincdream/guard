@@ -25,6 +25,7 @@ const resolvedTone = computed<BadgeTone>(() => {
     case 'deny':
       return 'blocked';
     case 'active':
+    case 'working':
     case 'sent':
     case 'resolved':
     case 'connected':

@@ -51,5 +51,6 @@ type ApprovalRequiredEventData struct {
 type SessionsUpdatedEventData struct {
 	ActiveSessions    int       `json:"active_sessions"`
 	BlockedSessionIDs []string  `json:"blocked_session_ids"`
+	WorkingSessionIDs []string  `json:"working_session_ids,omitempty"`
 	Timestamp         time.Time `json:"timestamp"`
 }

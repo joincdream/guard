@@ -12,6 +12,7 @@ import (
 
 const (
 	sessionIdleThreshold        = 5 * time.Minute
+	workingStaleThreshold       = 10 * time.Minute
 	consecutiveDenyBlockTrigger = 2
 )
 
@@ -68,6 +69,9 @@ func (s *sessionService) ListSessions(ctx context.Context) (schema.SessionListRe
 	now := time.Now()
 	out := make([]schema.SessionView, 0, len(list))
 	for _, sess := range list {
+		eff, effTool := effectiveActivity(sess, now)
+		sess.ActivityState = eff
+		sess.CurrentTool = effTool
 		sess.State = deriveSessionState(sess, msgs, now)
 		if sess.ActiveHandoffID != "" {
 			sess.ActiveTaskSummary = msgSummaryByID[sess.ActiveHandoffID]
@@ -145,6 +149,41 @@ func ruleMatchesSessionMode(ruleMode, sessionMode string) bool {
 	return strings.EqualFold(rm, strings.TrimSpace(sessionMode))
 }
 
+func effectiveActivityState(sess schema.SessionView, now time.Time) schema.SessionActivityState {
+	switch sess.ActivityState {
+	case schema.ActivityStateWorking:
+		last := sessionActivityTimestamp(sess)
+		if !last.IsZero() && now.Sub(last) <= workingStaleThreshold {
+			return schema.ActivityStateWorking
+		}
+		return schema.ActivityStateIdle
+	case schema.ActivityStateIdle:
+		return schema.ActivityStateIdle
+	default:
+		// Backward compatibility for legacy session JSON without activityState.
+		last := latestSessionActivity(sess)
+		if !last.IsZero() && now.Sub(last) <= sessionIdleThreshold {
+			return schema.ActivityStateWorking
+		}
+		return schema.ActivityStateIdle
+	}
+}
+
+func effectiveActivity(sess schema.SessionView, now time.Time) (schema.SessionActivityState, string) {
+	eff := effectiveActivityState(sess, now)
+	if eff != schema.ActivityStateWorking {
+		return eff, ""
+	}
+	return eff, sess.CurrentTool
+}
+
+func sessionActivityTimestamp(sess schema.SessionView) time.Time {
+	if sess.LastActivityAt != nil && !sess.LastActivityAt.IsZero() {
+		return *sess.LastActivityAt
+	}
+	return latestSessionActivity(sess)
+}
+
 func deriveSessionState(sess schema.SessionView, msgs []schema.Message, now time.Time) schema.SessionState {
 	if hasWaitingHandoff(sess, msgs) {
 		return schema.SessionStateWait
@@ -152,8 +191,7 @@ func deriveSessionState(sess schema.SessionView, msgs []schema.Message, now time
 	if countTrailingDenies(sess.Events) >= consecutiveDenyBlockTrigger {
 		return schema.SessionStateBlocked
 	}
-	lastActivity := latestSessionActivity(sess)
-	if !lastActivity.IsZero() && now.Sub(lastActivity) <= sessionIdleThreshold {
+	if effectiveActivityState(sess, now) == schema.ActivityStateWorking {
 		return schema.SessionStateActive
 	}
 	return schema.SessionStateIdle

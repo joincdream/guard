@@ -235,6 +235,8 @@ export interface CancelMessageRequest {
 
 export type SessionState = 'WAIT' | 'BLOCKED' | 'ACTIVE' | 'IDLE';
 
+export type SessionActivityState = 'working' | 'idle';
+
 export interface SessionEvent {
   timestamp: string;
   tool_call_id?: string;
@@ -249,6 +251,9 @@ export interface SessionView {
   id: string;
   mode: string;
   state: SessionState;
+  activity_state?: SessionActivityState;
+  current_tool?: string;
+  last_activity_at?: string;
   pid: number;
   workspace: string;
   active_handoff_id?: string;
@@ -325,5 +330,6 @@ export interface ApprovalRequiredEventData {
 export interface SessionsUpdatedEventData {
   active_sessions: number;
   blocked_session_ids: string[];
+  working_session_ids?: string[];
   timestamp: string;
 }
