@@ -684,8 +684,12 @@ func (a *cliApp) runHandoffApprove(args []string) int {
 	if res.ScopeLocked {
 		scopeNote = fmt.Sprintf(" [Scope Locked: %s]", strings.Join(res.Item.Targets, ", "))
 	}
-	fmt.Fprintf(a.stdout, "Handoff approved and delivered: %s -> session %s (%s)%s\n",
-		res.Item.ID, session.ShortID(res.SessionID), res.InboxPath, scopeNote)
+	pushNote := ""
+	if res.Pushed {
+		pushNote = " [Pushed]"
+	}
+	fmt.Fprintf(a.stdout, "Handoff approved and delivered: %s -> session %s (%s)%s%s\n",
+		res.Item.ID, session.ShortID(res.SessionID), res.InboxPath, scopeNote, pushNote)
 	return 0
 }
 

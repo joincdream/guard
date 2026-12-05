@@ -210,6 +210,7 @@ type ApproveResult struct {
 	InboxPath   string
 	ScopeLocked bool
 	Buffered    bool // true when queued for offline mode buffering
+	Pushed      bool // true when wakeup prompt was pushed to target session PTY socket
 }
 
 // AskResult describes the atomic outcome of Coordinator.Ask.

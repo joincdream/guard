@@ -2,8 +2,16 @@ package session
 
 import (
 	"errors"
+	"net"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
+)
+
+const (
+	orphanSocketDialTimeout = 100 * time.Millisecond
 )
 
 // IsProcessAlive checks whether a process with the given PID is currently alive
@@ -28,7 +36,8 @@ func IsProcessAlive(pid int) bool {
 }
 
 // CleanAndList scans all persisted sessions once, removes any session whose bound PID is non-positive
-// or no longer alive, and returns the surviving active sessions along with the removed session IDs.
+// or no longer alive (along with orphan control sockets lacking a live session JSON), and returns
+// the surviving active sessions along with the removed session IDs.
 func (m *Manager) CleanAndList() ([]*Session, []string, error) {
 	sessions, err := m.List()
 	if err != nil {
@@ -41,6 +50,7 @@ func (m *Manager) CleanAndList() ([]*Session, []string, error) {
 	}
 
 	active := make([]*Session, 0, len(sessions))
+	activeSanitizedIDs := make(map[string]struct{}, len(sessions))
 	var removed []string
 	for _, sess := range sessions {
 		if sess.PID <= 0 || !aliveFn(sess.PID) {
@@ -50,8 +60,52 @@ func (m *Manager) CleanAndList() ([]*Session, []string, error) {
 			continue
 		}
 		active = append(active, sess)
+		activeSanitizedIDs[sanitizeID(sess.ID)] = struct{}{}
 	}
+
+	m.cleanOrphanSockets(activeSanitizedIDs)
+
 	return active, removed, nil
+}
+
+// cleanOrphanSockets removes *.sock files in the session directory that have no corresponding
+// active session JSON and fail a short net.DialTimeout probe (preserving sockets that are
+// actively listening before their session JSON is written).
+func (m *Manager) cleanOrphanSockets(activeSanitizedIDs map[string]struct{}) {
+	entries, err := os.ReadDir(m.dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".sock") || strings.HasPrefix(name, ".") {
+			continue
+		}
+		baseID := strings.TrimSuffix(name, ".sock")
+		if _, ok := activeSanitizedIDs[baseID]; ok {
+			continue
+		}
+
+		sockPath := filepath.Join(m.dir, name)
+		info, statErr := os.Lstat(sockPath)
+		if statErr != nil {
+			continue
+		}
+		// Only consider Unix domain sockets (or stale regular/non-dir entries matching *.sock)
+		if info.Mode()&os.ModeSocket == 0 {
+			continue
+		}
+		// Probe socket first; if a launcher is actively listening, leave it alone
+		// (prevents racing with a freshly bound socket before its session JSON is written).
+		if conn, dialErr := net.DialTimeout("unix", sockPath, orphanSocketDialTimeout); dialErr == nil {
+			_ = conn.Close()
+			continue
+		}
+		_ = os.Remove(sockPath)
+	}
 }
 
 // CleanStaleSessions scans all persisted sessions and removes any session whose bound PID is no longer alive,

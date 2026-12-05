@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -14,6 +15,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/charmbracelet/x/term"
+	"github.com/creack/pty"
 
 	"guard/internal/core"
 	"guard/internal/hub/handoff"
@@ -187,9 +191,6 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 	setTerminalTitle(l.stdout, fmt.Sprintf("[%s] %s (%s)", normalizedMode, filepath.Base(cmdArgs[0]), sessionID))
 
 	cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = l.stdout
-	cmd.Stderr = l.stderr
 	envOverrides := map[string]string{
 		"AGENT_MODE":       normalizedMode,
 		"GUARD_SESSION_ID": sessionID,
@@ -224,18 +225,32 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		}
 	}
 
-	if err := cmd.Start(); err != nil {
-		_ = l.sessionMgr.Delete(sessionID)
-		fmt.Fprint(l.stderr, i18n.T("launcher.err.start_failed", cmdArgs[0], err))
-		return 1
-	}
+	usePTY := term.IsTerminal(os.Stdin.Fd()) && isTerminalWriter(l.stdout)
 
-	// Bind session file to the actual child process PID
-	sess.PID = cmd.Process.Pid
-	if err := l.sessionMgr.Save(sess); err != nil {
-		fmt.Fprintf(l.stderr, "⚠️  [Session] Failed to update session PID %s: %v\n", session.ShortID(sessionID), err)
-	}
+	var (
+		ptmx           *os.File
+		ctrlListener   net.Listener
+		activeSockPath string
+		oldTermState   *term.State
+		stdinFd        uintptr
+		outputDone     chan struct{}
+	)
+
+	// Cleanup order strictly enforced on exit (including panic or startup error):
+	// listener.Close() -> .sock remove -> ptmx.Close() -> term.Restore() -> session/inbox cleanup.
 	defer func() {
+		if ctrlListener != nil {
+			_ = ctrlListener.Close()
+		}
+		if activeSockPath != "" {
+			_ = os.Remove(activeSockPath)
+		}
+		if ptmx != nil {
+			_ = ptmx.Close()
+		}
+		if oldTermState != nil {
+			_ = term.Restore(stdinFd, oldTermState)
+		}
 		_ = l.sessionMgr.Delete(sessionID)
 		if inboxPath != "" {
 			if rmErr := os.Remove(inboxPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
@@ -244,12 +259,82 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		}
 	}()
 
-	// Forward termination signals to the child process so defer cleanup runs cleanly.
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
+	if usePTY {
+		var ptyErr error
+		ptmx, ptyErr = pty.Start(cmd)
+		if ptyErr != nil {
+			fmt.Fprint(l.stderr, i18n.T("launcher.err.start_failed", cmdArgs[0], ptyErr))
+			return 1
+		}
+
+		pw := newPTYWriter(ptmx, promptSubmitDelay)
+		sockPath := l.sessionMgr.SocketPath(sessionID)
+		if ln, sockErr := startControlSocket(sockPath, pw.WritePrompt); sockErr != nil {
+			fmt.Fprintf(l.stderr, "⚠️  [Control] Failed to bind control socket %s (continuing without push): %v\n", sockPath, sockErr)
+		} else {
+			ctrlListener = ln
+			activeSockPath = sockPath
+		}
+
+		stdinFd = os.Stdin.Fd()
+		_ = pty.InheritSize(os.Stdin, ptmx)
+		if st, rawErr := term.MakeRaw(stdinFd); rawErr != nil {
+			fmt.Fprintf(l.stderr, "⚠️  [Terminal] Failed to enter raw mode: %v\n", rawErr)
+		} else {
+			oldTermState = st
+		}
+
+		// Relay host stdin -> PTY master (serialized with socket push writes).
+		go func() {
+			buf := make([]byte, 4096)
+			for {
+				n, readErr := os.Stdin.Read(buf)
+				if n > 0 {
+					if _, writeErr := pw.WriteRaw(buf[:n]); writeErr != nil {
+						return
+					}
+				}
+				if readErr != nil {
+					return
+				}
+			}
+		}()
+
+		// Relay PTY master -> host stdout.
+		outputDone = make(chan struct{})
+		go func() {
+			defer close(outputDone)
+			_, _ = io.Copy(l.stdout, ptmx)
+		}()
+	} else {
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = l.stdout
+		cmd.Stderr = l.stderr
+		if err := cmd.Start(); err != nil {
+			fmt.Fprint(l.stderr, i18n.T("launcher.err.start_failed", cmdArgs[0], err))
+			return 1
+		}
+	}
+
+	// Bind session file to the actual child process PID and optional control socket path.
+	sess.PID = cmd.Process.Pid
+	sess.ControlSocketPath = activeSockPath
+	if err := l.sessionMgr.Save(sess); err != nil {
+		fmt.Fprintf(l.stderr, "⚠️  [Session] Failed to update session PID %s: %v\n", session.ShortID(sessionID), err)
+	}
 
 	doneCh := make(chan struct{})
+
+	// Forward termination signals to the child process so defer cleanup runs cleanly.
+	sigCh := make(chan os.Signal, 2)
+	if usePTY {
+		// In raw mode, Ctrl+C is delivered as \x03 through the PTY; forward SIGTERM/SIGHUP.
+		signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGHUP)
+	} else {
+		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	}
+	defer signal.Stop(sigCh)
+
 	go func() {
 		for {
 			select {
@@ -262,6 +347,22 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 			}
 		}
 	}()
+
+	if usePTY {
+		winchCh := make(chan os.Signal, 1)
+		signal.Notify(winchCh, syscall.SIGWINCH)
+		defer signal.Stop(winchCh)
+		go func() {
+			for {
+				select {
+				case <-winchCh:
+					_ = pty.InheritSize(os.Stdin, ptmx)
+				case <-doneCh:
+					return
+				}
+			}
+		}()
+	}
 
 	// Watch session file for mode changes made via 'guard top' and update terminal title dynamically
 	go func() {
@@ -284,6 +385,12 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 
 	err := cmd.Wait()
 	close(doneCh)
+	if outputDone != nil {
+		select {
+		case <-outputDone:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -332,15 +439,11 @@ func isTerminalWriter(w io.Writer) bool {
 	if !ok || f == nil {
 		return false
 	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return (info.Mode() & os.ModeCharDevice) != 0
+	return term.IsTerminal(f.Fd())
 }
 
 func writeBootstrapInbox(inboxPath string, items []handoff.HandoffItem, mode string) error {
-	if err := os.MkdirAll(filepath.Dir(inboxPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(inboxPath), 0o700); err != nil {
 		return err
 	}
 	var b strings.Builder

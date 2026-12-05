@@ -63,6 +63,11 @@ func (m *Manager) SessionPath(id string) string {
 	return filepath.Join(m.dir, sanitizeID(id)+".json")
 }
 
+// SocketPath returns the Unix domain control socket path for the given session ID.
+func (m *Manager) SocketPath(id string) string {
+	return filepath.Join(m.dir, sanitizeID(id)+".sock")
+}
+
 func (m *Manager) lockPath(id string) string {
 	return filepath.Join(m.dir, "."+sanitizeID(id)+".lock")
 }
@@ -71,7 +76,7 @@ func (m *Manager) withSessionLock(id string, fn func() error) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("session ID is required")
 	}
-	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return fmt.Errorf("create session dir: %w", err)
 	}
 	f, err := os.OpenFile(m.lockPath(id), os.O_CREATE|os.O_RDWR, 0o600)
@@ -111,7 +116,7 @@ func (m *Manager) Save(sess *Session) error {
 	if sess == nil || strings.TrimSpace(sess.ID) == "" {
 		return errors.New("session ID is required")
 	}
-	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return fmt.Errorf("create session dir: %w", err)
 	}
 
@@ -173,12 +178,13 @@ func (m *Manager) Get(id string) (*Session, error) {
 	return &sess, nil
 }
 
-// Delete removes a session file and its lock file by ID. Missing files are treated as already deleted.
+// Delete removes a session file, its control socket, and its lock file by ID. Missing files are treated as already deleted.
 func (m *Manager) Delete(id string) error {
 	if strings.TrimSpace(id) == "" {
 		return nil
 	}
 	err := os.Remove(m.SessionPath(id))
+	_ = os.Remove(m.SocketPath(id))
 	_ = os.Remove(m.lockPath(id))
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -186,7 +192,7 @@ func (m *Manager) Delete(id string) error {
 	return nil
 }
 
-// DeleteAll removes all session JSON files (and associated lock files) from the directory and returns the count removed.
+// DeleteAll removes all session JSON files (and associated control socket and lock files) from the directory and returns the count removed.
 func (m *Manager) DeleteAll() (int, error) {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
@@ -202,7 +208,7 @@ func (m *Manager) DeleteAll() (int, error) {
 			continue
 		}
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".lock") {
+		if (strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".lock")) || strings.HasSuffix(name, ".sock") {
 			_ = os.Remove(filepath.Join(m.dir, name))
 			continue
 		}

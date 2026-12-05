@@ -243,12 +243,16 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 	// Reconcile scopes across active workspace sessions (binds target session and releases previous mode if thread moved).
 	c.reconcileWorkspaceScopes(ctx)
 
+	// Best-effort wakeup push to target session PTY control socket (non-blocking fallback on failure).
+	pushed := pushWakeupPrompt(ctx, c.sessMgr, targetSess, *updated)
+
 	return ApproveResult{
 		Item:        *updated,
 		SessionID:   targetSessionID,
 		InboxPath:   inboxPath,
 		ScopeLocked: scopeLocked && targetSess != nil,
 		Buffered:    buffered,
+		Pushed:      pushed,
 	}, nil
 }
 

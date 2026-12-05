@@ -22,6 +22,7 @@ type Session struct {
 	Mode                string    `json:"mode"` // DEV, TEST, PLAN, ALL
 	PID                 int       `json:"pid"`
 	Workspace           string    `json:"workspace"`
+	ControlSocketPath   string    `json:"controlSocketPath,omitempty"` // PTY push Unix domain socket (~/.guard/sessions/<id>.sock)
 	AllowedWritePaths   []string  `json:"allowedWritePaths,omitempty"`
 	ActiveHandoffID     string    `json:"activeHandoffId,omitempty"`
 	DeliveredHandoffIDs []string  `json:"deliveredHandoffIds,omitempty"`
