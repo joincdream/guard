@@ -81,30 +81,34 @@ type OverviewResponse struct {
 	ActiveSessions       int            `json:"active_sessions"`
 	BlockedSessions      int            `json:"blocked_sessions"`
 	PendingApprovalCount int            `json:"pending_approval_count"`
-	ActiveThreadsCount   int            `json:"active_threads_count"`
+	ActiveThreadsCount   int            `json:"active_threads_count"` // Count of open threads in v3
+	ClosedThreadsCount   int            `json:"closed_threads_count"` // Count of closed threads in v3
 	StatusCounts         map[string]int `json:"status_counts"`
 }
 
 // ThreadFilter narrows the mailbox thread listing.
 type ThreadFilter struct {
-	Box       string // "pending_approval" | "active" | "all" (default: "all")
+	Box       string // "open" | "pending_approval" | "closed" (default: "open"; legacy "active"/"all" accepted)
 	ToMode    string
 	SessionID string
 }
 
 // ThreadSummary represents one email thread grouped by RootID in the thread list.
 type ThreadSummary struct {
-	RootID             string    `json:"root_id"`
-	Subject            string    `json:"subject"`
-	LatestMessageID    string    `json:"latest_message_id"`
-	LatestType         string    `json:"latest_type"`
-	LatestStatus       string    `json:"latest_status"`
-	LatestFrom         NodeRef   `json:"latest_from"`
-	LatestTo           NodeRef   `json:"latest_to"`
-	HasPendingApproval bool      `json:"has_pending_approval"`
-	HasWaitingResponse bool      `json:"has_waiting_response"`
-	MessageCount       int       `json:"message_count"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	RootID             string     `json:"root_id"`
+	Subject            string     `json:"subject"`
+	ThreadStatus       string     `json:"thread_status"` // "open" | "closed"
+	ClosedBy           string     `json:"closed_by,omitempty"`
+	ClosedAt           *time.Time `json:"closed_at,omitempty"`
+	LatestMessageID    string     `json:"latest_message_id"`
+	LatestType         string     `json:"latest_type"`
+	LatestStatus       string     `json:"latest_status"`
+	LatestFrom         NodeRef    `json:"latest_from"`
+	LatestTo           NodeRef    `json:"latest_to"`
+	HasPendingApproval bool       `json:"has_pending_approval"`
+	HasWaitingResponse bool       `json:"has_waiting_response"` // Deprecated: always false in v3 Fire-and-Forget model
+	MessageCount       int        `json:"message_count"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // ThreadListResponse wraps a list of thread summaries.
@@ -123,6 +127,9 @@ type GitDiffStat struct {
 type ThreadDetailResponse struct {
 	RootID           string         `json:"root_id"`
 	Subject          string         `json:"subject"`
+	ThreadStatus     string         `json:"thread_status"` // "open" | "closed"
+	ClosedBy         string         `json:"closed_by,omitempty"`
+	ClosedAt         *time.Time     `json:"closed_at,omitempty"`
 	BoardPath        string         `json:"board_path"`
 	BoardMarkdown    string         `json:"board_markdown"`
 	GitDiffStat      GitDiffStat    `json:"git_diff_stat"`
@@ -130,8 +137,26 @@ type ThreadDetailResponse struct {
 	Messages         []Message      `json:"messages"`
 }
 
+// ThreadStateResponse is returned when toggling a thread's open/closed state.
+type ThreadStateResponse struct {
+	RootID    string     `json:"root_id"`
+	Status    string     `json:"status"` // "open" | "closed"
+	ClosedBy  string     `json:"closed_by,omitempty"`
+	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// DeleteResponse is returned after deleting a thread or an individual message.
+type DeleteResponse struct {
+	DeletedID string `json:"deleted_id"`
+	RootID    string `json:"root_id,omitempty"`
+}
+
 // SendMessageRequest is the payload for POST /api/messages.
+// When both ThreadID and ParentID are provided, ThreadID takes precedence.
+// A non-existent ThreadID or ParentID is rejected with ErrNotFound (HTTP 404).
 type SendMessageRequest struct {
+	ThreadID   string          `json:"thread_id,omitempty"`
 	ParentID   string          `json:"parent_id,omitempty"`
 	Type       string          `json:"type"`
 	From       NodeRef         `json:"from"`

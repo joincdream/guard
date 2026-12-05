@@ -2,20 +2,15 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type {
   ApproveMessageResponse,
-  AskMessageRequest,
-  AskMessageResponse,
-  CancelMessageRequest,
+  DeleteResponse,
   Message,
   OverviewResponse,
   RejectMessageRequest,
-  ReplyMessageRequest,
-  ReplyMessageResponse,
-  ResolveMessageRequest,
-  ResolveMessageResponse,
   SendMessageRequest,
   ThreadBoxFilter,
   ThreadDetailResponse,
   ThreadFilter,
+  ThreadStateResponse,
   ThreadSummary,
 } from '../contract/schema';
 import type { ThreadStoreContract } from '../contract/store';
@@ -30,7 +25,7 @@ export const useThreadStore = defineStore('thread', () => {
   const threads = ref<ThreadSummary[]>([]);
   const selectedRootId = ref<string | null>(null);
   const selectedThread = ref<ThreadDetailResponse | null>(null);
-  const boxFilter = ref<ThreadBoxFilter>('all');
+  const boxFilter = ref<ThreadBoxFilter>('open');
   const toModeFilter = ref<string>('');
   const loading = ref<boolean>(false);
   const actionPendingId = ref<string | null>(null);
@@ -98,7 +93,7 @@ export const useThreadStore = defineStore('thread', () => {
 
   async function setToModeFilter(mode: string): Promise<void> {
     toModeFilter.value = mode;
-    boxFilter.value = 'all';
+    boxFilter.value = 'open';
     await fetchThreads();
   }
 
@@ -140,24 +135,6 @@ export const useThreadStore = defineStore('thread', () => {
     return runAction('send', () => api.sendMessage(req), (msg) => msg.root_id || msg.id);
   }
 
-  function askMessage(id: string, req: AskMessageRequest): Promise<AskMessageResponse> {
-    const { api } = getStoreDependencies();
-    return runAction(id, () => api.askMessage(id, req), (res) => res.parent.root_id);
-  }
-
-  function replyMessage(id: string, req: ReplyMessageRequest): Promise<ReplyMessageResponse> {
-    const { api } = getStoreDependencies();
-    return runAction(id, () => api.replyMessage(id, req), (res) => res.resolved.root_id);
-  }
-
-  function resolveMessage(
-    id: string,
-    req?: ResolveMessageRequest,
-  ): Promise<ResolveMessageResponse> {
-    const { api } = getStoreDependencies();
-    return runAction(id, () => api.resolveMessage(id, req), (res) => res.resolved.root_id);
-  }
-
   function approveMessage(id: string): Promise<ApproveMessageResponse> {
     const { api } = getStoreDependencies();
     return runAction(id, () => api.approveMessage(id), (res) => res.message.root_id);
@@ -168,9 +145,63 @@ export const useThreadStore = defineStore('thread', () => {
     return runAction(id, () => api.rejectMessage(id, req), (msg) => msg.root_id);
   }
 
-  function cancelMessage(id: string, req?: CancelMessageRequest): Promise<Message> {
+  function closeThread(rootId: string): Promise<ThreadStateResponse> {
     const { api } = getStoreDependencies();
-    return runAction(id, () => api.cancelMessage(id, req), (msg) => msg.root_id);
+    return runAction(rootId, () => api.closeThread(rootId), (res) => res.root_id);
+  }
+
+  function reopenThread(rootId: string): Promise<ThreadStateResponse> {
+    const { api } = getStoreDependencies();
+    return runAction(rootId, () => api.reopenThread(rootId), (res) => res.root_id);
+  }
+
+  async function deleteThread(rootId: string): Promise<DeleteResponse> {
+    const { api } = getStoreDependencies();
+    actionPendingId.value = rootId;
+    error.value = null;
+    try {
+      const res = await api.deleteThread(rootId);
+      if (selectedRootId.value === rootId) {
+        clearSelection();
+      }
+      await Promise.all([fetchOverview(), fetchThreads()]);
+      return res;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to delete thread');
+      throw err;
+    } finally {
+      actionPendingId.value = null;
+    }
+  }
+
+  async function deleteMessage(id: string): Promise<DeleteResponse> {
+    const { api } = getStoreDependencies();
+    actionPendingId.value = id;
+    error.value = null;
+    try {
+      const res = await api.deleteMessage(id);
+      const targetRootId = res.root_id ?? selectedRootId.value;
+      await Promise.all([fetchOverview(), fetchThreads()]);
+      if (targetRootId && selectedRootId.value === targetRootId) {
+        try {
+          const detail = await api.getThread(targetRootId);
+          if (selectedRootId.value === targetRootId) {
+            selectedThread.value = detail;
+          }
+        } catch {
+          // Thread was removed because its last message was deleted.
+          if (selectedRootId.value === targetRootId) {
+            clearSelection();
+          }
+        }
+      }
+      return res;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to delete message');
+      throw err;
+    } finally {
+      actionPendingId.value = null;
+    }
   }
 
   return {
@@ -190,12 +221,12 @@ export const useThreadStore = defineStore('thread', () => {
     setBoxFilter,
     setToModeFilter,
     sendMessage,
-    askMessage,
-    replyMessage,
-    resolveMessage,
     approveMessage,
     rejectMessage,
-    cancelMessage,
+    closeThread,
+    reopenThread,
+    deleteThread,
+    deleteMessage,
   };
 });
 

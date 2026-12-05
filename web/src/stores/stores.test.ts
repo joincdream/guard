@@ -36,6 +36,7 @@ function makeThreadSummary(overrides: Partial<ThreadSummary> = {}): ThreadSummar
   return {
     root_id: 'root-1',
     subject: 'Implement frontend',
+    thread_status: 'open',
     latest_message_id: 'msg-1',
     latest_type: 'task',
     latest_status: 'pending_approval',
@@ -53,6 +54,7 @@ function makeThreadDetail(overrides: Partial<ThreadDetailResponse> = {}): Thread
   return {
     root_id: 'root-1',
     subject: 'Implement frontend',
+    thread_status: 'open',
     board_path: '.guard/board/root-1.md',
     board_markdown: '# Board',
     git_diff_stat: { available: true, summary: '1 file changed', files: ['a.ts'] },
@@ -95,6 +97,7 @@ function createMockDeps(): MockDeps {
     blocked_sessions: 1,
     pending_approval_count: 1,
     active_threads_count: 1,
+    closed_threads_count: 0,
     status_counts: { pending_approval: 1 },
   };
   const policy: SessionPolicyResponse = {
@@ -116,15 +119,12 @@ function createMockDeps(): MockDeps {
     listThreads: vi.fn().mockResolvedValue({ threads: [makeThreadSummary()] }),
     getThread: vi.fn().mockResolvedValue(makeThreadDetail()),
     sendMessage: vi.fn().mockResolvedValue(makeMessage({ id: 'msg-new', root_id: 'msg-new' })),
-    askMessage: vi.fn().mockResolvedValue({
-      parent: makeMessage({ status: 'waiting_response' }),
-      child: makeMessage({ id: 'msg-child', parent_id: 'msg-1' }),
-    }),
-    replyMessage: vi.fn().mockResolvedValue({ resolved: makeMessage({ status: 'resolved' }) }),
-    resolveMessage: vi.fn().mockResolvedValue({ resolved: makeMessage({ status: 'resolved' }) }),
-    approveMessage: vi.fn().mockResolvedValue({ message: makeMessage({ status: 'delivered' }), scope_locked: true, buffered: false }),
+    approveMessage: vi.fn().mockResolvedValue({ message: makeMessage({ status: 'sent' }), scope_locked: true, buffered: false }),
     rejectMessage: vi.fn().mockResolvedValue(makeMessage({ status: 'rejected', reject_reason: 'bad' })),
-    cancelMessage: vi.fn().mockResolvedValue(makeMessage({ status: 'cancelled' })),
+    closeThread: vi.fn().mockResolvedValue({ root_id: 'root-1', status: 'closed', closed_by: 'human', updated_at: '2026-12-05T00:00:00Z' }),
+    reopenThread: vi.fn().mockResolvedValue({ root_id: 'root-1', status: 'open', updated_at: '2026-12-05T00:01:00Z' }),
+    deleteThread: vi.fn().mockResolvedValue({ deleted_id: 'root-1', root_id: 'root-1' }),
+    deleteMessage: vi.fn().mockResolvedValue({ deleted_id: 'msg-1', root_id: 'root-1' }),
     listSessions: vi.fn().mockResolvedValue({ sessions: [makeSession()] }),
     getSessionPolicy: vi.fn().mockResolvedValue(policy),
     resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-1', violation_count: 0 }),
@@ -178,20 +178,20 @@ describe('Pinia Stores (Blackbox)', () => {
 
     vi.mocked(deps.api.listThreads).mockClear();
     await store.setToModeFilter('dev');
-    expect(store.boxFilter).toBe('all');
+    expect(store.boxFilter).toBe('open');
     expect(store.toModeFilter).toBe('dev');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'all', to_mode: 'dev' }),
+      expect.objectContaining({ box: 'open', to_mode: 'dev' }),
     );
 
     vi.mocked(deps.api.listThreads).mockClear();
-    await store.setBoxFilter('active');
-    expect(store.boxFilter).toBe('active');
+    await store.setBoxFilter('closed');
+    expect(store.boxFilter).toBe('closed');
     expect(store.toModeFilter).toBe('');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'active' }),
+      expect.objectContaining({ box: 'closed' }),
     );
     expect(vi.mocked(deps.api.listThreads).mock.calls[0]?.[0]?.to_mode).toBeUndefined();
 
@@ -209,29 +209,29 @@ describe('Pinia Stores (Blackbox)', () => {
 
     vi.mocked(deps.api.listThreads).mockClear();
     await store.setToModeFilter('dev');
-    expect(store.boxFilter).toBe('all');
+    expect(store.boxFilter).toBe('open');
     expect(store.toModeFilter).toBe('dev');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'all', to_mode: 'dev' }),
+      expect.objectContaining({ box: 'open', to_mode: 'dev' }),
     );
 
     vi.mocked(deps.api.listThreads).mockClear();
     await store.setToModeFilter('review');
-    expect(store.boxFilter).toBe('all');
+    expect(store.boxFilter).toBe('open');
     expect(store.toModeFilter).toBe('review');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'all', to_mode: 'review' }),
+      expect.objectContaining({ box: 'open', to_mode: 'review' }),
     );
 
     vi.mocked(deps.api.listThreads).mockClear();
     await store.setToModeFilter('');
-    expect(store.boxFilter).toBe('all');
+    expect(store.boxFilter).toBe('open');
     expect(store.toModeFilter).toBe('');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     const resetArg = vi.mocked(deps.api.listThreads).mock.calls[0]?.[0];
-    expect(resetArg?.box).toBe('all');
+    expect(resetArg?.box).toBe('open');
     expect(resetArg?.to_mode).toBeUndefined();
   });
 
@@ -244,7 +244,7 @@ describe('Pinia Stores (Blackbox)', () => {
     );
     await expect(store.setToModeFilter('dev')).resolves.toBeUndefined();
 
-    expect(store.boxFilter).toBe('all');
+    expect(store.boxFilter).toBe('open');
     expect(store.toModeFilter).toBe('dev');
     expect(store.loading).toBe(false);
     expect(store.error).toContain('server unavailable');
@@ -278,20 +278,12 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(sessionStore.error).toContain('policy load failed');
   });
 
-  it('TC-FE-STR-02: useThreadStore executes all 6 message actions and clears actionPendingId', async () => {
+  it('TC-FE-STR-02: useThreadStore executes v3 message and thread actions and clears actionPendingId', async () => {
     const store = useThreadStore();
     await store.selectThread('root-1');
 
     await store.sendMessage({ type: 'task', from: { mode: 'plan' }, to: { mode: 'dev' }, summary: 'new' });
     expect(deps.api.sendMessage).toHaveBeenCalledTimes(1);
-    expect(store.actionPendingId).toBeNull();
-
-    await store.askMessage('msg-1', { from: { mode: 'dev' }, to: { mode: 'plan' }, summary: 'q?' });
-    expect(deps.api.askMessage).toHaveBeenCalledWith('msg-1', expect.objectContaining({ summary: 'q?' }));
-    expect(store.actionPendingId).toBeNull();
-
-    await store.replyMessage('msg-1', { outcome: 'completed', summary: 'done' });
-    expect(deps.api.replyMessage).toHaveBeenCalledWith('msg-1', expect.objectContaining({ outcome: 'completed' }));
     expect(store.actionPendingId).toBeNull();
 
     await store.approveMessage('msg-1');
@@ -302,31 +294,49 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(deps.api.rejectMessage).toHaveBeenCalledWith('msg-1', { reason: 'bad' });
     expect(store.actionPendingId).toBeNull();
 
-    await store.cancelMessage('msg-1', { reason: 'cancel' });
-    expect(deps.api.cancelMessage).toHaveBeenCalledWith('msg-1', { reason: 'cancel' });
+    await store.closeThread('root-1');
+    expect(deps.api.closeThread).toHaveBeenCalledWith('root-1');
+    expect(store.actionPendingId).toBeNull();
+
+    await store.reopenThread('root-1');
+    expect(deps.api.reopenThread).toHaveBeenCalledWith('root-1');
+    expect(store.actionPendingId).toBeNull();
+
+    await store.deleteThread('root-1');
+    expect(deps.api.deleteThread).toHaveBeenCalledWith('root-1');
+    expect(store.selectedRootId).toBeNull();
+    expect(store.selectedThread).toBeNull();
     expect(store.actionPendingId).toBeNull();
   });
 
-  it('TC-FE-STR-02b: useThreadStore resolveMessage handles success, resyncs views, and records error on failure', async () => {
+  it('TC-FE-STR-02b: useThreadStore deleteMessage handles normal delete, last-message 404 without error, and API failure', async () => {
     const store = useThreadStore();
     await store.selectThread('root-1');
     vi.mocked(deps.api.getOverview).mockClear();
     vi.mocked(deps.api.listThreads).mockClear();
     vi.mocked(deps.api.getThread).mockClear();
 
-    const res = await store.resolveMessage('msg-1');
-    expect(res.resolved.status).toBe('resolved');
-    expect(deps.api.resolveMessage).toHaveBeenCalledWith('msg-1', undefined);
+    await store.deleteMessage('msg-1');
+    expect(deps.api.deleteMessage).toHaveBeenCalledWith('msg-1');
     expect(store.actionPendingId).toBeNull();
     expect(deps.api.getOverview).toHaveBeenCalled();
     expect(deps.api.listThreads).toHaveBeenCalled();
     expect(deps.api.getThread).toHaveBeenCalledWith('root-1');
 
-    vi.mocked(deps.api.resolveMessage).mockRejectedValueOnce(
-      makeApiError(409, 'INVALID_TRANSITION', 'already resolved'),
+    // FE-ST-04: 마지막 메시지 삭제 후 getThread 404 -> 선택 해제 & store.error === null (에러 배너 미노출)
+    vi.mocked(deps.api.getThread).mockRejectedValueOnce(makeApiError(404, 'NOT_FOUND', 'thread deleted'));
+    await store.deleteMessage('msg-last');
+    expect(store.selectedRootId).toBeNull();
+    expect(store.selectedThread).toBeNull();
+    expect(store.error).toBeNull();
+    expect(store.actionPendingId).toBeNull();
+
+    // FE-ST-05: API reject 시 error 설정 및 actionPendingId 복구
+    vi.mocked(deps.api.deleteMessage).mockRejectedValueOnce(
+      makeApiError(500, 'INTERNAL_ERROR', 'delete failed'),
     );
-    await expect(store.resolveMessage('msg-1', { outcome: 'completed' })).rejects.toThrow();
-    expect(store.error).toBeTruthy();
+    await expect(store.deleteMessage('msg-err')).rejects.toThrow();
+    expect(store.error).toContain('delete failed');
     expect(store.actionPendingId).toBeNull();
   });
 

@@ -224,43 +224,45 @@ func TestAPI_OverviewThreadsAndMessageLifecycle(t *testing.T) {
 	}
 
 	appr := doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+sent.ID+"/approve", nil, "http://localhost:5173", http.StatusOK)
-	if appr.Message.Status != string(handoff.StatusDelivered) {
-		t.Errorf("expected delivered status, got %+v", appr)
+	if appr.Message.Status != string(handoff.StatusSent) {
+		t.Errorf("expected sent status, got %+v", appr)
 	}
 
-	verifyAskReplyFlow(t, env, sent.ID)
-	verifyRejectCancelFlow(t, env)
+	verifyCloseReopenDeleteFlow(t, env, sent.RootID)
+	verifyRejectFlow(t, env)
 }
 
-func verifyAskReplyFlow(t *testing.T, env *apiTestEnv, parentID string) {
+func verifyCloseReopenDeleteFlow(t *testing.T, env *apiTestEnv, rootID string) {
 	t.Helper()
-	if _, err := env.coord.Start(context.Background(), parentID, "dev-01", "dev-01"); err != nil {
-		t.Fatalf("Coordinator.Start: %v", err)
+	// BE-API-01: Close -> Reopen
+	closed := doExpectJSON[schema.ThreadStateResponse](t, http.MethodPost, env.httpSrv.URL+"/api/threads/"+rootID+"/close", nil, "http://127.0.0.1:8787", http.StatusOK)
+	if closed.Status != "closed" {
+		t.Errorf("BE-API-01 expected closed status, got %+v", closed)
 	}
-	asked := doExpectJSON[schema.AskMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parentID+"/ask", schema.AskMessageRequest{
-		From:      schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
-		To:        schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
-		Summary:   "Need schema clarification",
-		Questions: []string{"Should empty slice be []?"},
-	}, "http://127.0.0.1:8787", http.StatusCreated)
-	if asked.Parent.Status != string(handoff.StatusWaitingResponse) || asked.Child.ParentID != parentID {
-		t.Errorf("unexpected ask response: %+v", asked)
+	reopened := doExpectJSON[schema.ThreadStateResponse](t, http.MethodPost, env.httpSrv.URL+"/api/threads/"+rootID+"/reopen", nil, "http://127.0.0.1:8787", http.StatusOK)
+	if reopened.Status != "open" {
+		t.Errorf("BE-API-01 expected open status, got %+v", reopened)
 	}
 
-	if asked.Child.Status == string(handoff.StatusPendingApproval) {
-		doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+asked.Child.ID+"/approve", nil, "", http.StatusOK)
+	// 후속 메시지 추가 후 개별 삭제 및 스레드 삭제 (BE-API-02, BE-API-03)
+	child := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
+		ThreadID: rootID, Type: "verify",
+		From: schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
+		To:   schema.NodeRef{Mode: "test"}, Summary: "follow-up verify",
+	}, "", http.StatusCreated)
+	delMsg := doExpectJSON[schema.DeleteResponse](t, http.MethodDelete, env.httpSrv.URL+"/api/messages/"+child.ID, nil, "", http.StatusOK)
+	if delMsg.DeletedID != child.ID {
+		t.Errorf("BE-API-03 unexpected delete message response: %+v", delMsg)
 	}
 
-	replied := doExpectJSON[schema.ReplyMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+asked.Child.ID+"/reply", schema.ReplyMessageRequest{
-		Outcome: "answered",
-		Summary: "Yes, use non-nil slice",
-	}, "http://127.0.0.1:8787", http.StatusOK)
-	if replied.Resolved.Status != string(handoff.StatusResolved) {
-		t.Errorf("expected resolved status, got %+v", replied)
+	delThread := doExpectJSON[schema.DeleteResponse](t, http.MethodDelete, env.httpSrv.URL+"/api/threads/"+rootID, nil, "", http.StatusOK)
+	if delThread.DeletedID != rootID {
+		t.Errorf("BE-API-02 unexpected delete thread response: %+v", delThread)
 	}
+	doExpectJSON[schema.ErrorResponse](t, http.MethodGet, env.httpSrv.URL+"/api/threads/"+rootID, nil, "", http.StatusNotFound)
 }
 
-func verifyRejectCancelFlow(t *testing.T, env *apiTestEnv) {
+func verifyRejectFlow(t *testing.T, env *apiTestEnv) {
 	t.Helper()
 	msg2 := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
 		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "reject target",
@@ -270,16 +272,6 @@ func verifyRejectCancelFlow(t *testing.T, env *apiTestEnv) {
 	}, "", http.StatusOK)
 	if rejMsg.Status != string(handoff.StatusRejected) {
 		t.Errorf("expected rejected, got %q", rejMsg.Status)
-	}
-
-	msg3 := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
-		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "cancel target",
-	}, "", http.StatusCreated)
-	canMsg := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg3.ID+"/cancel", schema.CancelMessageRequest{
-		Reason: "superseded",
-	}, "", http.StatusOK)
-	if canMsg.Status != string(handoff.StatusCancelled) {
-		t.Errorf("expected cancelled, got %q", canMsg.Status)
 	}
 }
 
@@ -529,124 +521,67 @@ func TestAPI_StaticAssetsAndSPAFallback(t *testing.T) {
 	}
 }
 
-func TestAPI_ResolveMessage_EmptyBodyAndErrors(t *testing.T) {
+func TestAPI_V3ThreadErrorsAndLegacyRemoved(t *testing.T) {
 	env := newAPITestEnv(t)
 	seedTestSessions(t, env)
 
 	msg := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
 		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
-		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "resolve with empty body",
+		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "single msg thread",
 	}, "", http.StatusCreated)
 
-	pendingErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", nil, "", http.StatusConflict)
-	if pendingErr.Error.Code != schema.ErrCodeInvalidTransition {
-		t.Errorf("pending_approval resolve: expected INVALID_TRANSITION, got %+v", pendingErr)
+	// BE-API-03: 단건 스레드 마지막 메시지 삭제 시 스레드도 404
+	delRes := doExpectJSON[schema.DeleteResponse](t, http.MethodDelete, env.httpSrv.URL+"/api/messages/"+msg.ID, nil, "", http.StatusOK)
+	if delRes.DeletedID != msg.ID {
+		t.Errorf("BE-API-03 unexpected delete response: %+v", delRes)
+	}
+	doExpectJSON[schema.ErrorResponse](t, http.MethodGet, env.httpSrv.URL+"/api/threads/"+msg.RootID, nil, "", http.StatusNotFound)
+
+	// BE-API-04: 미존재 리소스 404
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/threads/hnd-20261205-deadbeef/close"},
+		{http.MethodPost, "/api/threads/hnd-20261205-deadbeef/reopen"},
+		{http.MethodDelete, "/api/threads/hnd-20261205-deadbeef"},
+		{http.MethodDelete, "/api/messages/hnd-20261205-deadbeef"},
+	} {
+		errResp := doExpectJSON[schema.ErrorResponse](t, tc.method, env.httpSrv.URL+tc.path, nil, "", http.StatusNotFound)
+		if errResp.Error.Code != schema.ErrCodeNotFound {
+			t.Errorf("BE-API-04 %s %s: want NOT_FOUND, got %+v", tc.method, tc.path, errResp)
+		}
 	}
 
-	doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/approve", nil, "", http.StatusOK)
-
-	resEmpty := doExpectJSON[schema.ResolveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", nil, "http://127.0.0.1:8787", http.StatusOK)
-	if resEmpty.Resolved.Status != string(handoff.StatusResolved) {
-		t.Errorf("expected resolved status, got %+v", resEmpty)
-	}
-	if resEmpty.Resolved.Resolution == nil || resEmpty.Resolved.Resolution.Outcome != "completed" {
-		t.Errorf("expected default outcome=completed, got %+v", resEmpty.Resolved.Resolution)
-	}
-
-	dupErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", "{}", "", http.StatusConflict)
-	if dupErr.Error.Code != schema.ErrCodeInvalidTransition {
-		t.Errorf("already resolved: expected INVALID_TRANSITION, got %+v", dupErr)
+	// BE-API-05: SendMessage 미존재 thread_id -> 404
+	missingThreadErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
+		ThreadID: "hnd-20261205-deadbeef", Type: "task",
+		From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "missing thread",
+	}, "", http.StatusNotFound)
+	if missingThreadErr.Error.Code != schema.ErrCodeNotFound {
+		t.Errorf("BE-API-05 want NOT_FOUND, got %+v", missingThreadErr)
 	}
 
-	badJSON := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/resolve", "{invalid", "", http.StatusBadRequest)
-	if badJSON.Error.Code != schema.ErrCodeInvalidInput {
-		t.Errorf("malformed JSON: expected INVALID_INPUT, got %+v", badJSON)
-	}
-	missingErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/hnd-does-not-exist/resolve", "{}", "", http.StatusNotFound)
-	if missingErr.Error.Code != schema.ErrCodeNotFound {
-		t.Errorf("missing ID: expected NOT_FOUND, got %+v", missingErr)
-	}
-	replyEmptyErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/reply", schema.ReplyMessageRequest{Outcome: "completed"}, "", http.StatusBadRequest)
-	if replyEmptyErr.Error.Code != schema.ErrCodeInvalidInput {
-		t.Errorf("reply blank summary regression: expected INVALID_INPUT, got %+v", replyEmptyErr)
-	}
-}
-
-func TestAPI_ResolveMessage_ChildWakesParentAndSSE(t *testing.T) {
-	env := newAPITestEnv(t)
-	seedTestSessions(t, env)
-
-	parent := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
-		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
-		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "in_progress parent",
-	}, "", http.StatusCreated)
-	doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/approve", nil, "", http.StatusOK)
-	if _, err := env.coord.Start(context.Background(), parent.ID, "dev-01", "dev-01"); err != nil {
-		t.Fatalf("Coordinator.Start: %v", err)
+	// BE-API-06: 레거시 엔드포인트 제거 확인 -> 404 NOT_FOUND
+	for _, action := range []string{"ask", "reply", "resolve", "cancel"} {
+		errResp := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/"+action, "{}", "", http.StatusNotFound)
+		if errResp.Error.Code != schema.ErrCodeNotFound {
+			t.Errorf("BE-API-06 legacy /%s: want 404 NOT_FOUND, got %+v", action, errResp)
+		}
 	}
 
-	asked := doExpectJSON[schema.AskMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/ask", schema.AskMessageRequest{
-		From: schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
-		To:   schema.NodeRef{Mode: "plan", SessionID: "plan-01"}, Summary: "clarification needed",
-	}, "", http.StatusCreated)
-	if asked.Child.Status == string(handoff.StatusPendingApproval) {
-		doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+asked.Child.ID+"/approve", nil, "", http.StatusOK)
-	}
-
-	waitErr := doExpectJSON[schema.ErrorResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/resolve", "{}", "", http.StatusConflict)
-	if waitErr.Error.Code != schema.ErrCodeInvalidTransition {
-		t.Errorf("waiting_response resolve: expected INVALID_TRANSITION, got %+v", waitErr)
-	}
-
-	sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer sseCancel()
-	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, env.httpSrv.URL+"/api/events", nil)
-	if err != nil {
-		t.Fatalf("new SSE request: %v", err)
-	}
-	sseResp, err := http.DefaultClient.Do(sseReq)
-	if err != nil {
-		t.Fatalf("GET /api/events: %v", err)
-	}
-	defer closeMust(t, sseResp.Body)
-	eventsCh := startSSEReader(sseResp.Body)
-	select {
-	case <-eventsCh:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for initial snapshot")
-	}
-
-	childRes := doExpectJSON[schema.ResolveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+asked.Child.ID+"/resolve", schema.ResolveMessageRequest{
-		Outcome: "completed",
-		Summary: "answered by human",
-	}, "", http.StatusOK)
-	if childRes.Resolved.Status != string(handoff.StatusResolved) || childRes.WokenParent == nil || childRes.WokenParent.ID != parent.ID {
-		t.Errorf("unexpected child resolve response: %+v", childRes)
-	}
-	if childRes.Resolved.Resolution == nil || childRes.Resolved.Resolution.Summary != "answered by human" {
-		t.Errorf("expected summary preserved, got %+v", childRes.Resolved.Resolution)
-	}
-
-	waitForSSEEventType(t, eventsCh, string(schema.SSEEventHandoffsUpdated))
-
-	parentRes := doExpectJSON[schema.ResolveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+parent.ID+"/resolve", "{}", "", http.StatusOK)
-	if parentRes.Resolved.Status != string(handoff.StatusResolved) {
-		t.Errorf("expected parent resolved with {}, got %+v", parentRes)
-	}
-}
-
-func waitForSSEEventType(t *testing.T, eventsCh <-chan rawSSE, wantEvent string) {
-	t.Helper()
-	deadline := time.After(2 * time.Second)
-	for {
-		select {
-		case ev := <-eventsCh:
-			if ev.event == wantEvent {
-				_ = decodeStrict[schema.HandoffsUpdatedEventData](t, strings.NewReader(ev.data))
-				return
-			}
-		case <-deadline:
-			t.Fatalf("timed out waiting for %q SSE event", wantEvent)
+	// BE-API-07: Path Traversal 및 잘못된 box 쿼리 -> 400 INVALID_INPUT
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/threads?box=invalid"},
+		{http.MethodPost, "/api/threads/..%2Fevil/close"},
+		{http.MethodDelete, "/api/threads/..%2Fevil"},
+	} {
+		errResp := doExpectJSON[schema.ErrorResponse](t, tc.method, env.httpSrv.URL+tc.path, nil, "", http.StatusBadRequest)
+		if errResp.Error.Code != schema.ErrCodeInvalidInput {
+			t.Errorf("BE-API-07 %s %s: want 400 INVALID_INPUT, got %+v", tc.method, tc.path, errResp)
 		}
 	}
 }

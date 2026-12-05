@@ -56,6 +56,7 @@ func (r *handoffRepo) Send(ctx context.Context, req schema.SendMessageRequest, a
 		return schema.Message{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
 	}
 	item, err := r.coord.Send(ctx, handoff.SendRequest{
+		ThreadID:   req.ThreadID,
 		ParentID:   req.ParentID,
 		Type:       handoff.HandoffType(req.Type),
 		From:       toHandoffNode(req.From),
@@ -71,93 +72,6 @@ func (r *handoffRepo) Send(ctx context.Context, req schema.SendMessageRequest, a
 		return schema.Message{}, mapHandoffErr(err)
 	}
 	return toSchemaMessage(item), nil
-}
-
-func (r *handoffRepo) Ask(ctx context.Context, parentID string, req schema.AskMessageRequest, actor string) (schema.AskMessageResponse, error) {
-	if r.coord == nil {
-		return schema.AskMessageResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
-	}
-	res, err := r.coord.Ask(ctx, handoff.AskRequest{
-		ParentID:   parentID,
-		From:       toHandoffNode(req.From),
-		To:         toHandoffNode(req.To),
-		Summary:    req.Summary,
-		Questions:  cloneStrings(req.Questions),
-		Options:    cloneStrings(req.Options),
-		References: cloneStrings(req.References),
-		Actor:      actor,
-	})
-	if err != nil {
-		return schema.AskMessageResponse{}, mapHandoffErr(err)
-	}
-	return schema.AskMessageResponse{
-		Parent: toSchemaMessage(res.Parent),
-		Child:  toSchemaMessage(res.Child),
-	}, nil
-}
-
-func (r *handoffRepo) Reply(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error) {
-	if r.coord == nil {
-		return schema.ReplyMessageResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
-	}
-	replyReq := handoff.ReplyRequest{
-		ResolveRequest: handoff.ResolveRequest{
-			TicketID:              id,
-			Outcome:               req.Outcome,
-			Summary:               req.Summary,
-			Artifacts:             cloneStrings(req.Artifacts),
-			NextRecommendedAction: req.NextRecommendedAction,
-			Actor:                 actor,
-		},
-		ForwardType:    handoff.HandoffType(req.ForwardType),
-		ForwardTargets: cloneStrings(req.ForwardTargets),
-		ForwardDetails: toHandoffDetails(req.ForwardDetails),
-	}
-	if req.ForwardTo != nil {
-		n := toHandoffNode(*req.ForwardTo)
-		replyReq.ForwardTo = &n
-	}
-	res, err := r.coord.Reply(ctx, replyReq)
-	if err != nil {
-		return schema.ReplyMessageResponse{}, mapHandoffErr(err)
-	}
-	out := schema.ReplyMessageResponse{
-		Resolved: toSchemaMessage(res.Resolved),
-	}
-	if res.WokenParent != nil {
-		wp := toSchemaMessage(*res.WokenParent)
-		out.WokenParent = &wp
-	}
-	if res.Forwarded != nil {
-		fw := toSchemaMessage(*res.Forwarded)
-		out.Forwarded = &fw
-	}
-	return out, nil
-}
-
-func (r *handoffRepo) Resolve(ctx context.Context, id string, req schema.ResolveMessageRequest, actor string) (schema.ResolveMessageResponse, error) {
-	if r.coord == nil {
-		return schema.ResolveMessageResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
-	}
-	res, err := r.coord.Resolve(ctx, handoff.ResolveRequest{
-		TicketID:              id,
-		Outcome:               req.Outcome,
-		Summary:               req.Summary,
-		Artifacts:             cloneStrings(req.Artifacts),
-		NextRecommendedAction: req.NextRecommendedAction,
-		Actor:                 actor,
-	})
-	if err != nil {
-		return schema.ResolveMessageResponse{}, mapHandoffErr(err)
-	}
-	out := schema.ResolveMessageResponse{
-		Resolved: toSchemaMessage(res.Resolved),
-	}
-	if res.WokenParent != nil {
-		wp := toSchemaMessage(*res.WokenParent)
-		out.WokenParent = &wp
-	}
-	return out, nil
 }
 
 func (r *handoffRepo) Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error) {
@@ -187,15 +101,87 @@ func (r *handoffRepo) Reject(ctx context.Context, id, reason, actor string) (sch
 	return toSchemaMessage(item), nil
 }
 
-func (r *handoffRepo) Cancel(ctx context.Context, id, reason, actor string) (schema.Message, error) {
+func (r *handoffRepo) ListThreadStates(ctx context.Context) (map[string]schema.ThreadStateResponse, error) {
 	if r.coord == nil {
-		return schema.Message{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+		return nil, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
 	}
-	item, err := r.coord.Cancel(ctx, id, reason, actor)
+	states, err := r.coord.ListThreadStates(ctx)
 	if err != nil {
-		return schema.Message{}, mapHandoffErr(err)
+		return nil, mapHandoffErr(err)
 	}
-	return toSchemaMessage(item), nil
+	out := make(map[string]schema.ThreadStateResponse, len(states))
+	for rootID, st := range states {
+		out[rootID] = toSchemaThreadState(st)
+	}
+	return out, nil
+}
+
+func (r *handoffRepo) GetThreadState(ctx context.Context, rootID string) (*schema.ThreadStateResponse, error) {
+	if r.coord == nil {
+		return nil, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+	}
+	st, err := r.coord.GetThreadState(ctx, rootID)
+	if err != nil {
+		return nil, mapHandoffErr(err)
+	}
+	if st == nil {
+		return nil, fmt.Errorf("%w: thread %s", contract.ErrNotFound, rootID)
+	}
+	res := toSchemaThreadState(*st)
+	return &res, nil
+}
+
+func (r *handoffRepo) CloseThread(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error) {
+	if r.coord == nil {
+		return schema.ThreadStateResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+	}
+	st, err := r.coord.CloseThread(ctx, rootID, actor)
+	if err != nil {
+		return schema.ThreadStateResponse{}, mapHandoffErr(err)
+	}
+	return toSchemaThreadState(st), nil
+}
+
+func (r *handoffRepo) ReopenThread(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error) {
+	if r.coord == nil {
+		return schema.ThreadStateResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+	}
+	st, err := r.coord.ReopenThread(ctx, rootID, actor)
+	if err != nil {
+		return schema.ThreadStateResponse{}, mapHandoffErr(err)
+	}
+	return toSchemaThreadState(st), nil
+}
+
+func (r *handoffRepo) DeleteThread(ctx context.Context, rootID string) error {
+	if r.coord == nil {
+		return fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+	}
+	if err := r.coord.DeleteThread(ctx, rootID); err != nil {
+		return mapHandoffErr(err)
+	}
+	return nil
+}
+
+func (r *handoffRepo) DeleteMessage(ctx context.Context, id string) (string, error) {
+	if r.coord == nil {
+		return "", fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+	}
+	rootID, err := r.coord.DeleteMessage(ctx, id)
+	if err != nil {
+		return "", mapHandoffErr(err)
+	}
+	return rootID, nil
+}
+
+func toSchemaThreadState(st handoff.ThreadState) schema.ThreadStateResponse {
+	return schema.ThreadStateResponse{
+		RootID:    st.RootID,
+		Status:    string(st.Status),
+		ClosedBy:  st.ClosedBy,
+		ClosedAt:  st.ClosedAt,
+		UpdatedAt: st.UpdatedAt,
+	}
 }
 
 func mapHandoffErr(err error) error {

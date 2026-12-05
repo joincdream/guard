@@ -1,24 +1,19 @@
 import type { ApiClient } from '../contract/api';
 import type {
   ApproveMessageResponse,
-  AskMessageRequest,
-  AskMessageResponse,
-  CancelMessageRequest,
+  DeleteResponse,
   FileContentResponse,
   Message,
   OverviewResponse,
   RejectMessageRequest,
-  ReplyMessageRequest,
-  ReplyMessageResponse,
   ResetViolationsResponse,
-  ResolveMessageRequest,
-  ResolveMessageResponse,
   SendMessageRequest,
   SessionListResponse,
   SessionPolicyResponse,
   ThreadDetailResponse,
   ThreadFilter,
   ThreadListResponse,
+  ThreadStateResponse,
 } from '../contract/schema';
 import { createHttpClient, type HttpClientOptions } from './httpClient';
 
@@ -54,21 +49,6 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
       return http.post<Message>('/api/messages', req);
     },
 
-    askMessage(id: string, req: AskMessageRequest): Promise<AskMessageResponse> {
-      return http.post<AskMessageResponse>(`/api/messages/${encodeURIComponent(id)}/ask`, req);
-    },
-
-    replyMessage(id: string, req: ReplyMessageRequest): Promise<ReplyMessageResponse> {
-      return http.post<ReplyMessageResponse>(`/api/messages/${encodeURIComponent(id)}/reply`, req);
-    },
-
-    resolveMessage(id: string, req?: ResolveMessageRequest): Promise<ResolveMessageResponse> {
-      return http.post<ResolveMessageResponse>(
-        `/api/messages/${encodeURIComponent(id)}/resolve`,
-        req ?? {},
-      );
-    },
-
     approveMessage(id: string): Promise<ApproveMessageResponse> {
       return http.post<ApproveMessageResponse>(`/api/messages/${encodeURIComponent(id)}/approve`);
     },
@@ -77,8 +57,20 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
       return http.post<Message>(`/api/messages/${encodeURIComponent(id)}/reject`, req);
     },
 
-    cancelMessage(id: string, req?: CancelMessageRequest): Promise<Message> {
-      return http.post<Message>(`/api/messages/${encodeURIComponent(id)}/cancel`, req ?? {});
+    closeThread(rootId: string): Promise<ThreadStateResponse> {
+      return http.post<ThreadStateResponse>(`/api/threads/${encodeURIComponent(rootId)}/close`);
+    },
+
+    reopenThread(rootId: string): Promise<ThreadStateResponse> {
+      return http.post<ThreadStateResponse>(`/api/threads/${encodeURIComponent(rootId)}/reopen`);
+    },
+
+    deleteThread(rootId: string): Promise<DeleteResponse> {
+      return http.del<DeleteResponse>(`/api/threads/${encodeURIComponent(rootId)}`);
+    },
+
+    deleteMessage(id: string): Promise<DeleteResponse> {
+      return http.del<DeleteResponse>(`/api/messages/${encodeURIComponent(id)}`);
     },
 
     listSessions(): Promise<SessionListResponse> {

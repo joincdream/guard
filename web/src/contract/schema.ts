@@ -62,15 +62,9 @@ export interface MessageResolution {
   resolved_at: string;
 }
 
-export type MessageStatus =
-  | 'pending_approval'
-  | 'queued'
-  | 'delivered'
-  | 'in_progress'
-  | 'waiting_response'
-  | 'resolved'
-  | 'rejected'
-  | 'cancelled';
+export type MessageStatus = 'pending_approval' | 'sent' | 'rejected';
+
+export type ThreadStatus = 'open' | 'closed';
 
 export type MessageType = 'task' | 'verify' | 'fix' | 'review';
 
@@ -101,11 +95,12 @@ export interface OverviewResponse {
   active_sessions: number;
   blocked_sessions: number;
   pending_approval_count: number;
-  active_threads_count: number;
+  active_threads_count: number; // Count of open threads in v3
+  closed_threads_count: number; // Count of closed threads in v3
   status_counts: Record<string, number>;
 }
 
-export type ThreadBoxFilter = 'all' | 'pending_approval' | 'active';
+export type ThreadBoxFilter = 'open' | 'pending_approval' | 'closed';
 
 export interface ThreadFilter {
   box?: ThreadBoxFilter;
@@ -116,12 +111,16 @@ export interface ThreadFilter {
 export interface ThreadSummary {
   root_id: string;
   subject: string;
+  thread_status: ThreadStatus;
+  closed_by?: string;
+  closed_at?: string;
   latest_message_id: string;
   latest_type: string;
   latest_status: string;
   latest_from: NodeRef;
   latest_to: NodeRef;
   has_pending_approval: boolean;
+  /** @deprecated Always false in v3 Fire-and-Forget model */
   has_waiting_response: boolean;
   message_count: number;
   updated_at: string;
@@ -140,6 +139,9 @@ export interface GitDiffStat {
 export interface ThreadDetailResponse {
   root_id: string;
   subject: string;
+  thread_status: ThreadStatus;
+  closed_by?: string;
+  closed_at?: string;
   board_path: string;
   board_markdown: string;
   git_diff_stat: GitDiffStat;
@@ -147,7 +149,21 @@ export interface ThreadDetailResponse {
   messages: Message[];
 }
 
+export interface ThreadStateResponse {
+  root_id: string;
+  status: ThreadStatus;
+  closed_by?: string;
+  closed_at?: string;
+  updated_at: string;
+}
+
+export interface DeleteResponse {
+  deleted_id: string;
+  root_id?: string;
+}
+
 export interface SendMessageRequest {
+  thread_id?: string;
   parent_id?: string;
   type: string;
   from: NodeRef;

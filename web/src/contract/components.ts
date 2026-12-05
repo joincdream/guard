@@ -73,8 +73,10 @@ export interface ThreadDetailPaneEmits {
   navigate: [rootId: string];
   approve: [id: string];
   reject: [message: Message];
-  cancel: [message: Message];
-  resolve: [message: Message];
+  closeThread: [rootId: string];
+  reopenThread: [rootId: string];
+  deleteThread: [rootId: string];
+  deleteMessage: [message: Message];
   openFile: [path: string];
 }
 

@@ -1,8 +1,10 @@
 package e2e_test
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,8 +15,6 @@ import (
 
 // TC-SCOPE-01 ~ TC-SCOPE-07: 조건부 Scope Lock 매트릭스 전수 검증
 func TestHandoffScope01To07_Matrix(t *testing.T) {
-	initialScope := []string{"existing/keep.go"}
-
 	cases := []struct {
 		id              string
 		handoffType     handoff.HandoffType
@@ -53,7 +53,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			sessionMode:     "TEST",
 			toMode:          handoff.ModeTest,
 			wantScopeLocked: false,
-			wantScopePaths:  initialScope,
+			wantScopePaths:  nil,
 			wantHeader:      "작업 대상",
 			forbidSubstrs:   []string{"Scope Locked"},
 		},
@@ -64,7 +64,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			sessionMode:     "PLAN",
 			toMode:          handoff.ModePlan,
 			wantScopeLocked: false,
-			wantScopePaths:  initialScope,
+			wantScopePaths:  nil,
 			wantHeader:      "작업 대상",
 			forbidSubstrs:   []string{"Scope Locked"},
 		},
@@ -75,7 +75,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			sessionMode:     "DEV",
 			toMode:          handoff.ModeDev,
 			wantScopeLocked: false,
-			wantScopePaths:  initialScope,
+			wantScopePaths:  nil,
 			wantHeader:      "",
 			forbidSubstrs:   []string{"작업 대상", "Scope Locked"},
 		},
@@ -86,7 +86,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			sessionMode:     "TEST",
 			toMode:          handoff.ModeTest,
 			wantScopeLocked: false,
-			wantScopePaths:  initialScope,
+			wantScopePaths:  nil,
 			wantHeader:      "작업 대상",
 			forbidSubstrs:   []string{"Scope Locked"},
 		},
@@ -97,7 +97,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			sessionMode:     "PLAN",
 			toMode:          handoff.ModePlan,
 			wantScopeLocked: false,
-			wantScopePaths:  initialScope,
+			wantScopePaths:  nil,
 			wantHeader:      "작업 대상",
 			forbidSubstrs:   []string{"Scope Locked"},
 		},
@@ -105,22 +105,36 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
-			handoffMgr, _, sessionDir := newIsolatedHandoffManager(t)
-			sessMgr := session.NewManager(sessionDir)
+			sessDir := t.TempDir()
+			sessMgr := session.NewManager(sessDir)
 			ws := t.TempDir()
+
+			store, err := handoff.NewSQLiteStore(filepath.Join(ws, ".guard", "state.db"))
+			if err != nil {
+				t.Fatalf("NewSQLiteStore: %v", err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			board, err := handoff.NewMarkdownBoardWriter(filepath.Join(ws, ".guard", "board"))
+			if err != nil {
+				t.Fatalf("NewMarkdownBoardWriter: %v", err)
+			}
+			coord, err := handoff.NewCoordinator(store, board, sessMgr, ws, []string{"plan", "dev", "test", "all"}, handoff.TrustPolicy{})
+			if err != nil {
+				t.Fatalf("NewCoordinator: %v", err)
+			}
 
 			sessID := "sess-scope-" + tc.toMode
 			if err := sessMgr.Create(&session.Session{
-				ID:                sessID,
-				Mode:              tc.sessionMode,
-				PID:               os.Getpid(),
-				Workspace:         ws,
-				AllowedWritePaths: append([]string(nil), initialScope...),
+				ID:        sessID,
+				Mode:      tc.sessionMode,
+				PID:       os.Getpid(),
+				Workspace: ws,
 			}); err != nil {
 				t.Fatalf("Create session failed: %v", err)
 			}
 
-			item, err := handoffMgr.Enqueue(handoff.HandoffItem{
+			ctx := context.Background()
+			item, err := coord.Send(ctx, handoff.SendRequest{
 				Type:    tc.handoffType,
 				From:    handoff.HandoffNode{Mode: handoff.ModePlan},
 				To:      handoff.HandoffNode{Mode: tc.toMode},
@@ -128,7 +142,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 				Targets: tc.targets,
 			})
 			if err != nil {
-				t.Fatalf("Enqueue failed: %v", err)
+				t.Fatalf("Send failed: %v", err)
 			}
 
 			// ShouldApplyScopeLock 직접 검증
@@ -136,13 +150,13 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 				t.Errorf("ShouldApplyScopeLock(mode=%s): want %v, got %v", tc.sessionMode, tc.wantScopeLocked, got)
 			}
 
-			// ApproveAndRoute 실행
-			res, err := handoff.ApproveAndRoute(handoffMgr, sessMgr, ws, item.ID)
+			// v3 Coordinator.Approve 실행
+			res, err := coord.Approve(ctx, item.ID, "human")
 			if err != nil {
-				t.Fatalf("ApproveAndRoute failed: %v", err)
+				t.Fatalf("Approve failed: %v", err)
 			}
-			if res.Buffered {
-				t.Fatalf("expected active session delivery (Buffered=false), got Buffered=true")
+			if res.Item.Status != handoff.StatusSent {
+				t.Fatalf("expected StatusSent, got %q", res.Item.Status)
 			}
 			if res.SessionID != sessID {
 				t.Fatalf("expected SessionID=%q, got %q", sessID, res.SessionID)
@@ -156,7 +170,11 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			if err != nil {
 				t.Fatalf("sessMgr.Get failed: %v", err)
 			}
-			if !reflect.DeepEqual(sess.AllowedWritePaths, tc.wantScopePaths) {
+			if len(tc.wantScopePaths) == 0 {
+				if len(sess.AllowedWritePaths) != 0 {
+					t.Fatalf("Session.AllowedWritePaths: want empty, got %v", sess.AllowedWritePaths)
+				}
+			} else if !reflect.DeepEqual(sess.AllowedWritePaths, tc.wantScopePaths) {
 				t.Fatalf("Session.AllowedWritePaths: want %v, got %v", tc.wantScopePaths, sess.AllowedWritePaths)
 			}
 

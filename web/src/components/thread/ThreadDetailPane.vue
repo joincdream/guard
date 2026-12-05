@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-vue-next';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Trash2,
+} from 'lucide-vue-next';
 import type {
   ThreadDetailPaneEmits,
   ThreadDetailPaneProps,
 } from '../../contract/components';
+import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 import BoardViewer from './BoardViewer.vue';
@@ -25,6 +33,11 @@ watch(
   },
 );
 
+const isThreadClosed = computed(() => props.thread?.thread_status === 'closed');
+const isThreadActionPending = computed(
+  () => props.thread !== null && props.actionPendingId === props.thread.root_id,
+);
+
 const violationEntries = computed(() => {
   if (!props.thread) {
     return [];
@@ -35,17 +48,51 @@ const violationEntries = computed(() => {
 
 <template>
   <div class="flex flex-col">
-    <div class="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2.5">
-      <button
-        type="button"
-        class="flex items-center gap-1.5 rounded-control px-2.5 py-1 text-body font-medium text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
-        @click="emit('back')"
-      >
-        <ArrowLeft class="h-4 w-4" />
-        <span>{{ backLabel ?? '목록으로' }}</span>
-      </button>
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2.5">
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="flex items-center gap-1.5 rounded-control px-2.5 py-1 text-body font-medium text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
+          @click="emit('back')"
+        >
+          <ArrowLeft class="h-4 w-4" />
+          <span>{{ backLabel ?? '목록으로' }}</span>
+        </button>
+        <StatusBadge
+          v-if="thread"
+          :label="isThreadClosed ? 'closed' : 'open'"
+        />
+      </div>
 
-      <div class="flex items-center gap-1">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <template v-if="thread">
+          <ActionButton
+            v-if="isThreadClosed"
+            variant="ghost"
+            :loading="isThreadActionPending"
+            @click="emit('reopenThread', thread.root_id)"
+          >
+            <RotateCcw class="h-3.5 w-3.5" />
+            <span>다시 열기</span>
+          </ActionButton>
+          <ActionButton
+            v-else
+            variant="primary"
+            :loading="isThreadActionPending"
+            @click="emit('closeThread', thread.root_id)"
+          >
+            <CheckCircle2 class="h-3.5 w-3.5" />
+            <span>스레드 닫기</span>
+          </ActionButton>
+          <ActionButton
+            variant="danger"
+            :disabled="isThreadActionPending"
+            @click="emit('deleteThread', thread.root_id)"
+          >
+            <Trash2 class="h-3.5 w-3.5" />
+            <span>삭제</span>
+          </ActionButton>
+        </template>
         <button
           type="button"
           class="flex items-center gap-1 rounded-control border border-border-subtle px-2.5 py-1 text-meta font-medium transition-colors"
@@ -174,8 +221,7 @@ const violationEntries = computed(() => {
           :action-pending-id="actionPendingId"
           @approve="emit('approve', $event)"
           @reject="emit('reject', $event)"
-          @cancel="emit('cancel', $event)"
-          @resolve="emit('resolve', $event)"
+          @delete-message="emit('deleteMessage', $event)"
           @open-file="emit('openFile', $event)"
         />
       </div>

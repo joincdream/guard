@@ -2,19 +2,18 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApiErrorShape } from '../contract/api';
 import type {
   ApproveMessageResponse,
-  AskMessageResponse,
+  DeleteResponse,
   ErrorCode,
   ErrorResponse,
   FileContentResponse,
   Message,
   OverviewResponse,
-  ReplyMessageResponse,
   ResetViolationsResponse,
-  ResolveMessageResponse,
   SessionListResponse,
   SessionPolicyResponse,
   ThreadDetailResponse,
   ThreadListResponse,
+  ThreadStateResponse,
 } from '../contract/schema';
 import { createGuardApi } from './guardApi';
 
@@ -49,7 +48,8 @@ describe('createGuardApi (REST Transport)', () => {
       blocked_sessions: 1,
       pending_approval_count: 3,
       active_threads_count: 4,
-      status_counts: { pending_approval: 3 },
+      closed_threads_count: 2,
+      status_counts: { pending_approval: 3, sent: 4 },
     };
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(overview));
     const api = createGuardApi({ fetchImpl: fetchMock });
@@ -84,6 +84,7 @@ describe('createGuardApi (REST Transport)', () => {
     const detail: ThreadDetailResponse = {
       root_id: 'hnd-20261202-001',
       subject: 'Test Thread',
+      thread_status: 'open',
       board_path: '.guard/board/hnd-20261202-001.md',
       board_markdown: '# Board',
       git_diff_stat: { available: false },
@@ -98,51 +99,66 @@ describe('createGuardApi (REST Transport)', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/threads/hnd-20261202-001');
   });
 
-  it('TC-FE-API-04: all 6 mutating message endpoints use POST with JSON payloads', async () => {
+  it('TC-FE-API-04: v3 mutating message and thread endpoints use POST/DELETE with JSON payloads', async () => {
     const msg = makeMessage();
-    const askResp: AskMessageResponse = { parent: msg, child: makeMessage({ id: 'hnd-child', parent_id: msg.id }) };
-    const replyResp: ReplyMessageResponse = { resolved: makeMessage({ status: 'resolved' }) };
-    const approveResp: ApproveMessageResponse = { message: makeMessage({ status: 'delivered' }), scope_locked: true, buffered: false };
+    const approveResp: ApproveMessageResponse = {
+      message: makeMessage({ status: 'sent' }),
+      scope_locked: true,
+      buffered: false,
+    };
+    const closedState: ThreadStateResponse = {
+      root_id: 'hnd-001',
+      status: 'closed',
+      closed_by: 'human',
+      closed_at: '2026-12-05T00:00:00Z',
+      updated_at: '2026-12-05T00:00:00Z',
+    };
+    const openState: ThreadStateResponse = {
+      root_id: 'hnd-001',
+      status: 'open',
+      updated_at: '2026-12-05T00:01:00Z',
+    };
+    const delThreadResp: DeleteResponse = { deleted_id: 'hnd-001', root_id: 'hnd-001' };
+    const delMsgResp: DeleteResponse = { deleted_id: 'msg-1', root_id: 'hnd-001' };
 
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse(msg, 201))
-      .mockResolvedValueOnce(jsonResponse(askResp, 201))
-      .mockResolvedValueOnce(jsonResponse(replyResp, 200))
       .mockResolvedValueOnce(jsonResponse(approveResp, 200))
       .mockResolvedValueOnce(jsonResponse(makeMessage({ status: 'rejected' }), 200))
-      .mockResolvedValueOnce(jsonResponse(makeMessage({ status: 'cancelled' }), 200));
+      .mockResolvedValueOnce(jsonResponse(closedState, 200))
+      .mockResolvedValueOnce(jsonResponse(openState, 200))
+      .mockResolvedValueOnce(jsonResponse(delThreadResp, 200))
+      .mockResolvedValueOnce(jsonResponse(delMsgResp, 200));
 
     const api = createGuardApi({ fetchImpl: fetchMock });
 
     await expect(
       api.sendMessage({ type: 'task', from: { mode: 'plan' }, to: { mode: 'dev' }, summary: 'do work' }),
     ).resolves.toEqual(msg);
-    await expect(
-      api.askMessage('hnd-001', { from: { mode: 'dev' }, to: { mode: 'plan' }, summary: 'question?' }),
-    ).resolves.toEqual(askResp);
-    await expect(
-      api.replyMessage('hnd-001', { outcome: 'completed', summary: 'done' }),
-    ).resolves.toEqual(replyResp);
     await expect(api.approveMessage('hnd-001')).resolves.toEqual(approveResp);
     await expect(api.rejectMessage('hnd-001', { reason: 'bad scope' })).resolves.toMatchObject({ status: 'rejected' });
-    await expect(api.cancelMessage('hnd-001', { reason: 'no longer needed' })).resolves.toMatchObject({ status: 'cancelled' });
+    await expect(api.closeThread('hnd-001')).resolves.toEqual(closedState);
+    await expect(api.reopenThread('hnd-001')).resolves.toEqual(openState);
+    await expect(api.deleteThread('hnd-001')).resolves.toEqual(delThreadResp);
+    await expect(api.deleteMessage('msg-1')).resolves.toEqual(delMsgResp);
 
-    const expectedPaths = [
-      '/api/messages',
-      '/api/messages/hnd-001/ask',
-      '/api/messages/hnd-001/reply',
-      '/api/messages/hnd-001/approve',
-      '/api/messages/hnd-001/reject',
-      '/api/messages/hnd-001/cancel',
+    const expected: Array<{ path: string; method: string }> = [
+      { path: '/api/messages', method: 'POST' },
+      { path: '/api/messages/hnd-001/approve', method: 'POST' },
+      { path: '/api/messages/hnd-001/reject', method: 'POST' },
+      { path: '/api/threads/hnd-001/close', method: 'POST' },
+      { path: '/api/threads/hnd-001/reopen', method: 'POST' },
+      { path: '/api/threads/hnd-001', method: 'DELETE' },
+      { path: '/api/messages/msg-1', method: 'DELETE' },
     ];
-    expectedPaths.forEach((path, idx) => {
+    expected.forEach((exp, idx) => {
       const [url, init] = fetchMock.mock.calls[idx] ?? [];
-      expect(String(url)).toBe(path);
-      expect(init?.method).toBe('POST');
+      expect(String(url)).toBe(exp.path);
+      expect(init?.method).toBe(exp.method);
     });
 
-    const rejectBody = JSON.parse(String(fetchMock.mock.calls[4]?.[1]?.body ?? '{}')) as { reason?: string };
+    const rejectBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body ?? '{}')) as { reason?: string };
     expect(rejectBody.reason).toBe('bad scope');
   });
 
@@ -227,40 +243,29 @@ describe('createGuardApi (REST Transport)', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('http://127.0.0.1:18787/api/sessions');
   });
 
-  it('TC-FE-API-08: resolveMessage sends POST /api/messages/{id}/resolve with optional payload and maps 409', async () => {
-    const resolveResp: ResolveMessageResponse = {
-      resolved: makeMessage({
-        status: 'resolved',
-        resolution: { outcome: 'completed', summary: '', resolved_at: '2026-12-04T00:00:00Z' },
-      }),
-    };
-    const conflictErr: ErrorResponse = {
-      error: { code: 'INVALID_TRANSITION', message: 'cannot resolve waiting_response' },
+  it('TC-FE-API-08: listThreads supports all 3 v3 mailbox filters and maps 404 on thread actions', async () => {
+    const notFoundErr: ErrorResponse = {
+      error: { code: 'NOT_FOUND', message: 'thread not found' },
     };
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse(resolveResp, 200))
-      .mockResolvedValueOnce(jsonResponse(resolveResp, 200))
-      .mockResolvedValueOnce(jsonResponse(conflictErr, 409));
+      .mockResolvedValueOnce(jsonResponse({ threads: [] }, 200))
+      .mockResolvedValueOnce(jsonResponse({ threads: [] }, 200))
+      .mockResolvedValueOnce(jsonResponse({ threads: [] }, 200))
+      .mockResolvedValueOnce(jsonResponse(notFoundErr, 404));
 
     const api = createGuardApi({ fetchImpl: fetchMock });
 
-    await expect(api.resolveMessage('hnd-001')).resolves.toEqual(resolveResp);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/messages/hnd-001/resolve');
-    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    for (const box of ['open', 'pending_approval', 'closed'] as const) {
+      await api.listThreads({ box });
+    }
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://127.0.0.1').searchParams.get('box')).toBe('open');
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://127.0.0.1').searchParams.get('box')).toBe('pending_approval');
+    expect(new URL(String(fetchMock.mock.calls[2]?.[0]), 'http://127.0.0.1').searchParams.get('box')).toBe('closed');
 
-    await expect(
-      api.resolveMessage('hnd-001', { outcome: 'completed', summary: '수동 완료' }),
-    ).resolves.toEqual(resolveResp);
-    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}')) as {
-      outcome?: string;
-      summary?: string;
-    };
-    expect(secondBody).toEqual({ outcome: 'completed', summary: '수동 완료' });
-
-    await expect(api.resolveMessage('hnd-001')).rejects.toMatchObject({
-      status: 409,
-      code: 'INVALID_TRANSITION',
+    await expect(api.closeThread('hnd-missing')).rejects.toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
     });
   });
 });

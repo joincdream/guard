@@ -4,20 +4,14 @@
 import type {
   ApproveMessageResponse,
   ApprovalRequiredEventData,
-  AskMessageRequest,
-  AskMessageResponse,
-  CancelMessageRequest,
+  DeleteResponse,
   ErrorCode,
   FileContentResponse,
   HandoffsUpdatedEventData,
   Message,
   OverviewResponse,
   RejectMessageRequest,
-  ReplyMessageRequest,
-  ReplyMessageResponse,
   ResetViolationsResponse,
-  ResolveMessageRequest,
-  ResolveMessageResponse,
   SendMessageRequest,
   SessionListResponse,
   SessionPolicyResponse,
@@ -26,6 +20,7 @@ import type {
   ThreadDetailResponse,
   ThreadFilter,
   ThreadListResponse,
+  ThreadStateResponse,
 } from './schema';
 
 export interface ApiErrorShape {
@@ -39,12 +34,12 @@ export interface ApiClient {
   listThreads(filter?: ThreadFilter): Promise<ThreadListResponse>;
   getThread(rootId: string): Promise<ThreadDetailResponse>;
   sendMessage(req: SendMessageRequest): Promise<Message>;
-  askMessage(id: string, req: AskMessageRequest): Promise<AskMessageResponse>;
-  replyMessage(id: string, req: ReplyMessageRequest): Promise<ReplyMessageResponse>;
-  resolveMessage(id: string, req?: ResolveMessageRequest): Promise<ResolveMessageResponse>;
   approveMessage(id: string): Promise<ApproveMessageResponse>;
   rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
-  cancelMessage(id: string, req?: CancelMessageRequest): Promise<Message>;
+  closeThread(rootId: string): Promise<ThreadStateResponse>;
+  reopenThread(rootId: string): Promise<ThreadStateResponse>;
+  deleteThread(rootId: string): Promise<DeleteResponse>;
+  deleteMessage(id: string): Promise<DeleteResponse>;
   listSessions(): Promise<SessionListResponse>;
   getSessionPolicy(id: string): Promise<SessionPolicyResponse>;
   resetViolations(id: string): Promise<ResetViolationsResponse>;

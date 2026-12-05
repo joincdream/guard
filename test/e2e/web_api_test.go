@@ -230,8 +230,8 @@ func TestWebAPI_E2E_FullFlowAndGracefulSIGTERM(t *testing.T) {
 		t.Fatalf("POST approve: expected 200, got %d body=%s", apprResp.StatusCode, string(b))
 	}
 	appr := decodeStrictE2E[schema.ApproveMessageResponse](t, apprResp.Body)
-	if appr.Message.Status != string(handoff.StatusDelivered) {
-		t.Errorf("expected delivered after approve, got %+v", appr)
+	if appr.Message.Status != string(handoff.StatusSent) {
+		t.Errorf("expected sent after approve, got %+v", appr)
 	}
 	if !appr.ScopeLocked {
 		t.Errorf("expected ScopeLocked=true after approving task with targets, got %+v", appr)
@@ -279,6 +279,49 @@ func TestWebAPI_E2E_FullFlowAndGracefulSIGTERM(t *testing.T) {
 		t.Errorf("expected Scope Lock path in dev-e2e session AllowedWritePaths, got %+v", sessList.Sessions)
 	}
 
+	// E2E-01: Close thread -> Scope Lock 해제 확인 -> Reopen -> Scope Lock 복원 확인 -> Delete
+	closeResp, err := http.Post(baseURL+"/api/threads/"+sent.RootID+"/close", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST close: %v", err)
+	}
+	_ = closeResp.Body.Close()
+	if closeResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST close expected 200, got %d", closeResp.StatusCode)
+	}
+	sessAfterClose, err := mgr.Get("dev-e2e")
+	if err != nil {
+		t.Fatalf("mgr.Get after close: %v", err)
+	}
+	if len(sessAfterClose.AllowedWritePaths) != 0 {
+		t.Errorf("E2E-01 expected Scope Lock cleared on close, got %v", sessAfterClose.AllowedWritePaths)
+	}
+
+	reopenResp, err := http.Post(baseURL+"/api/threads/"+sent.RootID+"/reopen", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST reopen: %v", err)
+	}
+	_ = reopenResp.Body.Close()
+	if reopenResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST reopen expected 200, got %d", reopenResp.StatusCode)
+	}
+	sessAfterReopen, err := mgr.Get("dev-e2e")
+	if err != nil {
+		t.Fatalf("mgr.Get after reopen: %v", err)
+	}
+	if len(sessAfterReopen.AllowedWritePaths) != 1 || sessAfterReopen.AllowedWritePaths[0] != "internal/adapters/web/internal/api/**" {
+		t.Errorf("E2E-01 expected Scope Lock restored on reopen, got %v", sessAfterReopen.AllowedWritePaths)
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, baseURL+"/api/threads/"+sent.RootID, nil)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatalf("DELETE thread: %v", err)
+	}
+	_ = delResp.Body.Close()
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE thread expected 200, got %d", delResp.StatusCode)
+	}
+
 	// 4. Send SIGTERM and verify clean exit (exit code 0 within 5s)
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("send SIGTERM: %v", err)
@@ -295,5 +338,103 @@ func TestWebAPI_E2E_FullFlowAndGracefulSIGTERM(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Fatalf("guard-web did not exit within 5s after SIGTERM (possible active SSE shutdown hang)")
+	}
+}
+
+// E2E-03: guard-web 심볼릭 링크 워크스페이스 경로 정규화(EvalSymlinks) 회귀 검증
+func TestWebAPI_E2E_SymlinkWorkspaceNormalization(t *testing.T) {
+	binPath := buildGuardWebBinary(t)
+
+	base := t.TempDir()
+	realWS := filepath.Join(base, "real-ws")
+	if err := os.MkdirAll(realWS, 0o755); err != nil {
+		t.Fatalf("mkdir realWS: %v", err)
+	}
+	evalRealWS, err := filepath.EvalSymlinks(realWS)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(realWS): %v", err)
+	}
+	linkWS := filepath.Join(base, "link-ws")
+	if err := os.Symlink(realWS, linkWS); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	homeDir := t.TempDir()
+	sessDir := filepath.Join(homeDir, ".guard", "sessions")
+	mgr := session.NewManager(sessDir)
+	if err := mgr.Create(&session.Session{
+		ID:        "dev-sym",
+		Mode:      "DEV",
+		PID:       os.Getpid(),
+		Workspace: evalRealWS,
+	}); err != nil {
+		t.Fatalf("create symlink test session: %v", err)
+	}
+
+	cmd := exec.Command(binPath, "--addr", "127.0.0.1:0", "--no-open")
+	cmd.Dir = linkWS
+	cmd.Env = append(os.Environ(), "HOME="+homeDir)
+
+	pr, pw := io.Pipe()
+	cmd.Stdout = pw
+	cmd.Stderr = pw
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start guard-web: %v", err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = pw.Close()
+	})
+
+	addrRe := regexp.MustCompile(`127\.0\.0\.1:([1-9][0-9]*)`)
+	addrCh := make(chan string, 1)
+	go func() {
+		scanner := bufio.NewScanner(pr)
+		for scanner.Scan() {
+			if m := addrRe.FindStringSubmatch(scanner.Text()); len(m) == 2 {
+				select {
+				case addrCh <- "http://127.0.0.1:" + m[1]:
+				default:
+				}
+			}
+		}
+	}()
+
+	var baseURL string
+	select {
+	case baseURL = <-addrCh:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for guard-web on symlink workspace")
+	}
+
+	sendBody, _ := json.Marshal(schema.SendMessageRequest{
+		Type:    "task",
+		From:    schema.NodeRef{Mode: "plan"},
+		To:      schema.NodeRef{Mode: "dev"},
+		Summary: "symlink workspace match",
+		Targets: []string{"pkg/sym.go"},
+	})
+	resp, err := http.Post(baseURL+"/api/messages", "application/json", bytes.NewReader(sendBody))
+	if err != nil {
+		t.Fatalf("POST /api/messages: %v", err)
+	}
+	sent := decodeStrictE2E[schema.Message](t, resp.Body)
+	_ = resp.Body.Close()
+
+	apprResp, err := http.Post(baseURL+"/api/messages/"+sent.ID+"/approve", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST approve: %v", err)
+	}
+	appr := decodeStrictE2E[schema.ApproveMessageResponse](t, apprResp.Body)
+	_ = apprResp.Body.Close()
+
+	if appr.Message.Status != string(handoff.StatusSent) || !appr.ScopeLocked || appr.SessionID != "dev-sym" {
+		t.Fatalf("E2E-03 symlink workspace failed to match active session: %+v", appr)
+	}
+	inboxPath := filepath.Join(sessDir, "dev-sym.inbox")
+	if _, err := os.Stat(inboxPath); err != nil {
+		t.Errorf("E2E-03 expected .inbox file pushed at %s: %v", inboxPath, err)
 	}
 }

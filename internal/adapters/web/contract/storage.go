@@ -20,12 +20,14 @@ type HandoffRepo interface {
 	List(ctx context.Context, rootID string) ([]schema.Message, error)
 	Get(ctx context.Context, id string) (*schema.Message, error)
 	Send(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
-	Ask(ctx context.Context, parentID string, req schema.AskMessageRequest, actor string) (schema.AskMessageResponse, error)
-	Reply(ctx context.Context, id string, req schema.ReplyMessageRequest, actor string) (schema.ReplyMessageResponse, error)
-	Resolve(ctx context.Context, id string, req schema.ResolveMessageRequest, actor string) (schema.ResolveMessageResponse, error)
 	Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
 	Reject(ctx context.Context, id, reason, actor string) (schema.Message, error)
-	Cancel(ctx context.Context, id, reason, actor string) (schema.Message, error)
+	ListThreadStates(ctx context.Context) (map[string]schema.ThreadStateResponse, error)
+	GetThreadState(ctx context.Context, rootID string) (*schema.ThreadStateResponse, error)
+	CloseThread(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)
+	ReopenThread(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)
+	DeleteThread(ctx context.Context, rootID string) error
+	DeleteMessage(ctx context.Context, id string) (deletedRootID string, err error)
 }
 
 // SessionRepo abstracts active session queries and violation counter resets.

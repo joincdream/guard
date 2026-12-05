@@ -297,39 +297,106 @@ func TestHandoffRepo_ApproveAndDuplicateConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Approve failed: %v", err)
 	}
-	if appr.Message.Status != string(handoff.StatusDelivered) && appr.Message.Status != string(handoff.StatusQueued) {
-		t.Errorf("expected delivered or queued after Approve, got %q", appr.Message.Status)
+	if appr.Message.Status != string(handoff.StatusSent) {
+		t.Errorf("expected sent after Approve, got %q", appr.Message.Status)
 	}
 	if _, err := repo.Approve(ctx, msg.ID, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
 		t.Errorf("expected contract.ErrInvalidTransition on duplicate Approve, got %v", err)
 	}
 }
 
-func TestHandoffRepo_RejectAndCancel(t *testing.T) {
-	_, _, coord := newIsolatedHandoffEnv(t)
+func TestHandoffRepo_RejectAndThreadLifecycle(t *testing.T) {
+	ws, mgr, coord := newIsolatedHandoffEnv(t)
+	seedStorageSessions(t, ws, mgr)
 	repo := storage.NewHandoffRepo(coord)
 	ctx := context.Background()
 
-	msg2, err := repo.Send(ctx, schema.SendMessageRequest{
+	msgRej, err := repo.Send(ctx, schema.SendMessageRequest{
 		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "to be rejected",
 	}, "human")
 	if err != nil {
-		t.Fatalf("Send msg2 failed: %v", err)
+		t.Fatalf("Send msgRej failed: %v", err)
 	}
-	rej, err := repo.Reject(ctx, msg2.ID, "out of scope", "human")
+	rej, err := repo.Reject(ctx, msgRej.ID, "out of scope", "human")
 	if err != nil || rej.Status != string(handoff.StatusRejected) {
 		t.Fatalf("Reject failed: rej=%+v err=%v", rej, err)
 	}
 
-	msg3, err := repo.Send(ctx, schema.SendMessageRequest{
-		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "to be cancelled",
+	msg1, msg2 := seedTwoMessageThread(t, repo)
+	verifyThreadCloseReopen(t, repo, msg1.RootID)
+	verifyThreadAndMessageDeletes(t, repo, msg1, msg2, msgRej.RootID)
+}
+
+func seedTwoMessageThread(t *testing.T, repo contract.HandoffRepo) (schema.Message, schema.Message) {
+	t.Helper()
+	ctx := context.Background()
+	msg1, err := repo.Send(ctx, schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
+		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "thread root",
 	}, "human")
 	if err != nil {
-		t.Fatalf("Send msg3 failed: %v", err)
+		t.Fatalf("Send msg1 failed: %v", err)
 	}
-	can, err := repo.Cancel(ctx, msg3.ID, "no longer needed", "human")
-	if err != nil || can.Status != string(handoff.StatusCancelled) {
-		t.Fatalf("Cancel failed: can=%+v err=%v", can, err)
+	msg2, err := repo.Send(ctx, schema.SendMessageRequest{
+		ThreadID: msg1.RootID, Type: "verify",
+		From: schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
+		To:   schema.NodeRef{Mode: "test"}, Summary: "second message",
+	}, "human")
+	if err != nil {
+		t.Fatalf("Send msg2 failed: %v", err)
+	}
+	return msg1, msg2
+}
+
+func verifyThreadCloseReopen(t *testing.T, repo contract.HandoffRepo, rootID string) {
+	t.Helper()
+	ctx := context.Background()
+	closed, err := repo.CloseThread(ctx, rootID, "human")
+	if err != nil || closed.Status != "closed" {
+		t.Fatalf("BE-ST-01 CloseThread failed: state=%+v err=%v", closed, err)
+	}
+	states, err := repo.ListThreadStates(ctx)
+	if err != nil {
+		t.Fatalf("BE-ST-03 ListThreadStates failed: %v", err)
+	}
+	if st, ok := states[rootID]; !ok || st.Status != "closed" {
+		t.Errorf("BE-ST-03 ListThreadStates mismatch for %s: %+v", rootID, st)
+	}
+	gotState, err := repo.GetThreadState(ctx, rootID)
+	if err != nil || gotState.Status != "closed" {
+		t.Errorf("BE-ST-03 GetThreadState mismatch: %+v err=%v", gotState, err)
+	}
+	reopened, err := repo.ReopenThread(ctx, rootID, "human")
+	if err != nil || reopened.Status != "open" {
+		t.Fatalf("BE-ST-01 ReopenThread failed: state=%+v err=%v", reopened, err)
+	}
+}
+
+func verifyThreadAndMessageDeletes(t *testing.T, repo contract.HandoffRepo, msg1, msg2 schema.Message, rejRootID string) {
+	t.Helper()
+	ctx := context.Background()
+	delRoot1, err := repo.DeleteMessage(ctx, msg2.ID)
+	if err != nil || delRoot1 != msg1.RootID {
+		t.Fatalf("BE-ST-02 DeleteMessage(msg2) want root=%q, got %q (err=%v)", msg1.RootID, delRoot1, err)
+	}
+	if _, err := repo.GetThreadState(ctx, msg1.RootID); err != nil {
+		t.Errorf("BE-ST-02 thread should still exist while msg1 remains: %v", err)
+	}
+	delRoot2, err := repo.DeleteMessage(ctx, msg1.ID)
+	if err != nil || delRoot2 != msg1.RootID {
+		t.Fatalf("BE-ST-02 DeleteMessage(last msg1) want root=%q, got %q (err=%v)", msg1.RootID, delRoot2, err)
+	}
+	if _, err := repo.GetThreadState(ctx, msg1.RootID); !errors.Is(err, contract.ErrNotFound) {
+		t.Errorf("BE-ST-02 thread should be removed after last message delete, got err=%v", err)
+	}
+	if err := repo.DeleteThread(ctx, rejRootID); err != nil {
+		t.Fatalf("BE-ST-02 DeleteThread failed: %v", err)
+	}
+	if err := repo.DeleteThread(ctx, "hnd-20261205-deadbeef"); !errors.Is(err, contract.ErrNotFound) {
+		t.Errorf("BE-ST-02 DeleteThread missing: want ErrNotFound, got %v", err)
+	}
+	if _, err := repo.DeleteMessage(ctx, "hnd-20261205-deadbeef"); !errors.Is(err, contract.ErrNotFound) {
+		t.Errorf("BE-ST-02 DeleteMessage missing: want ErrNotFound, got %v", err)
 	}
 }
 
@@ -342,104 +409,6 @@ func seedStorageSessions(t *testing.T, ws string, mgr *session.Manager) {
 		if err := mgr.Create(s); err != nil {
 			t.Fatalf("create %s: %v", s.ID, err)
 		}
-	}
-}
-
-func TestHandoffRepo_Resolve_DeliveredAndConflicts(t *testing.T) {
-	ws, mgr, coord := newIsolatedHandoffEnv(t)
-	seedStorageSessions(t, ws, mgr)
-
-	repo := storage.NewHandoffRepo(coord)
-	ctx := context.Background()
-
-	msg1, err := repo.Send(ctx, schema.SendMessageRequest{
-		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
-		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "resolve delivered",
-	}, "human")
-	if err != nil {
-		t.Fatalf("Send msg1 failed: %v", err)
-	}
-	if _, err := repo.Resolve(ctx, msg1.ID, schema.ResolveMessageRequest{}, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
-		t.Errorf("pending_approval Resolve: expected ErrInvalidTransition, got %v", err)
-	}
-
-	if _, err := repo.Approve(ctx, msg1.ID, "human"); err != nil {
-		t.Fatalf("Approve msg1 failed: %v", err)
-	}
-	res1, err := repo.Resolve(ctx, msg1.ID, schema.ResolveMessageRequest{}, "human")
-	if err != nil {
-		t.Fatalf("Resolve delivered msg1 failed: %v", err)
-	}
-	if res1.Resolved.Status != string(handoff.StatusResolved) {
-		t.Errorf("expected resolved status, got %q", res1.Resolved.Status)
-	}
-	if res1.Resolved.Resolution == nil || res1.Resolved.Resolution.Outcome != "completed" || res1.Resolved.Resolution.Summary != "" {
-		t.Errorf("unexpected resolution defaults: %+v", res1.Resolved.Resolution)
-	}
-	if _, err := repo.Resolve(ctx, msg1.ID, schema.ResolveMessageRequest{}, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
-		t.Errorf("already resolved Resolve: expected ErrInvalidTransition, got %v", err)
-	}
-}
-
-func TestHandoffRepo_Resolve_ChildWakesParent(t *testing.T) {
-	ws, mgr, coord := newIsolatedHandoffEnv(t)
-	seedStorageSessions(t, ws, mgr)
-
-	repo := storage.NewHandoffRepo(coord)
-	ctx := context.Background()
-
-	parentMsg, err := repo.Send(ctx, schema.SendMessageRequest{
-		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
-		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "parent task",
-	}, "human")
-	if err != nil {
-		t.Fatalf("Send parentMsg failed: %v", err)
-	}
-	if _, err := repo.Approve(ctx, parentMsg.ID, "human"); err != nil {
-		t.Fatalf("Approve parentMsg failed: %v", err)
-	}
-	if _, err := coord.Start(ctx, parentMsg.ID, "dev-01", "dev-01"); err != nil {
-		t.Fatalf("Start parentMsg failed: %v", err)
-	}
-
-	asked, err := repo.Ask(ctx, parentMsg.ID, schema.AskMessageRequest{
-		From: schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
-		To:   schema.NodeRef{Mode: "plan", SessionID: "plan-01"}, Summary: "sub question",
-	}, "dev-01")
-	if err != nil {
-		t.Fatalf("Ask failed: %v", err)
-	}
-	if _, err := repo.Resolve(ctx, parentMsg.ID, schema.ResolveMessageRequest{}, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
-		t.Errorf("waiting_response Resolve: expected ErrInvalidTransition, got %v", err)
-	}
-	if asked.Child.Status == string(handoff.StatusPendingApproval) {
-		if _, err := repo.Approve(ctx, asked.Child.ID, "human"); err != nil {
-			t.Fatalf("Approve child failed: %v", err)
-		}
-	}
-
-	childRes, err := repo.Resolve(ctx, asked.Child.ID, schema.ResolveMessageRequest{
-		Outcome:               "answered",
-		Summary:               "clarified",
-		Artifacts:             []string{"doc/a.md"},
-		NextRecommendedAction: "proceed",
-	}, "human")
-	if err != nil {
-		t.Fatalf("Resolve child failed: %v", err)
-	}
-	assertChildResolvedWithParent(t, childRes, parentMsg.ID)
-}
-
-func assertChildResolvedWithParent(t *testing.T, res schema.ResolveMessageResponse, wantParentID string) {
-	t.Helper()
-	if res.Resolved.Status != string(handoff.StatusResolved) {
-		t.Errorf("expected child resolved, got %q", res.Resolved.Status)
-	}
-	if res.Resolved.Resolution == nil || res.Resolved.Resolution.Outcome != "answered" || res.Resolved.Resolution.Summary != "clarified" {
-		t.Errorf("unexpected child resolution: %+v", res.Resolved.Resolution)
-	}
-	if res.WokenParent == nil || res.WokenParent.ID != wantParentID {
-		t.Errorf("expected woken_parent=%q, got %+v", wantParentID, res.WokenParent)
 	}
 }
 

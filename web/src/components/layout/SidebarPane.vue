@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Inbox, MailCheck, MailWarning, Plus } from 'lucide-vue-next';
+import { Archive, Inbox, MailWarning, Plus } from 'lucide-vue-next';
 import { DEFAULT_LABEL_MODES } from '../../contract/components';
 import type {
   SidebarBoxItem,
@@ -14,9 +14,9 @@ const props = defineProps<SidebarPaneProps>();
 const emit = defineEmits<SidebarPaneEmits>();
 
 const boxes: SidebarBoxItem[] = [
-  { id: 'all', label: '받은 편지함' },
+  { id: 'open', label: '받은 편지함 (Open)' },
   { id: 'pending_approval', label: '승인 대기' },
-  { id: 'active', label: '진행 중' },
+  { id: 'closed', label: '종료됨 (Closed)' },
 ];
 
 const resolvedLabelModes = computed(() => props.labelModes ?? DEFAULT_LABEL_MODES);
@@ -70,13 +70,13 @@ const labelItems = computed(() =>
             v-if="item.id === 'pending_approval'"
             class="h-4 w-4 text-status-wait"
           />
-          <MailCheck
-            v-else-if="item.id === 'active'"
-            class="h-4 w-4 text-status-info"
+          <Archive
+            v-else-if="item.id === 'closed'"
+            class="h-4 w-4 text-fg-muted"
           />
           <Inbox
             v-else
-            class="h-4 w-4 text-fg-muted"
+            class="h-4 w-4 text-status-info"
           />
           <span>{{ item.label }}</span>
         </span>
@@ -88,10 +88,16 @@ const labelItems = computed(() =>
           {{ overview.pending_approval_count }}
         </span>
         <span
-          v-else-if="item.id === 'active' && overview"
+          v-else-if="item.id === 'open' && overview"
           class="font-mono text-meta text-fg-secondary"
         >
           {{ overview.active_threads_count }}
+        </span>
+        <span
+          v-else-if="item.id === 'closed' && overview"
+          class="font-mono text-meta text-fg-muted"
+        >
+          {{ overview.closed_threads_count }}
         </span>
       </button>
     </section>

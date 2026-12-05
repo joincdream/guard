@@ -2,6 +2,7 @@ package handoff
 
 import (
 	"context"
+	"time"
 
 	"guard/internal/hub/session"
 )
@@ -14,9 +15,11 @@ type Store interface {
 	List(ctx context.Context, filter ListFilter) ([]HandoffItem, error)
 	ListThread(ctx context.Context, rootID string) ([]HandoffItem, error)
 	Transition(ctx context.Context, id string, to HandoffStatus, tr StatusTransition, mutate func(*HandoffItem) error) (*HandoffItem, error)
-	CreateChildAndWaitParent(ctx context.Context, parentID string, child HandoffItem, parentTr, childTr StatusTransition) (AskResult, error)
-	ResolveAndWakeParent(ctx context.Context, id string, res HandoffResolution, childTr, parentTr StatusTransition) (resolved HandoffItem, wokenParent *HandoffItem, err error)
-	ClaimQueuedForMode(ctx context.Context, mode, sessionID string, tr StatusTransition) ([]HandoffItem, error)
+	GetThreadState(ctx context.Context, rootID string) (*ThreadState, error)
+	ListThreadStates(ctx context.Context) (map[string]ThreadState, error)
+	SetThreadStatus(ctx context.Context, rootID string, status ThreadStatus, actor string, at time.Time) (ThreadState, error)
+	DeleteThread(ctx context.Context, rootID string) error
+	DeleteMessage(ctx context.Context, id string) (deletedRootID string, err error)
 	Close() error
 }
 
@@ -25,6 +28,7 @@ type Store interface {
 type BoardWriter interface {
 	BoardPath(rootID string) (string, error)
 	Append(entry BoardEntry) (string, error)
+	Delete(rootID string) error
 }
 
 // Coordinator defines the Single Writer gateway contract that atomically synchronizes
@@ -34,12 +38,14 @@ type Coordinator interface {
 	Send(ctx context.Context, req SendRequest) (HandoffItem, error)
 	Approve(ctx context.Context, id, actor string) (ApproveResult, error)
 	Reject(ctx context.Context, id, reason, actor string) (HandoffItem, error)
-	Cancel(ctx context.Context, id, reason, actor string) (HandoffItem, error)
-	Start(ctx context.Context, id, sessionID, actor string) (HandoffItem, error)
-	Ask(ctx context.Context, req AskRequest) (AskResult, error)
-	Resolve(ctx context.Context, req ResolveRequest) (ReplyResult, error)
-	Reply(ctx context.Context, req ReplyRequest) (ReplyResult, error)
-	ConsumeQueuedForMode(ctx context.Context, mode, sessionID string) ([]HandoffItem, error)
+	Inbox(ctx context.Context, mode, sessionID string) ([]HandoffItem, error)
+	SyncSessionScope(ctx context.Context, mode, sessionID string) error
+	CloseThread(ctx context.Context, rootID, actor string) (ThreadState, error)
+	ReopenThread(ctx context.Context, rootID, actor string) (ThreadState, error)
+	DeleteThread(ctx context.Context, rootID string) error
+	DeleteMessage(ctx context.Context, id string) (deletedRootID string, err error)
+	GetThreadState(ctx context.Context, rootID string) (*ThreadState, error)
+	ListThreadStates(ctx context.Context) (map[string]ThreadState, error)
 	Get(ctx context.Context, id string) (*HandoffItem, error)
 	List(ctx context.Context, filter ListFilter) ([]HandoffItem, error)
 }

@@ -79,30 +79,50 @@ func TestHandoffTUI01_ModalAndPanelToggle(t *testing.T) {
 		t.Errorf("expected second [H] key to restore original bottom panel view")
 	}
 
-	// 2. pending 티켓 A 생성 -> 갱신 -> [Enter] 승인
-	ticketA, err := handoffMgr.Enqueue(handoff.HandoffItem{
+	// 2. pending_approval 티켓 A 생성 -> [Enter] 승인 -> sent (v3 Coordinator)
+	wsV3 := t.TempDir()
+	storeV3, err := handoff.NewSQLiteStore(filepath.Join(wsV3, ".guard", "state.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	t.Cleanup(func() { _ = storeV3.Close() })
+	boardV3, err := handoff.NewMarkdownBoardWriter(filepath.Join(wsV3, ".guard", "board"))
+	if err != nil {
+		t.Fatalf("NewMarkdownBoardWriter: %v", err)
+	}
+	coordV3, err := handoff.NewCoordinator(storeV3, boardV3, sessMgr, wsV3, []string{"plan", "dev", "test", "all"}, handoff.TrustPolicy{})
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+
+	ticketA, err := coordV3.Send(t.Context(), handoff.SendRequest{
 		Type:    handoff.TypeFix,
 		From:    handoff.HandoffNode{Mode: handoff.ModeTest},
 		To:      handoff.HandoffNode{Mode: handoff.ModeDev},
 		Summary: "TUI Enter 승인 테스트",
 	})
 	if err != nil {
-		t.Fatalf("Enqueue ticketA failed: %v", err)
+		t.Fatalf("Send ticketA failed: %v", err)
 	}
 
-	m = refreshTUIModel(m)
-	modalViewA := m.View()
+	var mV3 tea.Model = tui.NewControlTower(tui.ControlTowerConfig{
+		SessionManager: sessMgr,
+		Coordinator:    coordV3,
+		WorkspaceRoot:  wsV3,
+	})
+	mV3, _ = mV3.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	modalViewA := mV3.View()
 	if !strings.Contains(modalViewA, ticketA.Summary) {
 		t.Errorf("expected pending handoff modal to display summary %q\n--- view ---\n%s", ticketA.Summary, modalViewA)
 	}
 
-	m = sendSpecialKey(m, tea.KeyEnter)
-	gotA, err := handoffMgr.Get(ticketA.ID)
+	mV3 = sendSpecialKey(mV3, tea.KeyEnter)
+	gotA, err := coordV3.Get(t.Context(), ticketA.ID)
 	if err != nil {
 		t.Fatalf("Get(ticketA) failed: %v", err)
 	}
-	if gotA.Status != handoff.StatusApproved {
-		t.Fatalf("expected ticketA status %q after [Enter], got %q", handoff.StatusApproved, gotA.Status)
+	if gotA.Status != handoff.StatusSent {
+		t.Fatalf("expected ticketA status %q after [Enter], got %q", handoff.StatusSent, gotA.Status)
 	}
 
 	// 3. pending 티켓 B 생성 -> 갱신 -> [Esc] 보류(pending 유지) 후 [X] 반려

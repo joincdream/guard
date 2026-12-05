@@ -392,12 +392,12 @@ func TestPhase1_ShellCommandAdversarialAndSafeCases(t *testing.T) {
 	pol := phase1Policy()
 
 	const (
-		devRule    = "dev-deny-test-read"
-		devMsg     = "DEV: test file read denied"
-		planRule   = "plan-deny-src-write"
-		planMsg    = "PLAN: source write denied"
-		testRule   = "test-deny-prod-read"
-		testMsg    = "TEST: production read denied"
+		devRule  = "dev-deny-test-read"
+		devMsg   = "DEV: test file read denied"
+		planRule = "plan-deny-src-write"
+		planMsg  = "PLAN: source write denied"
+		testRule = "test-deny-prod-read"
+		testMsg  = "TEST: production read denied"
 	)
 
 	tests := []struct {

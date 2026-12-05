@@ -25,11 +25,12 @@ func ValidType(t HandoffType) bool {
 	}
 }
 
-// ValidStatus reports whether s is a supported v2 or legacy v1 handoff status.
+// ValidStatus reports whether s is a supported v3, v2, or legacy v1 handoff status.
 func ValidStatus(s HandoffStatus) bool {
 	switch s {
-	case StatusPendingApproval, StatusQueued, StatusDelivered, StatusInProgress,
-		StatusWaitingResponse, StatusResolved, StatusRejected, StatusCancelled,
+	case StatusPendingApproval, StatusSent, StatusRejected,
+		StatusQueued, StatusDelivered, StatusInProgress,
+		StatusWaitingResponse, StatusResolved, StatusCancelled,
 		StatusPending, StatusApproved, StatusAcked:
 		return true
 	default:
@@ -37,17 +38,12 @@ func ValidStatus(s HandoffStatus) bool {
 	}
 }
 
-func isActiveStatus(s HandoffStatus) bool {
-	switch s {
-	case StatusPendingApproval, StatusQueued, StatusDelivered, StatusInProgress, StatusWaitingResponse,
-		StatusPending, StatusApproved:
-		return true
-	default:
-		return false
-	}
+// ValidThreadStatus reports whether s is a supported thread container status.
+func ValidThreadStatus(s ThreadStatus) bool {
+	return s == ThreadOpen || s == ThreadClosed
 }
 
-func isTerminalStatus(s HandoffStatus) bool {
+func isLegacyTerminalStatus(s HandoffStatus) bool {
 	switch s {
 	case StatusResolved, StatusRejected, StatusCancelled, StatusAcked:
 		return true
@@ -210,71 +206,33 @@ func GenerateID(now time.Time) (string, error) {
 	return fmt.Sprintf("hnd-%s-%s", now.UTC().Format("20060102"), hex.EncodeToString(buf[:])), nil
 }
 
-// NormalizeLegacyStatus maps v1 handoff statuses to their v2 equivalents.
-func NormalizeLegacyStatus(raw HandoffStatus, hasAssignedSession bool) HandoffStatus {
+// NormalizeLegacyStatus maps v1/v2 handoff statuses to their v3 3-state equivalents.
+func NormalizeLegacyStatus(raw HandoffStatus, _ bool) HandoffStatus {
 	switch raw {
-	case StatusPending:
+	case StatusPending, StatusPendingApproval:
 		return StatusPendingApproval
-	case StatusApproved:
-		if hasAssignedSession {
-			return StatusDelivered
-		}
-		return StatusQueued
-	case StatusAcked:
-		return StatusResolved
+	case StatusRejected:
+		return StatusRejected
+	case StatusSent, StatusApproved, StatusQueued, StatusDelivered,
+		StatusInProgress, StatusWaitingResponse, StatusResolved, StatusAcked, StatusCancelled:
+		return StatusSent
 	default:
 		return raw
 	}
 }
 
-// ValidateStatusTransition enforces the v2 8-state ticket lifecycle (plus v1 compatibility).
+// ValidateStatusTransition enforces the v3 3-state Fire-and-Forget lifecycle:
+// pending_approval -> sent | rejected (sent and rejected are immutable).
 func ValidateStatusTransition(from, to HandoffStatus) error {
 	if !ValidStatus(from) || !ValidStatus(to) {
 		return fmt.Errorf("%w: %q -> %q", ErrInvalidTransition, from, to)
 	}
-	if isTerminalStatus(from) {
-		return fmt.Errorf("%w: terminal status %q cannot transition to %q", ErrInvalidTransition, from, to)
-	}
-
-	switch from {
-	case StatusPendingApproval:
-		switch to {
-		case StatusQueued, StatusDelivered, StatusRejected, StatusCancelled:
-			return nil
-		}
-	case StatusQueued:
-		switch to {
-		case StatusDelivered, StatusCancelled:
-			return nil
-		}
-	case StatusDelivered:
-		switch to {
-		case StatusInProgress, StatusResolved, StatusRejected, StatusCancelled:
-			return nil
-		}
-	case StatusInProgress:
-		switch to {
-		case StatusWaitingResponse, StatusResolved, StatusCancelled:
-			return nil
-		}
-	case StatusWaitingResponse:
-		switch to {
-		case StatusDelivered, StatusInProgress, StatusCancelled:
-			return nil
-		}
-	// v1 legacy compatibility transitions
-	case StatusPending:
-		switch to {
-		case StatusApproved, StatusRejected, StatusQueued, StatusDelivered, StatusCancelled:
-			return nil
-		}
-	case StatusApproved:
-		switch to {
-		case StatusAcked, StatusResolved, StatusInProgress, StatusCancelled:
+	normFrom := NormalizeLegacyStatus(from, false)
+	if normFrom == StatusPendingApproval {
+		if to == StatusSent || to == StatusRejected {
 			return nil
 		}
 	}
-
 	return fmt.Errorf("%w: cannot transition from %q to %q", ErrInvalidTransition, from, to)
 }
 

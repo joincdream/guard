@@ -4,14 +4,18 @@ import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import {
   ArrowRight,
-  Ban,
   Check,
-  CheckCircle2,
   FileText,
   Lock,
+  Trash2,
   XCircle,
 } from 'lucide-vue-next';
 import type { Message } from '../../contract/schema';
+import {
+  formatNodeLabel,
+  formatNodeTooltip,
+  normalizeMessageStatus,
+} from '../../utils/format';
 import ActionButton from '../ui/ActionButton.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
@@ -29,25 +33,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   approve: [id: string];
   reject: [message: Message];
-  cancel: [message: Message];
-  resolve: [message: Message];
+  deleteMessage: [message: Message];
   openFile: [path: string];
 }>();
 
 const isPending = computed(() => props.actionPendingId === props.message.id);
-const canApproveOrReject = computed(() => props.message.status === 'pending_approval');
-const canResolve = computed(() =>
-  ['delivered', 'in_progress'].includes(props.message.status),
-);
-const isChildInquiry = computed(
-  () => Boolean(props.message.parent_id && props.message.parent_id.trim() !== ''),
-);
-const resolveLabel = computed(() => (isChildInquiry.value ? '완료 및 회신' : '완료 처리'));
-const canCancel = computed(() =>
-  ['pending_approval', 'queued', 'delivered', 'in_progress', 'waiting_response'].includes(
-    props.message.status,
-  ),
-);
+const normalizedStatus = computed(() => normalizeMessageStatus(props.message.status));
+const canApproveOrReject = computed(() => normalizedStatus.value === 'pending_approval');
 
 const payloadHtml = computed<string>(() => {
   const raw = props.message.payload?.trim() ?? '';
@@ -69,33 +61,37 @@ const isLongLegacySummary = computed<boolean>(() => {
   const hasPayload = (props.message.payload?.trim() ?? '') !== '';
   return !hasPayload && props.message.summary.length > 100;
 });
-
-function formatNode(mode?: string, sessionId?: string): string {
-  if (mode && sessionId) {
-    return `${mode.toUpperCase()}(${sessionId.slice(0, 8)})`;
-  }
-  if (mode) {
-    return mode.toUpperCase();
-  }
-  return sessionId ?? 'UNKNOWN';
-}
 </script>
 
 <template>
   <article class="flex flex-col gap-3 rounded-panel border border-border-subtle bg-surface p-4">
     <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
       <div class="flex flex-wrap items-center gap-2">
-        <StatusBadge :label="message.status" />
+        <StatusBadge :label="normalizedStatus" />
         <StatusBadge :label="message.type" />
         <span class="flex items-center gap-1 font-mono text-code font-semibold text-fg-primary">
-          <span>{{ formatNode(message.from.mode, message.from.session_id) }}</span>
+          <span :title="formatNodeTooltip(message.from)">
+            {{ formatNodeLabel(message.from) }}
+          </span>
           <ArrowRight class="h-3.5 w-3.5 text-fg-muted" />
-          <span>{{ formatNode(message.to.mode, message.to.session_id) }}</span>
+          <span :title="formatNodeTooltip(message.to)">
+            {{ formatNodeLabel(message.to) }}
+          </span>
         </span>
       </div>
       <div class="flex items-center gap-2 font-mono text-code text-fg-muted">
         <span>{{ message.id }}</span>
         <span>{{ message.created_at }}</span>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-control border border-border-subtle px-2 py-0.5 font-sans text-meta text-fg-secondary transition-colors hover:border-status-blocked-border hover:bg-status-blocked-bg hover:text-status-blocked disabled:cursor-not-allowed disabled:opacity-50"
+          :disabled="isPending"
+          title="이 메시지만 삭제합니다"
+          @click="emit('deleteMessage', message)"
+        >
+          <Trash2 class="h-3 w-3" />
+          <span>삭제</span>
+        </button>
       </div>
     </header>
 
@@ -238,11 +234,10 @@ function formatNode(mode?: string, sessionId?: string): string {
     </details>
 
     <footer
-      v-if="canApproveOrReject || canResolve || canCancel"
+      v-if="canApproveOrReject"
       class="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3"
     >
       <ActionButton
-        v-if="canApproveOrReject"
         variant="approve"
         :loading="isPending"
         @click="emit('approve', message.id)"
@@ -251,32 +246,12 @@ function formatNode(mode?: string, sessionId?: string): string {
         <span>승인</span>
       </ActionButton>
       <ActionButton
-        v-if="canApproveOrReject"
         variant="danger"
         :disabled="isPending"
         @click="emit('reject', message)"
       >
         <XCircle class="h-4 w-4" />
         <span>반려</span>
-      </ActionButton>
-      <ActionButton
-        v-if="canResolve"
-        variant="primary"
-        :disabled="isPending"
-        @click="emit('resolve', message)"
-      >
-        <CheckCircle2 class="h-4 w-4" />
-        <span>{{ resolveLabel }}</span>
-      </ActionButton>
-      <ActionButton
-        v-if="canCancel"
-        variant="ghost"
-        :disabled="isPending"
-        title="메시지가 삭제되지 않고 CANCELLED 상태로 중단되며, 연결된 파일 수정 잠금(Scope Lock)이 해제됩니다."
-        @click="emit('cancel', message)"
-      >
-        <Ban class="h-4 w-4" />
-        <span>작업 취소</span>
       </ActionButton>
     </footer>
   </article>

@@ -161,7 +161,7 @@ func deriveSessionState(sess schema.SessionView, msgs []schema.Message, now time
 
 func hasWaitingHandoff(sess schema.SessionView, msgs []schema.Message) bool {
 	for _, msg := range msgs {
-		if msg.Status != statusPendingApproval && msg.Status != statusWaitingResponse {
+		if msg.Status != statusPendingApproval {
 			continue
 		}
 		if msg.From.SessionID == sess.ID || msg.To.SessionID == sess.ID {

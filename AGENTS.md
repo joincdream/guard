@@ -41,9 +41,8 @@
 
 모드 간 작업 인계는 `.agents/rules/guard-workflow.md`를 따릅니다:
 - 수신 확인: `guard handoff inbox` (또는 `$GUARD_INBOX_PATH`)
-- 완료 처리: `guard handoff ack <id>`
-- 위임 발행: `guard handoff send --to <plan|dev|test|review|all|sessionId> --type <task|verify|fix|review> --ref <문서> --targets <대상> -m "<80자 이내 제목>" --payload "<마크다운 본문>"`
-- `guard handoff approve`는 사용자 전용 명령입니다.
+- 위임 발행: `guard handoff send --to <plan|dev|test|review|all|sessionId> --type <task|verify|fix|review> --thread <root-id> --ref <문서> --targets <대상> -m "<80자 이내 제목>" --payload "<마크다운 본문>"`
+- `guard handoff approve` / `reject` / `close` / `reopen` / `delete`는 사용자 전용 명령입니다.
 
 ## 5. Key Commands
 

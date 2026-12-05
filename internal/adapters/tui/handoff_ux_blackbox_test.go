@@ -184,27 +184,33 @@ func TestContract02_SummaryModal_EscDismissVsXCRejectVsEnterApprove(t *testing.T
 		})
 	}
 
-	// 3. Enter approves
-	tApprove, err := hMgr.Enqueue(handoff.HandoffItem{
+	// 3. Enter approves (v3 Coordinator 기반 검증)
+	ws3, sMgr3, coord3 := newTUIHandoffFixture(t)
+	tApprove, err := coord3.Send(t.Context(), handoff.SendRequest{
 		Type:    handoff.TypeTask,
 		From:    handoff.HandoffNode{Mode: handoff.ModePlan},
 		To:      handoff.HandoffNode{Mode: handoff.ModeDev},
 		Summary: "Ticket Enter Approve",
 	})
 	if err != nil {
-		t.Fatalf("Enqueue tApprove: %v", err)
+		t.Fatalf("Send tApprove: %v", err)
 	}
-	m = pressRune(m, 'r')
-	if !strings.Contains(m.View(), tApprove.Summary) {
+	var m3 tea.Model = tui.NewControlTower(tui.ControlTowerConfig{
+		SessionManager: sMgr3,
+		Coordinator:    coord3,
+		WorkspaceRoot:  ws3,
+	})
+	m3, _ = m3.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	if !strings.Contains(m3.View(), tApprove.Summary) {
 		t.Fatalf("expected new pending ticket modal to open")
 	}
-	m = pressKey(m, tea.KeyEnter)
-	gotApprove, err := hMgr.Get(tApprove.ID)
+	m3 = pressKey(m3, tea.KeyEnter)
+	gotApprove, err := coord3.Get(t.Context(), tApprove.ID)
 	if err != nil {
 		t.Fatalf("Get(tApprove): %v", err)
 	}
-	if gotApprove.Status != handoff.StatusApproved {
-		t.Fatalf("status after Enter = %q, want %q", gotApprove.Status, handoff.StatusApproved)
+	if gotApprove.Status != handoff.StatusSent {
+		t.Fatalf("status after Enter = %q, want %q", gotApprove.Status, handoff.StatusSent)
 	}
 }
 

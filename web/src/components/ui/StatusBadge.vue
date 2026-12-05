@@ -25,10 +25,12 @@ const resolvedTone = computed<BadgeTone>(() => {
     case 'deny':
       return 'blocked';
     case 'active':
+    case 'sent':
     case 'resolved':
     case 'connected':
     case 'allow':
       return 'active';
+    case 'open':
     case 'queued':
     case 'delivered':
     case 'in_progress':
@@ -36,6 +38,8 @@ const resolvedTone = computed<BadgeTone>(() => {
     case 'task':
     case 'verify':
       return 'info';
+    case 'closed':
+      return 'idle';
     case 'waiting_response':
     case 'review':
       return 'waiting';

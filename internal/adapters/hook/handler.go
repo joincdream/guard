@@ -106,10 +106,7 @@ func (h *Handler) handleHandoffInjection(event string, r io.Reader) error {
 	}
 
 	ctx := context.Background()
-	items, err := coord.List(ctx, handoff.ListFilter{
-		Status:      handoff.StatusDelivered,
-		ToSessionID: sessionID,
-	})
+	items, err := coord.Inbox(ctx, sess.Mode, sessionID)
 	if err != nil || len(items) == 0 {
 		return h.writeDecision(Output{Decision: "allow"})
 	}
@@ -124,13 +121,12 @@ func (h *Handler) handleHandoffInjection(event string, r io.Reader) error {
 		if deliveredSet[it.ID] {
 			continue
 		}
-		started, startErr := coord.Start(ctx, it.ID, sessionID, "hook("+event+")")
-		if startErr != nil {
-			h.debugf("start handoff %s failed: %v", it.ID, startErr)
-			continue
+		targetMode := it.To.Mode
+		if targetMode == "" {
+			targetMode = sess.Mode
 		}
-		scopeLocked := handoff.ShouldApplyScopeLock(started, started.To.Mode, nil)
-		env, envErr := handoff.FormatEnvelope(started, scopeLocked)
+		scopeLocked := handoff.ShouldApplyScopeLock(it, targetMode, nil)
+		env, envErr := handoff.FormatEnvelope(it, scopeLocked)
 		if envErr != nil {
 			h.debugf("format envelope %s failed: %v", it.ID, envErr)
 			continue

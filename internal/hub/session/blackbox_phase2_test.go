@@ -393,10 +393,10 @@ func TestPhase2_Session_ConcurrentFlockIntegrity(t *testing.T) {
 	}
 
 	const (
-		appendWorkers  = 20
-		eventsPerWork  = 5
-		modeWorkers    = 5
-		totalExpected  = appendWorkers * eventsPerWork
+		appendWorkers = 20
+		eventsPerWork = 5
+		modeWorkers   = 5
+		totalExpected = appendWorkers * eventsPerWork
 	)
 
 	var wg sync.WaitGroup

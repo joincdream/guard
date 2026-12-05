@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type {
   Message,
-  ResolveMessageRequest,
   SendMessageRequest,
   ThreadBoxFilter,
 } from './contract/schema';
@@ -11,8 +10,8 @@ import AppShell from './components/layout/AppShell.vue';
 import SidebarPane from './components/layout/SidebarPane.vue';
 import SessionDetailPane from './components/session/SessionDetailPane.vue';
 import ComposeModal from './components/thread/ComposeModal.vue';
+import ConfirmDeleteModal from './components/thread/ConfirmDeleteModal.vue';
 import RejectModal from './components/thread/RejectModal.vue';
-import ResolveModal from './components/thread/ResolveModal.vue';
 import ThreadDetailPane from './components/thread/ThreadDetailPane.vue';
 import ThreadListPane from './components/thread/ThreadListPane.vue';
 import { useEventSync } from './stores/useEventSync';
@@ -26,10 +25,12 @@ const fileStore = useFileStore();
 const eventSync = useEventSync();
 
 const composeOpen = ref(false);
-const resolveOpen = ref(false);
-const rejectCancelOpen = ref(false);
-const rejectCancelMode = ref<'reject' | 'cancel'>('reject');
+const rejectOpen = ref(false);
 const activeTargetMessage = ref<Message | null>(null);
+const deleteConfirmOpen = ref(false);
+const deleteTargetType = ref<'thread' | 'message'>('thread');
+const deleteTargetId = ref('');
+const deleteTargetSummary = ref('');
 const modalError = ref<string | null>(null);
 const resettingSession = ref(false);
 
@@ -52,11 +53,11 @@ const currentListTitle = computed(() => {
   switch (threadStore.boxFilter) {
     case 'pending_approval':
       return '승인 대기';
-    case 'active':
-      return '진행 중';
-    case 'all':
+    case 'closed':
+      return '종료됨 (Closed)';
+    case 'open':
     default:
-      return '받은 편지함';
+      return '받은 편지함 (Open)';
   }
 });
 
@@ -155,21 +156,53 @@ function openComposeModal(): void {
 function openRejectModal(msg: Message): void {
   modalError.value = null;
   activeTargetMessage.value = msg;
-  rejectCancelMode.value = 'reject';
-  rejectCancelOpen.value = true;
+  rejectOpen.value = true;
 }
 
-function openCancelModal(msg: Message): void {
+function openDeleteThreadModal(rootId: string): void {
   modalError.value = null;
-  activeTargetMessage.value = msg;
-  rejectCancelMode.value = 'cancel';
-  rejectCancelOpen.value = true;
+  deleteTargetType.value = 'thread';
+  deleteTargetId.value = rootId;
+  deleteTargetSummary.value = threadStore.selectedThread?.subject ?? '';
+  deleteConfirmOpen.value = true;
 }
 
-function openResolveModal(msg: Message): void {
+function openDeleteMessageModal(msg: Message): void {
   modalError.value = null;
-  activeTargetMessage.value = msg;
-  resolveOpen.value = true;
+  deleteTargetType.value = 'message';
+  deleteTargetId.value = msg.id;
+  deleteTargetSummary.value = msg.summary;
+  deleteConfirmOpen.value = true;
+}
+
+async function handleCloseThread(rootId: string): Promise<void> {
+  try {
+    await threadStore.closeThread(rootId);
+  } catch {
+    // Error is stored on threadStore.error
+  }
+}
+
+async function handleReopenThread(rootId: string): Promise<void> {
+  try {
+    await threadStore.reopenThread(rootId);
+  } catch {
+    // Error is stored on threadStore.error
+  }
+}
+
+async function handleConfirmDelete(): Promise<void> {
+  modalError.value = null;
+  try {
+    if (deleteTargetType.value === 'thread') {
+      await threadStore.deleteThread(deleteTargetId.value);
+    } else {
+      await threadStore.deleteMessage(deleteTargetId.value);
+    }
+    deleteConfirmOpen.value = false;
+  } catch {
+    modalError.value = threadStore.error ?? '삭제 처리에 실패했습니다.';
+  }
 }
 
 async function handleSendMessage(req: SendMessageRequest): Promise<void> {
@@ -183,33 +216,13 @@ async function handleSendMessage(req: SendMessageRequest): Promise<void> {
   }
 }
 
-async function handleSubmitResolve(id: string, req: ResolveMessageRequest): Promise<void> {
-  modalError.value = null;
-  try {
-    await threadStore.resolveMessage(id, req);
-    resolveOpen.value = false;
-  } catch {
-    modalError.value = threadStore.error ?? '완료 처리에 실패했습니다.';
-  }
-}
-
 async function handleSubmitReject(id: string, reason: string): Promise<void> {
   modalError.value = null;
   try {
     await threadStore.rejectMessage(id, { reason });
-    rejectCancelOpen.value = false;
+    rejectOpen.value = false;
   } catch {
     modalError.value = threadStore.error ?? '반려 처리에 실패했습니다.';
-  }
-}
-
-async function handleSubmitCancel(id: string, reason?: string): Promise<void> {
-  modalError.value = null;
-  try {
-    await threadStore.cancelMessage(id, reason ? { reason } : undefined);
-    rejectCancelOpen.value = false;
-  } catch {
-    modalError.value = threadStore.error ?? '취소 처리에 실패했습니다.';
   }
 }
 
@@ -283,8 +296,10 @@ onBeforeUnmount(() => {
         @navigate="handleSelectThread"
         @approve="handleApprove"
         @reject="openRejectModal"
-        @cancel="openCancelModal"
-        @resolve="openResolveModal"
+        @close-thread="handleCloseThread"
+        @reopen-thread="handleReopenThread"
+        @delete-thread="openDeleteThreadModal"
+        @delete-message="openDeleteMessageModal"
         @open-file="fileStore.openFile"
       />
       <ThreadListPane
@@ -308,28 +323,27 @@ onBeforeUnmount(() => {
     @submit="handleSendMessage"
   />
 
-  <ResolveModal
-    :open="resolveOpen"
+  <RejectModal
+    :open="rejectOpen"
+    mode="reject"
     :target-message="activeTargetMessage"
     :submitting="
       activeTargetMessage !== null && threadStore.actionPendingId === activeTargetMessage.id
     "
     :submit-error="modalError"
-    @close="resolveOpen = false"
-    @submit-resolve="handleSubmitResolve"
+    @close="rejectOpen = false"
+    @submit-reject="handleSubmitReject"
   />
 
-  <RejectModal
-    :open="rejectCancelOpen"
-    :mode="rejectCancelMode"
-    :target-message="activeTargetMessage"
-    :submitting="
-      activeTargetMessage !== null && threadStore.actionPendingId === activeTargetMessage.id
-    "
+  <ConfirmDeleteModal
+    :open="deleteConfirmOpen"
+    :target-type="deleteTargetType"
+    :target-id="deleteTargetId"
+    :target-summary="deleteTargetSummary"
+    :submitting="deleteTargetId !== '' && threadStore.actionPendingId === deleteTargetId"
     :submit-error="modalError"
-    @close="rejectCancelOpen = false"
-    @submit-reject="handleSubmitReject"
-    @submit-cancel="handleSubmitCancel"
+    @close="deleteConfirmOpen = false"
+    @confirm="handleConfirmDelete"
   />
 
   <FilePreviewDrawer

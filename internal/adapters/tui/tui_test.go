@@ -169,8 +169,8 @@ func TestControlTower_V2ApprovalModalAutoPopupAndApproveDelivered(t *testing.T) 
 	if err != nil {
 		t.Fatalf("coord.Get: %v", err)
 	}
-	if got.Status != handoff.StatusDelivered {
-		t.Fatalf("after [Enter] approve with active session: want delivered, got %q", got.Status)
+	if got.Status != handoff.StatusSent {
+		t.Fatalf("after [Enter] approve with active session: want sent, got %q", got.Status)
 	}
 	sess, err := sessMgr.Get("sess-dev-tui")
 	if err != nil {
@@ -207,8 +207,8 @@ func TestControlTower_V2ApprovalModalApproveQueuedOffline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coord.Get: %v", err)
 	}
-	if got.Status != handoff.StatusQueued {
-		t.Fatalf("after [Enter] approve without active session: want queued, got %q", got.Status)
+	if got.Status != handoff.StatusSent {
+		t.Fatalf("after [Enter] approve without active session: want sent, got %q", got.Status)
 	}
 }
 
@@ -274,7 +274,7 @@ func TestControlTower_V2NoModalForNonPendingTickets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coord.Get: %v", err)
 	}
-	if got.Status != handoff.StatusQueued {
-		t.Errorf("non-pending ticket must remain queued, got %q", got.Status)
+	if got.Status != handoff.StatusSent {
+		t.Errorf("non-pending ticket must remain sent, got %q", got.Status)
 	}
 }

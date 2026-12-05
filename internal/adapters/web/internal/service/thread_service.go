@@ -18,13 +18,10 @@ import (
 const (
 	defaultWebActor        = "human"
 	statusPendingApproval  = "pending_approval"
-	statusQueued           = "queued"
-	statusDelivered        = "delivered"
-	statusInProgress       = "in_progress"
-	statusWaitingResponse  = "waiting_response"
-	statusResolved         = "resolved"
+	statusSent             = "sent"
 	statusRejected         = "rejected"
-	statusCancelled        = "cancelled"
+	threadStatusOpen       = "open"
+	threadStatusClosed     = "closed"
 	defaultBoardPathPrefix = ".guard/board/"
 )
 
@@ -66,17 +63,28 @@ func (s *threadService) Overview(ctx context.Context) (schema.OverviewResponse, 
 	if err != nil {
 		return schema.OverviewResponse{}, err
 	}
+	threadStates, err := s.handoffs.ListThreadStates(ctx)
+	if err != nil {
+		return schema.OverviewResponse{}, err
+	}
 	activeSessions, err := s.sessions.ListActive(ctx)
 	if err != nil {
 		return schema.OverviewResponse{}, err
 	}
 
 	statusCounts := newEmptyStatusCounts()
-	activeRoots := make(map[string]struct{})
+	groups := groupMessagesByRoot(msgs)
 	for _, msg := range msgs {
 		statusCounts[msg.Status]++
-		if isActiveHandoffStatus(msg.Status) {
-			activeRoots[effectiveRootID(msg)] = struct{}{}
+	}
+
+	openCount := 0
+	closedCount := 0
+	for rootID := range groups {
+		if st, ok := threadStates[rootID]; ok && st.Status == threadStatusClosed {
+			closedCount++
+		} else {
+			openCount++
 		}
 	}
 
@@ -93,7 +101,8 @@ func (s *threadService) Overview(ctx context.Context) (schema.OverviewResponse, 
 		ActiveSessions:       len(activeSessions),
 		BlockedSessions:      blockedCount,
 		PendingApprovalCount: statusCounts[statusPendingApproval],
-		ActiveThreadsCount:   len(activeRoots),
+		ActiveThreadsCount:   openCount,
+		ClosedThreadsCount:   closedCount,
 		StatusCounts:         statusCounts,
 	}, nil
 }
@@ -103,11 +112,19 @@ func (s *threadService) ListThreads(ctx context.Context, filter schema.ThreadFil
 		return schema.ThreadListResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
 	}
 	box := strings.ToLower(strings.TrimSpace(filter.Box))
-	if box != "" && box != "all" && box != statusPendingApproval && box != "active" {
+	switch box {
+	case "", threadStatusOpen, "active":
+		box = threadStatusOpen
+	case statusPendingApproval, threadStatusClosed, "all":
+	default:
 		return schema.ThreadListResponse{}, fmt.Errorf("%w: invalid box filter %q", contract.ErrInvalidInput, filter.Box)
 	}
 
 	msgs, err := s.handoffs.List(ctx, "")
+	if err != nil {
+		return schema.ThreadListResponse{}, err
+	}
+	threadStates, err := s.handoffs.ListThreadStates(ctx)
 	if err != nil {
 		return schema.ThreadListResponse{}, err
 	}
@@ -116,8 +133,13 @@ func (s *threadService) ListThreads(ctx context.Context, filter schema.ThreadFil
 	threads := make([]schema.ThreadSummary, 0, len(groups))
 	for rootID, group := range groups {
 		sortMessagesChronologically(group)
-		summary, hasActive := buildThreadSummary(rootID, group)
-		if !matchesThreadFilter(group, summary, hasActive, box, filter.ToMode, filter.SessionID) {
+		var st *schema.ThreadStateResponse
+		if ts, ok := threadStates[rootID]; ok {
+			tsCopy := ts
+			st = &tsCopy
+		}
+		summary := buildThreadSummary(rootID, group, st)
+		if !matchesThreadFilter(group, summary, box, filter.ToMode, filter.SessionID) {
 			continue
 		}
 		threads = append(threads, summary)
@@ -154,6 +176,25 @@ func (s *threadService) GetThread(ctx context.Context, rootID string) (schema.Th
 	rootMsg := findRootMessage(trimmedRoot, msgs)
 	boardPath := normalizeBoardPath(s.workspaceRoot, rootMsg.BoardPath, trimmedRoot)
 
+	// Sort messages latest-first (created_at DESC) for the detail thread pane.
+	sortMessagesLatestFirst(msgs)
+
+	threadStatus := threadStatusOpen
+	var closedBy string
+	var closedAt *time.Time
+	st, stErr := s.handoffs.GetThreadState(ctx, trimmedRoot)
+	if stErr != nil {
+		if !errors.Is(stErr, contract.ErrNotFound) {
+			return schema.ThreadDetailResponse{}, stErr
+		}
+	} else if st != nil {
+		if st.Status != "" {
+			threadStatus = st.Status
+		}
+		closedBy = st.ClosedBy
+		closedAt = st.ClosedAt
+	}
+
 	boardMarkdown := ""
 	if s.files != nil {
 		fc, readErr := s.files.ReadWorkspaceFile(ctx, boardPath)
@@ -179,6 +220,9 @@ func (s *threadService) GetThread(ctx context.Context, rootID string) (schema.Th
 	return schema.ThreadDetailResponse{
 		RootID:           trimmedRoot,
 		Subject:          rootMsg.Summary,
+		ThreadStatus:     threadStatus,
+		ClosedBy:         closedBy,
+		ClosedAt:         closedAt,
 		BoardPath:        boardPath,
 		BoardMarkdown:    boardMarkdown,
 		GitDiffStat:      gitDiff,
@@ -200,60 +244,6 @@ func (s *threadService) SendMessage(ctx context.Context, req schema.SendMessageR
 	}
 	s.notify()
 	return msg, nil
-}
-
-func (s *threadService) AskMessage(ctx context.Context, parentID string, req schema.AskMessageRequest) (schema.AskMessageResponse, error) {
-	if s.handoffs == nil {
-		return schema.AskMessageResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
-	}
-	trimmedID := strings.TrimSpace(parentID)
-	if trimmedID == "" {
-		return schema.AskMessageResponse{}, fmt.Errorf("%w: parent_id is required", contract.ErrInvalidInput)
-	}
-	if err := req.Validate(); err != nil {
-		return schema.AskMessageResponse{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
-	}
-	res, err := s.handoffs.Ask(ctx, trimmedID, req, defaultWebActor)
-	if err != nil {
-		return schema.AskMessageResponse{}, err
-	}
-	s.notify()
-	return res, nil
-}
-
-func (s *threadService) ReplyMessage(ctx context.Context, id string, req schema.ReplyMessageRequest) (schema.ReplyMessageResponse, error) {
-	if s.handoffs == nil {
-		return schema.ReplyMessageResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
-	}
-	trimmedID := strings.TrimSpace(id)
-	if trimmedID == "" {
-		return schema.ReplyMessageResponse{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
-	}
-	if err := req.Validate(); err != nil {
-		return schema.ReplyMessageResponse{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
-	}
-	res, err := s.handoffs.Reply(ctx, trimmedID, req, defaultWebActor)
-	if err != nil {
-		return schema.ReplyMessageResponse{}, err
-	}
-	s.notify()
-	return res, nil
-}
-
-func (s *threadService) ResolveMessage(ctx context.Context, id string, req schema.ResolveMessageRequest) (schema.ResolveMessageResponse, error) {
-	if s.handoffs == nil {
-		return schema.ResolveMessageResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
-	}
-	trimmedID := strings.TrimSpace(id)
-	if trimmedID == "" {
-		return schema.ResolveMessageResponse{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
-	}
-	res, err := s.handoffs.Resolve(ctx, trimmedID, req, defaultWebActor)
-	if err != nil {
-		return schema.ResolveMessageResponse{}, err
-	}
-	s.notify()
-	return res, nil
 }
 
 func (s *threadService) ApproveMessage(ctx context.Context, id string) (schema.ApproveMessageResponse, error) {
@@ -291,20 +281,73 @@ func (s *threadService) RejectMessage(ctx context.Context, id string, req schema
 	return msg, nil
 }
 
-func (s *threadService) CancelMessage(ctx context.Context, id string, req schema.CancelMessageRequest) (schema.Message, error) {
+func (s *threadService) CloseThread(ctx context.Context, rootID string) (schema.ThreadStateResponse, error) {
 	if s.handoffs == nil {
-		return schema.Message{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
+		return schema.ThreadStateResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedRoot := strings.TrimSpace(rootID)
+	if trimmedRoot == "" {
+		return schema.ThreadStateResponse{}, fmt.Errorf("%w: root_id is required", contract.ErrInvalidInput)
+	}
+	res, err := s.handoffs.CloseThread(ctx, trimmedRoot, defaultWebActor)
+	if err != nil {
+		return schema.ThreadStateResponse{}, err
+	}
+	s.notify()
+	return res, nil
+}
+
+func (s *threadService) ReopenThread(ctx context.Context, rootID string) (schema.ThreadStateResponse, error) {
+	if s.handoffs == nil {
+		return schema.ThreadStateResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedRoot := strings.TrimSpace(rootID)
+	if trimmedRoot == "" {
+		return schema.ThreadStateResponse{}, fmt.Errorf("%w: root_id is required", contract.ErrInvalidInput)
+	}
+	res, err := s.handoffs.ReopenThread(ctx, trimmedRoot, defaultWebActor)
+	if err != nil {
+		return schema.ThreadStateResponse{}, err
+	}
+	s.notify()
+	return res, nil
+}
+
+func (s *threadService) DeleteThread(ctx context.Context, rootID string) (schema.DeleteResponse, error) {
+	if s.handoffs == nil {
+		return schema.DeleteResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedRoot := strings.TrimSpace(rootID)
+	if trimmedRoot == "" {
+		return schema.DeleteResponse{}, fmt.Errorf("%w: root_id is required", contract.ErrInvalidInput)
+	}
+	if err := s.handoffs.DeleteThread(ctx, trimmedRoot); err != nil {
+		return schema.DeleteResponse{}, err
+	}
+	s.notify()
+	return schema.DeleteResponse{
+		DeletedID: trimmedRoot,
+		RootID:    trimmedRoot,
+	}, nil
+}
+
+func (s *threadService) DeleteMessage(ctx context.Context, id string) (schema.DeleteResponse, error) {
+	if s.handoffs == nil {
+		return schema.DeleteResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
 	}
 	trimmedID := strings.TrimSpace(id)
 	if trimmedID == "" {
-		return schema.Message{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
+		return schema.DeleteResponse{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
 	}
-	msg, err := s.handoffs.Cancel(ctx, trimmedID, req.Reason, defaultWebActor)
+	rootID, err := s.handoffs.DeleteMessage(ctx, trimmedID)
 	if err != nil {
-		return schema.Message{}, err
+		return schema.DeleteResponse{}, err
 	}
 	s.notify()
-	return msg, nil
+	return schema.DeleteResponse{
+		DeletedID: trimmedID,
+		RootID:    rootID,
+	}, nil
 }
 
 func (s *threadService) notify() {
@@ -342,22 +385,8 @@ func (s *threadService) collectSenderViolations(ctx context.Context, msgs []sche
 func newEmptyStatusCounts() map[string]int {
 	return map[string]int{
 		statusPendingApproval: 0,
-		statusQueued:          0,
-		statusDelivered:       0,
-		statusInProgress:      0,
-		statusWaitingResponse: 0,
-		statusResolved:        0,
+		statusSent:            0,
 		statusRejected:        0,
-		statusCancelled:       0,
-	}
-}
-
-func isActiveHandoffStatus(status string) bool {
-	switch status {
-	case statusPendingApproval, statusQueued, statusDelivered, statusInProgress, statusWaitingResponse:
-		return true
-	default:
-		return false
 	}
 }
 
@@ -386,6 +415,15 @@ func sortMessagesChronologically(msgs []schema.Message) {
 	})
 }
 
+func sortMessagesLatestFirst(msgs []schema.Message) {
+	sort.Slice(msgs, func(i, j int) bool {
+		if msgs[i].CreatedAt.Equal(msgs[j].CreatedAt) {
+			return msgs[i].ID > msgs[j].ID
+		}
+		return msgs[i].CreatedAt.After(msgs[j].CreatedAt)
+	})
+}
+
 func findRootMessage(rootID string, sortedMsgs []schema.Message) schema.Message {
 	for _, msg := range sortedMsgs {
 		if msg.ID == rootID {
@@ -395,57 +433,73 @@ func findRootMessage(rootID string, sortedMsgs []schema.Message) schema.Message 
 	return sortedMsgs[0]
 }
 
-func buildThreadSummary(rootID string, sortedMsgs []schema.Message) (schema.ThreadSummary, bool) {
+func buildThreadSummary(rootID string, sortedMsgs []schema.Message, st *schema.ThreadStateResponse) schema.ThreadSummary {
 	rootMsg := findRootMessage(rootID, sortedMsgs)
 	latest := sortedMsgs[len(sortedMsgs)-1]
 	maxUpdated := latest.UpdatedAt
 	hasPending := false
-	hasWaiting := false
-	hasActive := false
 
 	for _, msg := range sortedMsgs {
 		if msg.Status == statusPendingApproval {
 			hasPending = true
-		}
-		if msg.Status == statusWaitingResponse {
-			hasWaiting = true
-		}
-		if isActiveHandoffStatus(msg.Status) {
-			hasActive = true
 		}
 		if msg.UpdatedAt.After(maxUpdated) {
 			maxUpdated = msg.UpdatedAt
 		}
 	}
 
+	threadStatus := threadStatusOpen
+	var closedBy string
+	var closedAt *time.Time
+	if st != nil {
+		if st.Status != "" {
+			threadStatus = st.Status
+		}
+		closedBy = st.ClosedBy
+		closedAt = st.ClosedAt
+		if st.UpdatedAt.After(maxUpdated) {
+			maxUpdated = st.UpdatedAt
+		}
+	}
+
 	return schema.ThreadSummary{
 		RootID:             rootID,
 		Subject:            rootMsg.Summary,
+		ThreadStatus:       threadStatus,
+		ClosedBy:           closedBy,
+		ClosedAt:           closedAt,
 		LatestMessageID:    latest.ID,
 		LatestType:         latest.Type,
 		LatestStatus:       latest.Status,
 		LatestFrom:         latest.From,
 		LatestTo:           latest.To,
 		HasPendingApproval: hasPending,
-		HasWaitingResponse: hasWaiting,
+		HasWaitingResponse: false,
 		MessageCount:       len(sortedMsgs),
 		UpdatedAt:          maxUpdated,
-	}, hasActive
+	}
 }
 
 func matchesThreadFilter(
 	group []schema.Message,
 	summary schema.ThreadSummary,
-	hasActive bool,
 	box string,
 	toMode string,
 	sessionID string,
 ) bool {
-	if box == statusPendingApproval && !summary.HasPendingApproval {
-		return false
-	}
-	if box == "active" && !hasActive {
-		return false
+	switch box {
+	case statusPendingApproval:
+		if !summary.HasPendingApproval {
+			return false
+		}
+	case threadStatusOpen:
+		if summary.ThreadStatus != threadStatusOpen {
+			return false
+		}
+	case threadStatusClosed:
+		if summary.ThreadStatus != threadStatusClosed {
+			return false
+		}
 	}
 	if mode := strings.TrimSpace(toMode); mode != "" && !groupHasToMode(group, mode) {
 		return false

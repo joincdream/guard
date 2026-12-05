@@ -84,14 +84,22 @@ func run(args []string) int {
 }
 
 func resolveWorkspaceRoot(explicit string) (string, error) {
-	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		return filepath.Abs(trimmed)
+	target := strings.TrimSpace(explicit)
+	if target == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		target = cwd
 	}
-	cwd, err := os.Getwd()
+	abs, err := filepath.Abs(target)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Abs(cwd)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	return abs, nil
 }
 
 func warnIfNonLoopback(addr string, logger *slog.Logger) {

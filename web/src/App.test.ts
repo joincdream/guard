@@ -21,7 +21,8 @@ function createUiFixtures() {
     blocked_sessions: 1,
     pending_approval_count: 1,
     active_threads_count: 2,
-    status_counts: { pending_approval: 1, in_progress: 1 },
+    closed_threads_count: 1,
+    status_counts: { pending_approval: 1, sent: 1 },
   };
 
   const pendingMsg: Message = {
@@ -43,6 +44,7 @@ function createUiFixtures() {
     {
       root_id: 'hnd-root-1',
       subject: 'Frontend Stage 4 Review',
+      thread_status: 'open',
       latest_message_id: 'hnd-msg-1',
       latest_type: 'task',
       latest_status: 'pending_approval',
@@ -58,6 +60,7 @@ function createUiFixtures() {
   const threadDetail: ThreadDetailResponse = {
     root_id: 'hnd-root-1',
     subject: 'Frontend Stage 4 Review',
+    thread_status: 'open',
     board_path: '.guard/board/hnd-root-1.md',
     board_markdown: '# Shared Board\nSafe content',
     git_diff_stat: { available: true, summary: '2 files changed', files: ['web/src/App.vue'] },
@@ -109,17 +112,27 @@ function createUiFixtures() {
     listThreads: vi.fn().mockResolvedValue({ threads }),
     getThread: vi.fn().mockResolvedValue(threadDetail),
     sendMessage: vi.fn().mockResolvedValue(pendingMsg),
-    askMessage: vi.fn().mockResolvedValue({ parent: pendingMsg, child: pendingMsg }),
-    replyMessage: vi.fn().mockResolvedValue({ resolved: { ...pendingMsg, status: 'resolved' } }),
-    resolveMessage: vi.fn().mockResolvedValue({ resolved: { ...pendingMsg, status: 'resolved' } }),
     approveMessage: vi.fn().mockResolvedValue({
-      message: { ...pendingMsg, status: 'delivered' },
+      message: { ...pendingMsg, status: 'sent' },
       session_id: 'dev-01',
       scope_locked: true,
       buffered: false,
     }),
     rejectMessage: vi.fn().mockResolvedValue({ ...pendingMsg, status: 'rejected', reject_reason: 'needs work' }),
-    cancelMessage: vi.fn().mockResolvedValue({ ...pendingMsg, status: 'cancelled' }),
+    closeThread: vi.fn().mockResolvedValue({
+      root_id: 'hnd-root-1',
+      status: 'closed',
+      closed_by: 'human',
+      closed_at: '2026-12-05T00:00:00Z',
+      updated_at: '2026-12-05T00:00:00Z',
+    }),
+    reopenThread: vi.fn().mockResolvedValue({
+      root_id: 'hnd-root-1',
+      status: 'open',
+      updated_at: '2026-12-05T00:01:00Z',
+    }),
+    deleteThread: vi.fn().mockResolvedValue({ deleted_id: 'hnd-root-1', root_id: 'hnd-root-1' }),
+    deleteMessage: vi.fn().mockResolvedValue({ deleted_id: 'hnd-msg-1', root_id: 'hnd-root-1' }),
     listSessions: vi.fn().mockResolvedValue({ sessions }),
     getSessionPolicy: vi.fn().mockResolvedValue(policy),
     resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-01', violation_count: 0 }),
@@ -320,48 +333,56 @@ describe('App.vue (UI Integration Blackbox)', () => {
       msg: Message;
       wantButtons: string[];
       forbidButtons: string[];
+      wantBadge?: RegExp;
     }> = [
       {
-        name: 'delivered root',
-        msg: makeMsg('m-del-root', 'delivered'),
-        wantButtons: ['완료 처리', '작업 취소'],
-        forbidButtons: ['완료 및 회신', '답장', '질문', '승인', '반려'],
+        name: 'pending_approval message',
+        msg: makeMsg('m-pending', 'pending_approval'),
+        wantButtons: ['승인', '반려', '삭제'],
+        forbidButtons: ['완료 처리', '완료 및 회신', '작업 취소', '답장', '질문'],
+        wantBadge: /pending_approval/i,
       },
       {
-        name: 'delivered child',
-        msg: makeMsg('m-del-child', 'delivered', 'hnd-root-1'),
-        wantButtons: ['완료 및 회신', '작업 취소'],
-        forbidButtons: ['완료 처리', '답장', '질문'],
+        name: 'sent message',
+        msg: makeMsg('m-sent', 'sent'),
+        wantButtons: ['삭제'],
+        forbidButtons: ['승인', '반려', '완료 처리', '작업 취소', '답장', '질문'],
+        wantBadge: /sent/i,
       },
       {
-        name: 'in_progress root',
-        msg: makeMsg('m-ip-root', 'in_progress'),
-        wantButtons: ['완료 처리', '작업 취소'],
-        forbidButtons: ['완료 및 회신', '답장', '질문'],
+        name: 'rejected message',
+        msg: makeMsg('m-rejected', 'rejected'),
+        wantButtons: ['삭제'],
+        forbidButtons: ['승인', '반려', '완료 처리', '작업 취소', '답장', '질문'],
+        wantBadge: /rejected/i,
       },
       {
-        name: 'in_progress child',
-        msg: makeMsg('m-ip-child', 'in_progress', 'hnd-root-1'),
-        wantButtons: ['완료 및 회신', '작업 취소'],
-        forbidButtons: ['완료 처리', '답장', '질문'],
+        name: 'legacy delivered normalized to sent',
+        msg: makeMsg('m-leg-del', 'delivered'),
+        wantButtons: ['삭제'],
+        forbidButtons: ['승인', '반려', '완료 처리', '작업 취소'],
+        wantBadge: /sent/i,
       },
       {
-        name: 'waiting_response',
-        msg: makeMsg('m-wait', 'waiting_response'),
-        wantButtons: ['작업 취소'],
-        forbidButtons: ['완료 처리', '완료 및 회신', '답장', '질문'],
+        name: 'legacy queued normalized to sent',
+        msg: makeMsg('m-leg-q', 'queued'),
+        wantButtons: ['삭제'],
+        forbidButtons: ['승인', '반려', '완료 처리', '작업 취소'],
+        wantBadge: /sent/i,
       },
       {
-        name: 'queued',
-        msg: makeMsg('m-queued', 'queued'),
-        wantButtons: ['작업 취소'],
-        forbidButtons: ['완료 처리', '답장', '질문', '승인', '반려'],
+        name: 'legacy in_progress normalized to sent',
+        msg: makeMsg('m-leg-ip', 'in_progress'),
+        wantButtons: ['삭제'],
+        forbidButtons: ['승인', '반려', '완료 처리', '작업 취소'],
+        wantBadge: /sent/i,
       },
       {
-        name: 'resolved terminal',
-        msg: makeMsg('m-resolved', 'resolved'),
-        wantButtons: [],
-        forbidButtons: ['완료 처리', '완료 및 회신', '작업 취소', '답장', '질문', '승인', '반려'],
+        name: 'legacy resolved normalized to sent',
+        msg: makeMsg('m-leg-res', 'resolved'),
+        wantButtons: ['삭제'],
+        forbidButtons: ['승인', '반려', '완료 처리', '작업 취소'],
+        wantBadge: /sent/i,
       },
     ];
 
@@ -369,6 +390,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
       vi.mocked(api.getThread).mockResolvedValueOnce({
         root_id: 'hnd-root-1',
         subject: 'Frontend Stage 4 Review',
+        thread_status: 'open',
         board_path: '.guard/board/hnd-root-1.md',
         board_markdown: '# Board',
         git_diff_stat: { available: false },
@@ -390,107 +412,139 @@ describe('App.vue (UI Integration Blackbox)', () => {
       for (const forbid of tc.forbidButtons) {
         expect(btnTexts, `${tc.name}: forbidden button "${forbid}"`).not.toContain(forbid);
       }
-
-      if (tc.wantButtons.includes('작업 취소')) {
-        const cancelBtn = findButtonByText(wrapper, /^\s*작업 취소\s*$/);
-        const title = cancelBtn?.attributes('title') ?? '';
-        expect(title, `${tc.name}: cancel tooltip should mention Scope Lock`).toContain('Scope Lock');
+      if (tc.wantBadge) {
+        expect(wrapper.find('main').text(), `${tc.name}: badge normalization`).toMatch(tc.wantBadge);
       }
 
       wrapper.unmount();
     }
   });
 
-  it('TC-FE-UI-08: submits ResolveModal without summary for root ticket and shows reply notice for child ticket', async () => {
-    const deliveredRoot: Message = {
-      id: 'hnd-del-root',
+  it('TC-FE-UI-08: supports v3 thread close/reopen/delete modals, message delete cancel/confirm, mode-only labels & latest-first order', async () => {
+    const latestPending: Message = {
+      id: 'hnd-msg-latest',
+      root_id: 'hnd-root-1',
+      board_path: '.guard/board/hnd-root-1.md',
+      type: 'verify',
+      from: { mode: 'review', session_id: 'a363ec6d' },
+      to: { mode: 'plan', session_id: '2f9511e3' },
+      summary: 'Latest Pending Message',
+      status: 'pending_approval',
+      created_at: '2026-12-05T10:05:00Z',
+      updated_at: '2026-12-05T10:05:00Z',
+    };
+    const olderSentFallback: Message = {
+      id: 'hnd-msg-older',
       root_id: 'hnd-root-1',
       board_path: '.guard/board/hnd-root-1.md',
       type: 'task',
-      from: { mode: 'plan', session_id: 'plan-01' },
+      from: { session_id: 'sess-99' },
       to: { mode: 'dev', session_id: 'dev-01' },
-      summary: 'Root delivered task',
-      status: 'delivered',
-      created_at: '2026-12-03T10:00:00Z',
-      updated_at: '2026-12-03T10:00:00Z',
-    };
-    const inProgressChild: Message = {
-      id: 'hnd-ip-child',
-      root_id: 'hnd-root-1',
-      parent_id: 'hnd-del-root',
-      board_path: '.guard/board/hnd-root-1.md',
-      type: 'review',
-      from: { mode: 'dev', session_id: 'dev-01' },
-      to: { mode: 'plan', session_id: 'plan-01' },
-      summary: 'Child question',
-      status: 'in_progress',
-      created_at: '2026-12-03T10:05:00Z',
-      updated_at: '2026-12-03T10:05:00Z',
+      summary: 'Older Sent Message',
+      status: 'sent',
+      created_at: '2026-12-05T10:00:00Z',
+      updated_at: '2026-12-05T10:00:00Z',
     };
 
     vi.mocked(api.getThread).mockResolvedValue({
       root_id: 'hnd-root-1',
       subject: 'Frontend Stage 4 Review',
+      thread_status: 'open',
       board_path: '.guard/board/hnd-root-1.md',
       board_markdown: '# Board',
       git_diff_stat: { available: false },
       sender_violations: {},
-      messages: [deliveredRoot, inProgressChild],
+      messages: [latestPending, olderSentFallback],
     });
 
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    const threadBtn = findButtonByText(wrapper, /Frontend Stage 4 Review/);
-    await threadBtn?.trigger('click');
+    await findButtonByText(wrapper, /Frontend Stage 4 Review/)?.trigger('click');
     await flushPromises();
 
-    // 1. 일반 루트 티켓: 완료 처리 클릭 -> 요약 입력 없이 바로 제출
-    const resolveRootBtn = findButtonByText(wrapper, /^\s*완료 처리\s*$/);
-    expect(resolveRootBtn).toBeDefined();
-    await resolveRootBtn?.trigger('click');
+    const mainText = wrapper.find('main').text();
+    // FE-UI-07: 최신 메시지 상단 렌더링
+    expect(mainText.indexOf('Latest Pending Message')).toBeGreaterThanOrEqual(0);
+    expect(mainText.indexOf('Older Sent Message')).toBeGreaterThan(mainText.indexOf('Latest Pending Message'));
+
+    // FE-UI-02: 모드명 단독 표기(괄호 세션 ID 미노출) + mode 누락 시 session_id 폴백
+    expect(mainText).toContain('REVIEW');
+    expect(mainText).toContain('PLAN');
+    expect(mainText).not.toContain('REVIEW(a363ec6d)');
+    expect(mainText).toContain('sess-99');
+
+    // FE-UI-03: 스레드 닫기 -> closeThread 호출
+    const closeBtn = findMainButton(wrapper, /스레드 닫기/);
+    expect(closeBtn).toBeDefined();
+    await closeBtn?.trigger('click');
+    await flushPromises();
+    expect(api.closeThread).toHaveBeenCalledWith('hnd-root-1');
+
+    // closed 상태 스레드 진입 -> 다시 열기 -> reopenThread 호출
+    vi.mocked(api.getThread).mockResolvedValueOnce({
+      root_id: 'hnd-root-1',
+      subject: 'Frontend Stage 4 Review',
+      thread_status: 'closed',
+      board_path: '.guard/board/hnd-root-1.md',
+      board_markdown: '# Board',
+      git_diff_stat: { available: false },
+      sender_violations: {},
+      messages: [latestPending, olderSentFallback],
+    });
+    await findMainButton(wrapper, /받은 편지함/)?.trigger('click');
+    await flushPromises();
+    await findButtonByText(wrapper, /Frontend Stage 4 Review/)?.trigger('click');
     await flushPromises();
 
-    expect(document.body.textContent ?? '').not.toContain('상위 티켓에 회신 알림이 전달됩니다');
+    const reopenBtn = findMainButton(wrapper, /다시 열기/);
+    expect(reopenBtn).toBeDefined();
+    await reopenBtn?.trigger('click');
+    await flushPromises();
+    expect(api.reopenThread).toHaveBeenCalledWith('hnd-root-1');
 
-    const rootModalButtons = Array.from(document.body.querySelectorAll('button'));
-    const rootSubmit = [...rootModalButtons].reverse().find((b) => /완료 처리|확인|제출/i.test(b.textContent ?? ''));
-    expect(rootSubmit).toBeDefined();
-    rootSubmit?.click();
+    // FE-UI-06: 개별 메시지 삭제 모달 취소 -> deleteMessage 미호출 / 확인 -> deleteMessage 호출
+    const deleteBtns = wrapper.find('main').findAll('button').filter((b) => /^\s*삭제\s*$/.test(b.text()));
+    // deleteBtns[0]은 상단 툴바 스레드 삭제, deleteBtns[1]은 첫 번째 메시지 카드 삭제
+    expect(deleteBtns.length).toBeGreaterThanOrEqual(2);
+    await deleteBtns[1]?.trigger('click');
     await flushPromises();
 
-    expect(api.resolveMessage).toHaveBeenCalledWith(
-      'hnd-del-root',
-      expect.objectContaining({ outcome: 'completed' }),
+    const cancelModalBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      /^\s*취소\s*$/.test(b.textContent ?? ''),
     );
-
-    // 2. 하위 질문 티켓: 완료 및 회신 클릭 -> 안내 배너 노출 및 선택 요약 제출
-    vi.mocked(api.resolveMessage).mockClear();
-    const resolveChildBtn = findButtonByText(wrapper, /^\s*완료 및 회신\s*$/);
-    expect(resolveChildBtn).toBeDefined();
-    await resolveChildBtn?.trigger('click');
+    expect(cancelModalBtn).toBeDefined();
+    cancelModalBtn?.click();
     await flushPromises();
+    expect(api.deleteMessage).not.toHaveBeenCalled();
 
-    expect(document.body.textContent ?? '').toContain('상위 티켓에 회신 알림이 전달됩니다');
-
-    const textareaEl = document.body.querySelector('textarea');
-    expect(textareaEl).not.toBeNull();
-    if (textareaEl) {
-      textareaEl.value = '확인 후 회신합니다';
-      textareaEl.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    await deleteBtns[1]?.trigger('click');
     await flushPromises();
-
-    const childModalButtons = Array.from(document.body.querySelectorAll('button'));
-    const childSubmit = [...childModalButtons].reverse().find((b) => /완료 및 회신|완료 처리|확인|제출/i.test(b.textContent ?? ''));
-    expect(childSubmit).toBeDefined();
-    childSubmit?.click();
+    const confirmMsgDelBtn = [...Array.from(document.body.querySelectorAll('button'))]
+      .reverse()
+      .find((b) => /삭제/.test(b.textContent ?? ''));
+    confirmMsgDelBtn?.click();
     await flushPromises();
+    expect(api.deleteMessage).toHaveBeenCalledWith('hnd-msg-latest');
 
-    expect(api.resolveMessage).toHaveBeenCalledWith(
-      'hnd-ip-child',
-      expect.objectContaining({ outcome: 'completed', summary: '확인 후 회신합니다' }),
+    // FE-UI-04: 스레드 삭제 모달 취소 -> 미호출 / 확인 -> deleteThread 호출
+    await deleteBtns[0]?.trigger('click');
+    await flushPromises();
+    const cancelThreadDelBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      /^\s*취소\s*$/.test(b.textContent ?? ''),
     );
+    cancelThreadDelBtn?.click();
+    await flushPromises();
+    expect(api.deleteThread).not.toHaveBeenCalled();
+
+    await deleteBtns[0]?.trigger('click');
+    await flushPromises();
+    const confirmThreadDelBtn = [...Array.from(document.body.querySelectorAll('button'))]
+      .reverse()
+      .find((b) => /삭제/.test(b.textContent ?? ''));
+    confirmThreadDelBtn?.click();
+    await flushPromises();
+    expect(api.deleteThread).toHaveBeenCalledWith('hnd-root-1');
 
     wrapper.unmount();
   });
@@ -537,17 +591,17 @@ describe('App.vue (UI Integration Blackbox)', () => {
     const sidebarTexts = aside.findAll('button').map((b) => b.text().trim());
     const inboxIdx = sidebarTexts.findIndex((t) => t.startsWith('받은 편지함'));
     const pendingIdx = sidebarTexts.findIndex((t) => t.startsWith('승인 대기'));
-    const activeIdx = sidebarTexts.findIndex((t) => t.startsWith('진행 중'));
+    const closedIdx = sidebarTexts.findIndex((t) => t.startsWith('종료됨'));
     expect(inboxIdx).toBeGreaterThanOrEqual(0);
     expect(pendingIdx).toBeGreaterThan(inboxIdx);
-    expect(activeIdx).toBeGreaterThan(pendingIdx);
+    expect(closedIdx).toBeGreaterThan(pendingIdx);
 
     const inboxBtn = findSidebarButton(wrapper, /^\s*받은 편지함/);
     const pendingBtn = findSidebarButton(wrapper, /^\s*승인 대기/);
-    const activeBtn = findSidebarButton(wrapper, /^\s*진행 중/);
+    const closedBtn = findSidebarButton(wrapper, /^\s*종료됨/);
     expect(inboxBtn?.classes()).toContain('bg-surface-active');
     expect(pendingBtn?.classes()).not.toContain('bg-surface-active');
-    expect(activeBtn?.classes()).not.toContain('bg-surface-active');
+    expect(closedBtn?.classes()).not.toContain('bg-surface-active');
 
     // Label 3-state indicators
     const planLabel = findSidebarLabelButton(wrapper, 'PLAN');
@@ -578,9 +632,9 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(findButtonByText(wrapper, /^\s*ALL\s*$/i)).toBeUndefined();
 
     // Thread list header (scoped to h2 + adjacent count) shows view title and thread count
-    const { heading, containerText } = findListViewHeader(wrapper, '받은 편지함');
+    const { heading, containerText } = findListViewHeader(wrapper, '받은 편지함 (Open)');
     expect(heading).toBeDefined();
-    expect(containerText).toMatch(/받은 편지함\s*1\b/);
+    expect(containerText).toMatch(/받은 편지함 \(Open\)\s*1\b/);
 
     wrapper.unmount();
   });
@@ -597,7 +651,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
 
     expect(api.listThreads).toHaveBeenCalledTimes(1);
     expect(api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'all', to_mode: 'dev' }),
+      expect.objectContaining({ box: 'open', to_mode: 'dev' }),
     );
     expect(findListViewHeader(wrapper, '라벨 · DEV').heading).toBeDefined();
     expect(devLabelBtn?.classes()).toContain('bg-surface-active');
@@ -626,7 +680,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
 
     expect(api.listThreads).toHaveBeenCalledTimes(1);
     const inboxCall = vi.mocked(api.listThreads).mock.calls[0]?.[0];
-    expect(inboxCall?.box).toBe('all');
+    expect(inboxCall?.box).toBe('open');
     expect(inboxCall?.to_mode).toBeUndefined();
     expect(inboxBtn?.classes()).toContain('bg-surface-active');
 
@@ -701,6 +755,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
       {
         root_id: 'hnd-root-1',
         subject: 'First Thread',
+        thread_status: 'open',
         latest_message_id: 'm-1',
         latest_type: 'task',
         latest_status: 'pending_approval',
@@ -714,9 +769,10 @@ describe('App.vue (UI Integration Blackbox)', () => {
       {
         root_id: 'hnd-root-2',
         subject: 'Second Thread',
+        thread_status: 'open',
         latest_message_id: 'm-2',
         latest_type: 'verify',
-        latest_status: 'in_progress',
+        latest_status: 'sent',
         latest_from: { mode: 'dev', session_id: 'dev-01' },
         latest_to: { mode: 'test', session_id: 'test-01' },
         has_pending_approval: false,
@@ -727,9 +783,10 @@ describe('App.vue (UI Integration Blackbox)', () => {
       {
         root_id: 'hnd-root-3',
         subject: 'Third Thread',
+        thread_status: 'open',
         latest_message_id: 'm-3',
         latest_type: 'review',
-        latest_status: 'resolved',
+        latest_status: 'sent',
         latest_from: { mode: 'test', session_id: 'test-01' },
         latest_to: { mode: 'review', session_id: 'rev-01' },
         has_pending_approval: false,
@@ -742,6 +799,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     vi.mocked(api.getThread).mockImplementation(async (rootId: string) => ({
       root_id: rootId,
       subject: threeThreads.find((t) => t.root_id === rootId)?.subject ?? rootId,
+      thread_status: 'open',
       board_path: `.guard/board/${rootId}.md`,
       board_markdown: `# Board ${rootId}`,
       git_diff_stat: { available: false },
@@ -757,7 +815,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await flushPromises();
 
     expect(api.getThread).toHaveBeenLastCalledWith('hnd-root-2');
-    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeUndefined();
+    expect(findListViewHeader(wrapper, '받은 편지함 (Open)').heading).toBeUndefined();
     expect(wrapper.find('main').text()).toContain('Second Thread');
 
     const prevBtn = () => findButtonByText(wrapper, /^\s*이전\s*$/);
@@ -791,9 +849,9 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await backBtn?.trigger('click');
     await flushPromises();
 
-    const { heading, containerText } = findListViewHeader(wrapper, '받은 편지함');
+    const { heading, containerText } = findListViewHeader(wrapper, '받은 편지함 (Open)');
     expect(heading).toBeDefined();
-    expect(containerText).toMatch(/받은 편지함\s*3\b/);
+    expect(containerText).toMatch(/받은 편지함 \(Open\)\s*3\b/);
 
     wrapper.unmount();
   });
@@ -804,6 +862,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
         {
           root_id: 'hnd-root-1',
           subject: 'Initial Thread',
+          thread_status: 'open',
           latest_message_id: 'hnd-msg-1',
           latest_type: 'task',
           latest_status: 'pending_approval',
@@ -842,7 +901,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     // 1. Thread detail -> click mailbox in sidebar -> returns to list view
     await findButtonByText(wrapper, /Frontend Stage 4 Review/)?.trigger('click');
     await flushPromises();
-    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeUndefined();
+    expect(findListViewHeader(wrapper, '받은 편지함 (Open)').heading).toBeUndefined();
 
     vi.mocked(api.listThreads).mockClear();
     await findSidebarButton(wrapper, /^\s*승인 대기/)?.trigger('click');
@@ -884,6 +943,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     vi.mocked(api.getThread).mockResolvedValueOnce({
       root_id: 'hnd-root-composed',
       subject: 'Composed Task',
+      thread_status: 'open',
       board_path: '.guard/board/hnd-root-composed.md',
       board_markdown: '# Composed',
       git_diff_stat: { available: false },
@@ -932,6 +992,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
       blocked_sessions: 0,
       pending_approval_count: 0,
       active_threads_count: 0,
+      closed_threads_count: 0,
       status_counts: {},
     });
     vi.mocked(api.listSessions).mockResolvedValueOnce({ sessions: [] });
@@ -945,7 +1006,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     const pendingCountEl = pendingBtn?.findAll('span').find((s) => s.text().trim() === '0');
     expect(pendingCountEl).toBeDefined();
     expect(pendingCountEl?.classes()).not.toContain('text-status-wait');
-    expect(findSidebarButton(wrapper, /^\s*진행 중/)).toBeDefined();
+    expect(findSidebarButton(wrapper, /^\s*종료됨/)).toBeDefined();
 
     // No session chips rendered in <main> (only thread rows remain)
     const sessionChips = wrapper
@@ -983,6 +1044,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
         {
           root_id: 'hnd-root-recovered',
           subject: 'Recovered Thread',
+          thread_status: 'open',
           latest_message_id: 'hnd-msg-recovered',
           latest_type: 'task',
           latest_status: 'in_progress',
@@ -1000,9 +1062,9 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await flushPromises();
 
     expect(api.listThreads).toHaveBeenCalledTimes(1);
-    const { heading, containerText } = findListViewHeader(wrapper, '받은 편지함');
+    const { heading, containerText } = findListViewHeader(wrapper, '받은 편지함 (Open)');
     expect(heading).toBeDefined();
-    expect(containerText).toMatch(/받은 편지함\s*1\b/);
+    expect(containerText).toMatch(/받은 편지함 \(Open\)\s*1\b/);
     expect(wrapper.text()).toContain('Recovered Thread');
     expect(wrapper.text()).not.toContain('Frontend Stage 4 Review');
 
@@ -1024,7 +1086,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(threadBackBtn).toBeDefined();
     await threadBackBtn?.trigger('click');
     await flushPromises();
-    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeDefined();
+    expect(findListViewHeader(wrapper, '받은 편지함 (Open)').heading).toBeDefined();
 
     // 2. Session policy load failure
     vi.mocked(api.getSessionPolicy).mockRejectedValueOnce(new Error('policy fetch failed'));
@@ -1036,7 +1098,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(policyBackBtn).toBeDefined();
     await policyBackBtn?.trigger('click');
     await flushPromises();
-    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeDefined();
+    expect(findListViewHeader(wrapper, '받은 편지함 (Open)').heading).toBeDefined();
 
     // 3. Selected session disappears from sessions list -> shows missing-session notice and allows back
     await findSessionChip(wrapper, 'dev-01')?.trigger('click');
@@ -1057,7 +1119,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(missingBackBtn).toBeDefined();
     await missingBackBtn?.trigger('click');
     await flushPromises();
-    expect(findListViewHeader(wrapper, '받은 편지함').heading).toBeDefined();
+    expect(findListViewHeader(wrapper, '받은 편지함 (Open)').heading).toBeDefined();
 
     wrapper.unmount();
   });

@@ -143,8 +143,8 @@ func TestHandoffCLI01_SendFlagsAndValidation(t *testing.T) {
 	}
 	id := extractHandoffID(t, stdout)
 
-	// inbox --json으로 파싱 결과 단언
-	code, inboxOut, inboxErr := env.run("", nil, "handoff", "inbox", "--json")
+	// inbox --all --json으로 파싱 결과 단언 (v3에서 기본 inbox는 sent만 반환)
+	code, inboxOut, inboxErr := env.run("", nil, "handoff", "inbox", "--all", "--json")
 	if code != 0 {
 		t.Fatalf("expected exit 0 for inbox --json, got %d; stderr=%q", code, inboxErr)
 	}
@@ -197,14 +197,15 @@ func TestHandoffCLI01_SendFlagsAndValidation(t *testing.T) {
 	}
 }
 
-// TC-CLI-02: guard handoff inbox 필터링 및 --all / --json 계약
+// TC-CLI-02: guard handoff inbox 필터링 및 --all / --json 계약 (v3 3-상태 + 스레드 close/reopen/delete)
 func TestHandoffCLI02_InboxFilteringAndJSON(t *testing.T) {
 	env := newIsolatedCLIEnv(t)
 	env.registerActiveSession(t, "sess-dev-cli02", "DEV")
 
-	sendTicket := func(to, summary string) string {
+	sendTicket := func(to, summary string, extra ...string) string {
 		t.Helper()
-		c, out, errOut := env.run("", []string{"AGENT_MODE=PLAN"}, "handoff", "send", "--to", to, "-m", summary)
+		args := append([]string{"handoff", "send", "--to", to, "-m", summary}, extra...)
+		c, out, errOut := env.run("", []string{"AGENT_MODE=PLAN"}, args...)
 		if c != 0 {
 			t.Fatalf("send(%s, %s) failed (exit %d): stdout=%q stderr=%q", to, summary, c, out, errOut)
 		}
@@ -213,17 +214,17 @@ func TestHandoffCLI02_InboxFilteringAndJSON(t *testing.T) {
 
 	pendingDevID := sendTicket("dev", "pending-dev")
 
-	approvedTestID := sendTicket("test", "approved-test")
-	if c, out, errOut := env.run("", nil, "handoff", "approve", approvedTestID); c != 0 {
-		t.Fatalf("approve(%s) failed (exit %d): stdout=%q stderr=%q", approvedTestID, c, out, errOut)
+	sentTestID := sendTicket("test", "sent-test")
+	if c, out, errOut := env.run("", nil, "handoff", "approve", sentTestID); c != 0 {
+		t.Fatalf("approve(%s) failed (exit %d): stdout=%q stderr=%q", sentTestID, c, out, errOut)
 	}
 
-	ackedDevID := sendTicket("dev", "acked-dev")
-	if c, out, errOut := env.run("", nil, "handoff", "approve", ackedDevID); c != 0 {
-		t.Fatalf("approve(%s) failed (exit %d): stdout=%q stderr=%q", ackedDevID, c, out, errOut)
+	closedDevID := sendTicket("dev", "closed-dev")
+	if c, out, errOut := env.run("", nil, "handoff", "approve", closedDevID); c != 0 {
+		t.Fatalf("approve(%s) failed (exit %d): stdout=%q stderr=%q", closedDevID, c, out, errOut)
 	}
-	if c, out, errOut := env.run("", nil, "handoff", "ack", ackedDevID); c != 0 {
-		t.Fatalf("ack(%s) failed (exit %d): stdout=%q stderr=%q", ackedDevID, c, out, errOut)
+	if c, out, errOut := env.run("", nil, "handoff", "close", closedDevID); c != 0 {
+		t.Fatalf("close(%s) failed (exit %d): stdout=%q stderr=%q", closedDevID, c, out, errOut)
 	}
 
 	rejectedPlanID := sendTicket("plan", "rejected-plan")
@@ -244,38 +245,32 @@ func TestHandoffCLI02_InboxFilteringAndJSON(t *testing.T) {
 		return list
 	}
 
-	// (1) guard handoff inbox --json -> 활성 2건만 (pendingDevID, approvedTestID)
-	active := queryJSON("handoff", "inbox", "--json")
-	if len(active) != 2 {
-		t.Fatalf("inbox --json: expected 2 active items, got %d: %+v", len(active), active)
-	}
-	activeSet := map[string]handoff.HandoffStatus{}
-	for _, it := range active {
-		activeSet[it.ID] = it.Status
-	}
-	if activeSet[pendingDevID] != handoff.StatusPendingApproval || activeSet[approvedTestID] != handoff.StatusQueued {
-		t.Fatalf("inbox --json unexpected items: %+v", activeSet)
-	}
-
-	// (2) guard handoff inbox --all --json -> 전체 4건
+	// (1) guard handoff inbox --all --json -> 전체 4건
 	all := queryJSON("handoff", "inbox", "--all", "--json")
 	if len(all) != 4 {
 		t.Fatalf("inbox --all --json: expected 4 items, got %d", len(all))
 	}
 
-	// (3) guard handoff inbox --mode dev --json -> dev 대상 활성 1건(pendingDevID)만
-	devOnly := queryJSON("handoff", "inbox", "--mode", "dev", "--json")
-	if len(devOnly) != 1 || devOnly[0].ID != pendingDevID {
-		t.Fatalf("inbox --mode dev --json: expected only [%s], got %+v", pendingDevID, devOnly)
+	// (2) guard handoff inbox --mode test --json -> open 스레드의 최신 sent (sentTestID) 1건
+	testOnly := queryJSON("handoff", "inbox", "--mode", "test", "--json")
+	if len(testOnly) != 1 || testOnly[0].ID != sentTestID || testOnly[0].Status != handoff.StatusSent {
+		t.Fatalf("inbox --mode test --json: expected only [%s(sent)], got %+v", sentTestID, testOnly)
 	}
+
+	// (3) guard handoff inbox --mode dev --json -> closed 스레드(closedDevID)와 pending(pendingDevID) 제외 -> 0건
+	devOnly := queryJSON("handoff", "inbox", "--mode", "dev", "--json")
+	if len(devOnly) != 0 {
+		t.Fatalf("inbox --mode dev --json: expected 0 items (closed & pending excluded), got %+v", devOnly)
+	}
+	_ = pendingDevID
 }
 
-// TC-CLI-03: approve / reject / ack CLI 상태 전이 및 오류 종료 코드
+// TC-CLI-03: v3 CLI (send --thread, approve, reject, close, reopen, delete) 및 레거시 서브커맨드 제거
 func TestHandoffCLI03_StatusTransitionsAndExitCodes(t *testing.T) {
 	env := newIsolatedCLIEnv(t)
 	env.registerActiveSession(t, "sess-dev-cli03", "DEV")
 
-	// 티켓 A: pending -> approve (0) -> ack (0) -> approve 중복 (1)
+	// 티켓 A: pending_approval -> approve (sent) -> 중복 approve (1)
 	c, outA, errA := env.run("", nil, "handoff", "send", "--to", "dev", "-m", "티켓 A")
 	if c != 0 {
 		t.Fatalf("send A failed: %d %q", c, errA)
@@ -285,25 +280,44 @@ func TestHandoffCLI03_StatusTransitionsAndExitCodes(t *testing.T) {
 	if c, out, errOut := env.run("", nil, "handoff", "approve", idA); c != 0 {
 		t.Fatalf("approve A expected exit 0, got %d (out=%q err=%q)", c, out, errOut)
 	}
-	if c, out, errOut := env.run("", nil, "handoff", "ack", idA); c != 0 {
-		t.Fatalf("ack A expected exit 0, got %d (out=%q err=%q)", c, out, errOut)
-	}
 	if c, out, errOut := env.run("", nil, "handoff", "approve", idA); c != 1 {
 		t.Errorf("duplicate approve A expected exit 1, got %d (out=%q err=%q)", c, out, errOut)
 	}
 
-	// 티켓 B: pending -> reject (0) -> ack 금지 전이 (1)
+	// send --thread + close + reopen + delete
+	c, outChild, errChild := env.run("", nil, "handoff", "send", "--thread", idA, "--to", "test", "-m", "후속 검증")
+	if c != 0 {
+		t.Fatalf("send --thread failed: %d %q", c, errChild)
+	}
+	idChild := extractHandoffID(t, outChild)
+	if c, out, errOut := env.run("", nil, "handoff", "close", idA); c != 0 {
+		t.Fatalf("close A expected exit 0, got %d (out=%q err=%q)", c, out, errOut)
+	}
+	if c, out, errOut := env.run("", nil, "handoff", "reopen", idA); c != 0 {
+		t.Fatalf("reopen A expected exit 0, got %d (out=%q err=%q)", c, out, errOut)
+	}
+	if c, out, errOut := env.run("", nil, "handoff", "delete", "--message", idChild); c != 0 {
+		t.Fatalf("delete --message expected exit 0, got %d (out=%q err=%q)", c, out, errOut)
+	}
+
+	// 티켓 B: pending_approval -> reject (0) -> approve 금지 (1)
 	c, outB, errB := env.run("", nil, "handoff", "send", "--to", "dev", "-m", "티켓 B")
 	if c != 0 {
 		t.Fatalf("send B failed: %d %q", c, errB)
 	}
 	idB := extractHandoffID(t, outB)
-
 	if c, out, errOut := env.run("", nil, "handoff", "reject", idB, "-m", "스펙 변경"); c != 0 {
 		t.Fatalf("reject B expected exit 0, got %d (out=%q err=%q)", c, out, errOut)
 	}
-	if c, out, errOut := env.run("", nil, "handoff", "ack", idB); c != 1 {
-		t.Errorf("ack on rejected B expected exit 1, got %d (out=%q err=%q)", c, out, errOut)
+	if c, out, errOut := env.run("", nil, "handoff", "approve", idB); c != 1 {
+		t.Errorf("approve on rejected B expected exit 1, got %d (out=%q err=%q)", c, out, errOut)
+	}
+
+	// E2E-02: 제거된 레거시 서브커맨드(ack, start, resolve, cancel) 실행 시 exit 1
+	for _, legacyCmd := range []string{"ack", "start", "resolve", "cancel"} {
+		if c, _, _ := env.run("", nil, "handoff", legacyCmd, idA); c != 1 {
+			t.Errorf("legacy subcommand %q expected exit 1, got %d", legacyCmd, c)
+		}
 	}
 
 	// 미존재 ID: approve -> exit 1
@@ -324,11 +338,16 @@ func TestHandoffCLI03_StatusTransitionsAndExitCodes(t *testing.T) {
 	for _, it := range all {
 		byID[it.ID] = it
 	}
-	if byID[idA].Status != handoff.StatusResolved {
-		t.Errorf("ticket A final status: want %q, got %q", handoff.StatusResolved, byID[idA].Status)
+	if byID[idA].Status != handoff.StatusSent {
+		t.Errorf("ticket A final status: want %q, got %q", handoff.StatusSent, byID[idA].Status)
 	}
 	if byID[idB].Status != handoff.StatusRejected || byID[idB].RejectReason != "스펙 변경" {
 		t.Errorf("ticket B final state mismatch: status=%q reason=%q", byID[idB].Status, byID[idB].RejectReason)
+	}
+
+	// 스레드 단위 삭제 확인
+	if c, out, errOut := env.run("", nil, "handoff", "delete", "--thread", idA); c != 0 {
+		t.Fatalf("delete --thread expected exit 0, got %d (out=%q err=%q)", c, out, errOut)
 	}
 }
 

@@ -23,18 +23,18 @@ func telemetryWritePolicy() *core.Policy {
 		Version: "1.0",
 		Rules: []core.Rule{
 			{
-				Name:    "deny-telemetry-root-go",
-				Mode:    core.ModeDev,
-				Type:    "write",
+				Name:     "deny-telemetry-root-go",
+				Mode:     core.ModeDev,
+				Type:     "write",
 				Patterns: []string{"src/internal/telemetry/*.go"},
-				Message: "telemetry root go files are protected",
+				Message:  "telemetry root go files are protected",
 			},
 			{
-				Name:    "deny-telemetry-root-read",
-				Mode:    core.ModeDev,
-				Type:    "read",
+				Name:     "deny-telemetry-root-read",
+				Mode:     core.ModeDev,
+				Type:     "read",
 				Patterns: []string{"src/internal/telemetry/*.go"},
-				Message: "telemetry root go read denied",
+				Message:  "telemetry root go read denied",
 			},
 		},
 	}

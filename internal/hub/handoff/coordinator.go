@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -80,9 +81,18 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 		return HandoffItem{}, err
 	}
 
+	threadID := strings.TrimSpace(req.ThreadID)
 	parentID := strings.TrimSpace(req.ParentID)
 	rootID := id
-	if parentID != "" {
+	if threadID != "" {
+		if !ValidSafeID(threadID) {
+			return HandoffItem{}, fmt.Errorf("%w: invalid thread_id %q", ErrInvalidItem, threadID)
+		}
+		if _, err := c.store.GetThreadState(ctx, threadID); err != nil {
+			return HandoffItem{}, err
+		}
+		rootID = threadID
+	} else if parentID != "" {
 		if !ValidSafeID(parentID) {
 			return HandoffItem{}, fmt.Errorf("%w: invalid parent_id %q", ErrInvalidItem, parentID)
 		}
@@ -160,7 +170,7 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 	if err != nil {
 		return ApproveResult{}, err
 	}
-	if it.Status != StatusPendingApproval && it.Status != StatusPending {
+	if NormalizeLegacyStatus(it.Status, false) != StatusPendingApproval {
 		return ApproveResult{}, fmt.Errorf("%w: ticket %s is in status %q", ErrInvalidTransition, id, it.Status)
 	}
 
@@ -172,53 +182,17 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 	var targetSess *session.Session
 	if c.sessMgr != nil {
 		if it.To.SessionID != "" {
-			sess, err := c.sessMgr.Get(it.To.SessionID)
-			if err != nil {
-				return ApproveResult{}, fmt.Errorf("resolve target session %s: %w", it.To.SessionID, err)
+			sess, getErr := c.sessMgr.Get(it.To.SessionID)
+			if getErr == nil && sess != nil {
+				targetSess = sess
 			}
-			targetSess = sess
 		} else if it.To.Mode != "" {
-			sess, err := c.sessMgr.FindActiveByMode(it.To.Mode, c.workspaceRoot)
-			if err != nil {
-				if !errors.Is(err, session.ErrNoActiveSession) {
-					return ApproveResult{}, fmt.Errorf("find active session for mode %s: %w", it.To.Mode, err)
-				}
-				// No active session for target mode -> offline buffer as queued.
-				updated, trErr := c.store.Transition(ctx, id, StatusQueued, StatusTransition{
-					From:      it.Status,
-					To:        StatusQueued,
-					Actor:     actor,
-					Note:      "approved and queued (no active session)",
-					Timestamp: now,
-				}, nil)
-				if trErr != nil {
-					return ApproveResult{}, trErr
-				}
-				return ApproveResult{
-					Item:     *updated,
-					Buffered: true,
-				}, nil
+			sess, findErr := c.sessMgr.FindActiveByMode(it.To.Mode, c.workspaceRoot)
+			if findErr != nil && !errors.Is(findErr, session.ErrNoActiveSession) {
+				return ApproveResult{}, fmt.Errorf("find active session for mode %s: %w", it.To.Mode, findErr)
 			}
 			targetSess = sess
 		}
-	}
-
-	// If no session manager is configured and no explicit session ID exists, buffer as queued.
-	if targetSess == nil && it.To.SessionID == "" {
-		updated, trErr := c.store.Transition(ctx, id, StatusQueued, StatusTransition{
-			From:      it.Status,
-			To:        StatusQueued,
-			Actor:     actor,
-			Note:      "approved and queued",
-			Timestamp: now,
-		}, nil)
-		if trErr != nil {
-			return ApproveResult{}, trErr
-		}
-		return ApproveResult{
-			Item:     *updated,
-			Buffered: true,
-		}, nil
 	}
 
 	targetSessionID := it.To.SessionID
@@ -230,21 +204,21 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 		}
 	}
 
-	scopeLocked := ShouldApplyScopeLock(*it, targetMode, nil)
-	if scopeLocked && c.sessMgr != nil && targetSessionID != "" {
-		if _, err := c.sessMgr.UpdateScope(targetSessionID, it.Targets); err != nil {
-			return ApproveResult{}, fmt.Errorf("apply scope lock to session %s: %w", targetSessionID, err)
-		}
+	note := "approved and sent"
+	if targetSessionID != "" {
+		note = fmt.Sprintf("approved and sent to %s", targetSessionID)
 	}
 
-	updated, err := c.store.Transition(ctx, id, StatusDelivered, StatusTransition{
+	updated, err := c.store.Transition(ctx, id, StatusSent, StatusTransition{
 		From:      it.Status,
-		To:        StatusDelivered,
+		To:        StatusSent,
 		Actor:     actor,
-		Note:      fmt.Sprintf("approved and delivered to %s", targetSessionID),
+		Note:      note,
 		Timestamp: now,
 	}, func(cur *HandoffItem) error {
-		cur.To.SessionID = targetSessionID
+		if targetSessionID != "" {
+			cur.To.SessionID = targetSessionID
+		}
 		if strings.TrimSpace(cur.To.Mode) == "" && targetMode != "" {
 			cur.To.Mode = targetMode
 		}
@@ -254,17 +228,27 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 		return ApproveResult{}, err
 	}
 
-	inboxPath, err := c.deliverToInbox(targetSessionID, *updated, scopeLocked)
-	if err != nil {
-		return ApproveResult{}, fmt.Errorf("deliver handoff to session %s: %w", targetSessionID, err)
+	scopeLocked := ShouldApplyScopeLock(*updated, targetMode, nil)
+	var inboxPath string
+	buffered := targetSess == nil && targetSessionID == ""
+	if targetSess != nil {
+		inboxPath, err = c.deliverToInbox(targetSess.ID, *updated, scopeLocked)
+		if err != nil {
+			return ApproveResult{}, fmt.Errorf("deliver handoff to session %s: %w", targetSess.ID, err)
+		}
+	} else if targetSessionID != "" {
+		inboxPath, _ = c.deliverToInbox(targetSessionID, *updated, scopeLocked)
 	}
+
+	// Reconcile scopes across active workspace sessions (binds target session and releases previous mode if thread moved).
+	c.reconcileWorkspaceScopes(ctx)
 
 	return ApproveResult{
 		Item:        *updated,
 		SessionID:   targetSessionID,
 		InboxPath:   inboxPath,
-		ScopeLocked: scopeLocked,
-		Buffered:    false,
+		ScopeLocked: scopeLocked && targetSess != nil,
+		Buffered:    buffered,
 	}, nil
 }
 
@@ -302,362 +286,160 @@ func (c *coordinator) Reject(ctx context.Context, id, reason, actor string) (Han
 	return *updated, nil
 }
 
-func (c *coordinator) Cancel(ctx context.Context, id, reason, actor string) (HandoffItem, error) {
-	if !ValidSafeID(id) {
-		return HandoffItem{}, fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
-	}
-	now := c.now().UTC()
-	if strings.TrimSpace(actor) == "" {
-		actor = "user"
-	}
-	cleanReason := strings.TrimSpace(reason)
-
-	updated, err := c.store.Transition(ctx, id, StatusCancelled, StatusTransition{
-		To:        StatusCancelled,
-		Actor:     actor,
-		Note:      cleanReason,
-		Timestamp: now,
-	}, func(cur *HandoffItem) error {
-		cur.RejectReason = cleanReason
-		return nil
-	})
+func (c *coordinator) Inbox(ctx context.Context, mode, sessionID string) ([]HandoffItem, error) {
+	states, err := c.store.ListThreadStates(ctx)
 	if err != nil {
-		return HandoffItem{}, err
+		return nil, err
 	}
-
-	if updated.To.SessionID != "" {
-		c.reconcileSessionScope(ctx, updated.To.SessionID, updated.To.Mode, updated.ID)
-	}
-
-	if _, err := c.board.Append(BoardEntry{
-		Ticket:     *updated,
-		EventLabel: "CANCELLED",
-		Note:       cleanReason,
-		Timestamp:  now,
-	}); err != nil {
-		return HandoffItem{}, err
-	}
-	return *updated, nil
-}
-
-func (c *coordinator) Start(ctx context.Context, id, sessionID, actor string) (HandoffItem, error) {
-	if !ValidSafeID(id) {
-		return HandoffItem{}, fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid != "" && !ValidSafeID(sid) {
-		return HandoffItem{}, fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
-	}
-
-	existing, err := c.store.Get(ctx, id)
-	if err != nil {
-		return HandoffItem{}, err
-	}
-	if existing.To.SessionID != "" && sid != "" && existing.To.SessionID != sid {
-		return HandoffItem{}, fmt.Errorf("%w: ticket %s is assigned to session %q, not %q",
-			ErrInvalidSessionID, id, existing.To.SessionID, sid)
-	}
-	// Idempotent re-start by the same session if already in_progress (FR-5).
-	if existing.Status == StatusInProgress && (sid == "" || existing.To.SessionID == sid) {
-		return *existing, nil
-	}
-
-	now := c.now().UTC()
-	if strings.TrimSpace(actor) == "" {
-		if sid != "" {
-			actor = sid
-		} else {
-			actor = "system"
-		}
-	}
-
-	updated, err := c.store.Transition(ctx, id, StatusInProgress, StatusTransition{
-		From:      existing.Status,
-		To:        StatusInProgress,
-		Actor:     actor,
-		Note:      "started processing",
-		Timestamp: now,
-	}, func(cur *HandoffItem) error {
-		if sid != "" && cur.To.SessionID == "" {
-			cur.To.SessionID = sid
-		}
-		return nil
-	})
-	if err != nil {
-		return HandoffItem{}, err
-	}
-
-	targetSID := updated.To.SessionID
-	if targetSID == "" {
-		targetSID = sid
-	}
-	if c.sessMgr != nil && targetSID != "" {
-		_, _ = c.sessMgr.SetActiveHandoff(targetSID, updated.ID)
-	}
-	return *updated, nil
-}
-
-func (c *coordinator) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
-	parentID := strings.TrimSpace(req.ParentID)
-	if !ValidSafeID(parentID) {
-		return AskResult{}, fmt.Errorf("%w: invalid parent_id %q", ErrInvalidItem, req.ParentID)
-	}
-
-	parent, err := c.store.Get(ctx, parentID)
-	if err != nil {
-		return AskResult{}, err
-	}
-	if parent.Status != StatusInProgress {
-		return AskResult{}, fmt.Errorf("%w: parent %s is in status %q", ErrParentNotActive, parentID, parent.Status)
-	}
-
-	now := c.now().UTC()
-	childID, err := GenerateID(now)
-	if err != nil {
-		return AskResult{}, err
-	}
-
-	rootID := parent.RootID
-	if rootID == "" {
-		rootID = parent.ID
-	}
-	boardPath := parent.BoardPath
-	if boardPath == "" {
-		boardPath, err = c.board.BoardPath(rootID)
-		if err != nil {
-			return AskResult{}, err
-		}
-	}
-
-	var details *HandoffDetails
-	questions := cleanStringSlice(req.Questions)
-	options := cleanStringSlice(req.Options)
-	if len(questions) > 0 || len(options) > 0 {
-		details = &HandoffDetails{
-			Questions: questions,
-			Options:   options,
-		}
-	}
-
-	child := HandoffItem{
-		ID:         childID,
-		RootID:     rootID,
-		ParentID:   parent.ID,
-		BoardPath:  boardPath,
-		Type:       TypeReview,
-		From:       normalizeNode(req.From),
-		To:         normalizeNode(req.To),
-		Summary:    strings.TrimSpace(req.Summary),
-		Details:    details,
-		References: cleanStringSlice(req.References),
-		Status:     StatusPendingApproval,
-		CreatedAt:  now,
-		UpdatedAt:  now,
-	}
-	if err := child.ValidateWithModes(c.knownModes); err != nil {
-		return AskResult{}, err
-	}
-
-	actor := resolveActor(req.Actor, child.From)
-	res, err := c.store.CreateChildAndWaitParent(
-		ctx,
-		parent.ID,
-		child,
-		StatusTransition{
-			From:      StatusInProgress,
-			To:        StatusWaitingResponse,
-			Actor:     actor,
-			Note:      fmt.Sprintf("waiting for child %s", child.ID),
-			Timestamp: now,
-		},
-		StatusTransition{
-			To:        StatusPendingApproval,
-			Actor:     actor,
-			Note:      "inquiry ticket created via ask",
-			Timestamp: now,
-		},
-	)
-	if err != nil {
-		return AskResult{}, err
-	}
-
-	if _, err := c.board.Append(BoardEntry{
-		Ticket:     res.Child,
-		EventLabel: "REVIEW (ASK)",
-		Timestamp:  now,
-	}); err != nil {
-		return AskResult{}, err
-	}
-
-	if c.shouldAutoApprove(res.Child) {
-		if appRes, appErr := c.Approve(ctx, res.Child.ID, "system(auto-approve)"); appErr == nil {
-			res.Child = appRes.Item
-		}
-	}
-	return res, nil
-}
-
-func (c *coordinator) Resolve(ctx context.Context, req ResolveRequest) (ReplyResult, error) {
-	ticketID := strings.TrimSpace(req.TicketID)
-	if !ValidSafeID(ticketID) {
-		return ReplyResult{}, fmt.Errorf("%w: invalid ticket_id %q", ErrInvalidItem, req.TicketID)
-	}
-
-	now := c.now().UTC()
-	actor := strings.TrimSpace(req.Actor)
-	if actor == "" {
-		actor = "agent"
-	}
-	outcome := strings.TrimSpace(req.Outcome)
-	if outcome == "" {
-		outcome = "completed"
-	}
-
-	resolution := HandoffResolution{
-		Outcome:               outcome,
-		Summary:               strings.TrimSpace(req.Summary),
-		Artifacts:             cleanStringSlice(req.Artifacts),
-		NextRecommendedAction: strings.TrimSpace(req.NextRecommendedAction),
-		ResolvedBy:            actor,
-		ResolvedAt:            now,
-	}
-
-	resolved, wokenParent, err := c.store.ResolveAndWakeParent(
-		ctx,
-		ticketID,
-		resolution,
-		StatusTransition{
-			To:        StatusResolved,
-			Actor:     actor,
-			Note:      resolution.Summary,
-			Timestamp: now,
-		},
-		StatusTransition{
-			From:      StatusWaitingResponse,
-			To:        StatusDelivered,
-			Actor:     "system",
-			Note:      fmt.Sprintf("child %s resolved", ticketID),
-			Timestamp: now,
-		},
-	)
-	if err != nil {
-		return ReplyResult{}, err
-	}
-
-	if resolved.To.SessionID != "" {
-		c.reconcileSessionScope(ctx, resolved.To.SessionID, resolved.To.Mode, resolved.ID)
-	}
-
-	if _, err := c.board.Append(BoardEntry{
-		Ticket:     resolved,
-		EventLabel: "REPLY",
-		Note:       resolution.Summary,
-		Timestamp:  now,
-	}); err != nil {
-		return ReplyResult{}, err
-	}
-
-	if wokenParent != nil && wokenParent.To.SessionID != "" {
-		replyEnvelopeItem := HandoffItem{
-			ID:         wokenParent.ID,
-			RootID:     wokenParent.RootID,
-			ParentID:   resolved.ID,
-			BoardPath:  wokenParent.BoardPath,
-			Type:       TypeReply,
-			From:       resolved.To,
-			To:         wokenParent.To,
-			Summary:    fmt.Sprintf("[회신 도착: %s] %s", resolved.ID, firstNonEmpty(resolution.Summary, resolved.Summary)),
-			Resolution: &resolution,
-			References: resolution.Artifacts,
-			Status:     StatusDelivered,
-		}
-		_, _ = c.deliverToInbox(wokenParent.To.SessionID, replyEnvelopeItem, false)
-	}
-
-	return ReplyResult{
-		Resolved:    resolved,
-		WokenParent: wokenParent,
-	}, nil
-}
-
-func (c *coordinator) Reply(ctx context.Context, req ReplyRequest) (ReplyResult, error) {
-	res, err := c.Resolve(ctx, req.ResolveRequest)
-	if err != nil {
-		return ReplyResult{}, err
-	}
-
-	if req.ForwardTo != nil {
-		fwdType := req.ForwardType
-		if fwdType == "" {
-			fwdType = TypeTask
-		}
-		fwdSummary := strings.TrimSpace(req.Summary)
-		if fwdSummary == "" {
-			fwdSummary = res.Resolved.Summary
-		}
-		forwarded, err := c.Send(ctx, SendRequest{
-			ParentID:   res.Resolved.ID,
-			Type:       fwdType,
-			From:       res.Resolved.To,
-			To:         *req.ForwardTo,
-			Summary:    fwdSummary,
-			Details:    req.ForwardDetails,
-			References: req.Artifacts,
-			Targets:    req.ForwardTargets,
-			Actor:      req.Actor,
-		})
-		if err != nil {
-			return res, err
-		}
-		res.Forwarded = &forwarded
-	}
-
-	return res, nil
-}
-
-func (c *coordinator) ConsumeQueuedForMode(ctx context.Context, mode, sessionID string) ([]HandoffItem, error) {
-	normMode := strings.ToLower(strings.TrimSpace(mode))
-	if !IsKnownMode(normMode, c.knownModes) {
-		return nil, fmt.Errorf("%w: unsupported mode %q", ErrInvalidItem, mode)
-	}
-	if !ValidSafeID(sessionID) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
-	}
-
-	now := c.now().UTC()
-	claimed, err := c.store.ClaimQueuedForMode(ctx, normMode, sessionID, StatusTransition{
-		From:      StatusQueued,
-		To:        StatusDelivered,
-		Actor:     "system(launcher)",
-		Note:      fmt.Sprintf("claimed by session %s", sessionID),
-		Timestamp: now,
-	})
+	sentItems, err := c.store.List(ctx, ListFilter{Status: StatusSent})
 	if err != nil {
 		return nil, err
 	}
 
+	// Pick the latest sent message per open thread.
+	latestByRoot := make(map[string]HandoffItem)
+	for _, it := range sentItems {
+		rootID := it.RootID
+		if rootID == "" {
+			rootID = it.ID
+		}
+		if st, ok := states[rootID]; ok && st.Status == ThreadClosed {
+			continue
+		}
+		prev, exists := latestByRoot[rootID]
+		if !exists || it.CreatedAt.After(prev.CreatedAt) || (it.CreatedAt.Equal(prev.CreatedAt) && it.ID > prev.ID) {
+			latestByRoot[rootID] = it
+		}
+	}
+
+	normMode := strings.ToLower(strings.TrimSpace(mode))
+	sid := strings.TrimSpace(sessionID)
+
+	out := make([]HandoffItem, 0, len(latestByRoot))
+	for _, it := range latestByRoot {
+		if matchesRecipient(it.To, normMode, sid) {
+			out = append(out, it)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out, nil
+}
+
+func (c *coordinator) SyncSessionScope(ctx context.Context, mode, sessionID string) error {
+	if c.sessMgr == nil {
+		return nil
+	}
+	sid := strings.TrimSpace(sessionID)
+	if !ValidSafeID(sid) {
+		return fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
+	}
+	normMode := strings.ToLower(strings.TrimSpace(mode))
+	if normMode == "" {
+		if sess, err := c.sessMgr.Get(sid); err == nil && sess != nil {
+			normMode = strings.ToLower(strings.TrimSpace(sess.Mode))
+		}
+	}
+
+	inboxItems, err := c.Inbox(ctx, normMode, sid)
+	if err != nil {
+		return err
+	}
+
 	var scopePaths []string
 	seen := make(map[string]bool)
-	for _, it := range claimed {
-		scopeLocked := ShouldApplyScopeLock(it, normMode, nil)
-		if scopeLocked {
-			for _, t := range it.Targets {
-				if !seen[t] {
-					seen[t] = true
-					scopePaths = append(scopePaths, t)
-				}
+	for _, it := range inboxItems {
+		if !ShouldApplyScopeLock(it, normMode, nil) {
+			continue
+		}
+		for _, t := range it.Targets {
+			if !seen[t] {
+				seen[t] = true
+				scopePaths = append(scopePaths, t)
 			}
 		}
-		if _, err := c.deliverToInbox(sessionID, it, scopeLocked); err != nil {
-			return claimed, fmt.Errorf("deliver queued handoff %s: %w", it.ID, err)
+	}
+	_, err = c.sessMgr.UpdateScope(sid, scopePaths)
+	return err
+}
+
+func (c *coordinator) CloseThread(ctx context.Context, rootID, actor string) (ThreadState, error) {
+	if !ValidSafeID(strings.TrimSpace(rootID)) {
+		return ThreadState{}, fmt.Errorf("%w: invalid root_id %q", ErrInvalidItem, rootID)
+	}
+	st, err := c.store.SetThreadStatus(ctx, strings.TrimSpace(rootID), ThreadClosed, actor, c.now().UTC())
+	if err != nil {
+		return ThreadState{}, err
+	}
+	c.reconcileWorkspaceScopes(ctx)
+	return st, nil
+}
+
+func (c *coordinator) ReopenThread(ctx context.Context, rootID, actor string) (ThreadState, error) {
+	if !ValidSafeID(strings.TrimSpace(rootID)) {
+		return ThreadState{}, fmt.Errorf("%w: invalid root_id %q", ErrInvalidItem, rootID)
+	}
+	st, err := c.store.SetThreadStatus(ctx, strings.TrimSpace(rootID), ThreadOpen, actor, c.now().UTC())
+	if err != nil {
+		return ThreadState{}, err
+	}
+	c.reconcileWorkspaceScopes(ctx)
+	return st, nil
+}
+
+func (c *coordinator) DeleteThread(ctx context.Context, rootID string) error {
+	trimmed := strings.TrimSpace(rootID)
+	if !ValidSafeID(trimmed) {
+		return fmt.Errorf("%w: invalid root_id %q", ErrInvalidItem, rootID)
+	}
+	if err := c.store.DeleteThread(ctx, trimmed); err != nil {
+		return err
+	}
+	if c.board != nil {
+		if err := c.board.Delete(trimmed); err != nil {
+			return err
 		}
 	}
+	c.reconcileWorkspaceScopes(ctx)
+	return nil
+}
 
-	if len(scopePaths) > 0 && c.sessMgr != nil {
-		_, _ = c.sessMgr.UpdateScope(sessionID, scopePaths)
+func (c *coordinator) DeleteMessage(ctx context.Context, id string) (string, error) {
+	trimmed := strings.TrimSpace(id)
+	if !ValidSafeID(trimmed) {
+		return "", fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
 	}
+	rootID, err := c.store.DeleteMessage(ctx, trimmed)
+	if err != nil {
+		return "", err
+	}
+	if c.board != nil && rootID != "" {
+		remaining, listErr := c.store.ListThread(ctx, rootID)
+		if listErr != nil {
+			c.reconcileWorkspaceScopes(ctx)
+			return rootID, listErr
+		}
+		if len(remaining) == 0 {
+			if delErr := c.board.Delete(rootID); delErr != nil {
+				c.reconcileWorkspaceScopes(ctx)
+				return rootID, delErr
+			}
+		}
+	}
+	c.reconcileWorkspaceScopes(ctx)
+	return rootID, nil
+}
 
-	return claimed, nil
+func (c *coordinator) GetThreadState(ctx context.Context, rootID string) (*ThreadState, error) {
+	return c.store.GetThreadState(ctx, rootID)
+}
+
+func (c *coordinator) ListThreadStates(ctx context.Context) (map[string]ThreadState, error) {
+	return c.store.ListThreadStates(ctx)
 }
 
 func (c *coordinator) Get(ctx context.Context, id string) (*HandoffItem, error) {
@@ -744,50 +526,43 @@ func (c *coordinator) deliverToInbox(sessionID string, item HandoffItem, scopeLo
 	return inboxPath, nil
 }
 
-func (c *coordinator) reconcileSessionScope(ctx context.Context, sessionID, mode, completedTicketID string) {
-	if c.sessMgr == nil || strings.TrimSpace(sessionID) == "" {
+func (c *coordinator) reconcileWorkspaceScopes(ctx context.Context) {
+	if c.sessMgr == nil {
 		return
 	}
-	sess, err := c.sessMgr.Get(sessionID)
-	if err != nil || sess == nil {
-		return
-	}
-	if sess.ActiveHandoffID == completedTicketID {
-		_, _ = c.sessMgr.SetActiveHandoff(sessionID, "")
-	}
-
-	activeItems, err := c.store.List(ctx, ListFilter{
-		ToSessionID: sessionID,
-		OnlyActive:  true,
-	})
+	sessions, _, err := c.sessMgr.CleanAndList()
 	if err != nil {
 		return
 	}
-
-	targetMode := mode
-	if targetMode == "" {
-		targetMode = sess.Mode
-	}
-	var remainingTargets []string
-	seen := make(map[string]bool)
-	for _, it := range activeItems {
-		if it.ID == completedTicketID {
+	wsClean := filepath.Clean(strings.TrimSpace(c.workspaceRoot))
+	for _, sess := range sessions {
+		if sess == nil || sess.ID == "" {
 			continue
 		}
-		if it.Status != StatusDelivered && it.Status != StatusInProgress && it.Status != StatusWaitingResponse {
-			continue
-		}
-		if !ShouldApplyScopeLock(it, targetMode, nil) {
-			continue
-		}
-		for _, t := range it.Targets {
-			if !seen[t] {
-				seen[t] = true
-				remainingTargets = append(remainingTargets, t)
+		if wsClean != "" && wsClean != "." && strings.TrimSpace(sess.Workspace) != "" {
+			if filepath.Clean(sess.Workspace) != wsClean {
+				continue
 			}
 		}
+		_ = c.SyncSessionScope(ctx, sess.Mode, sess.ID)
 	}
-	_, _ = c.sessMgr.UpdateScope(sessionID, remainingTargets)
+}
+
+func matchesRecipient(to HandoffNode, normMode, sessionID string) bool {
+	if normMode == "" && sessionID == "" {
+		return true
+	}
+	targetSID := strings.TrimSpace(to.SessionID)
+	if targetSID != "" {
+		return sessionID != "" && targetSID == sessionID
+	}
+	if normMode != "" {
+		toMode := strings.ToLower(strings.TrimSpace(to.Mode))
+		if toMode == normMode || toMode == ModeAll {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeNode(n HandoffNode) HandoffNode {
@@ -819,13 +594,4 @@ func resolveActor(actor string, from HandoffNode) string {
 		return label
 	}
 	return "agent"
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }

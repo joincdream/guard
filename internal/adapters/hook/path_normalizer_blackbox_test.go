@@ -254,13 +254,13 @@ rules:
 	}
 
 	tests := []struct {
-		name           string
-		toolName       string
-		args           map[string]any
-		payloadCWD     string
-		handlerWS      string
-		wantDecision   string
-		wantRawTarget  string
+		name          string
+		toolName      string
+		args          map[string]any
+		payloadCWD    string
+		handlerWS     string
+		wantDecision  string
+		wantRawTarget string
 	}{
 		{
 			name:          "relative_path_deny",

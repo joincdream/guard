@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -12,6 +13,8 @@ const defaultWatchPollInterval = 300 * time.Millisecond
 type watcher struct {
 	coord  Coordinator
 	dbPath string
+	mu     sync.Mutex
+	seen   map[string]bool
 }
 
 var _ Watcher = (*watcher)(nil)
@@ -24,7 +27,23 @@ func NewWatcher(coord Coordinator, dbPath string) (Watcher, error) {
 	return &watcher{
 		coord:  coord,
 		dbPath: strings.TrimSpace(dbPath),
+		seen:   make(map[string]bool),
 	}, nil
+}
+
+func (w *watcher) isSeen(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.seen[id]
+}
+
+func (w *watcher) markSeen(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.seen == nil {
+		w.seen = make(map[string]bool)
+	}
+	w.seen[id] = true
 }
 
 func (w *watcher) Watch(ctx context.Context, opts WatchOptions) (HandoffItem, string, error) {
@@ -40,36 +59,28 @@ func (w *watcher) Watch(ctx context.Context, opts WatchOptions) (HandoffItem, st
 		defer cancel()
 	}
 
-	filter := ListFilter{
-		Status:      StatusDelivered,
-		ToSessionID: strings.TrimSpace(opts.SessionID),
-		ToMode:      strings.TrimSpace(opts.Mode),
-	}
+	mode := strings.TrimSpace(opts.Mode)
+	sessionID := strings.TrimSpace(opts.SessionID)
 
 	check := func() (HandoffItem, string, bool, error) {
-		items, err := w.coord.List(watchCtx, filter)
+		items, err := w.coord.Inbox(watchCtx, mode, sessionID)
 		if err != nil {
 			return HandoffItem{}, "", false, err
 		}
 		for _, it := range items {
-			// Strictly ignore non-delivered tickets (e.g. pending_approval).
-			if it.Status != StatusDelivered {
+			if NormalizeLegacyStatus(it.Status, false) != StatusSent {
 				continue
 			}
-			sid := strings.TrimSpace(opts.SessionID)
-			if sid == "" {
-				sid = it.To.SessionID
+			if w.isSeen(it.ID) {
+				continue
 			}
-			started, err := w.coord.Start(watchCtx, it.ID, sid, "watch")
+			scopeLocked := ShouldApplyScopeLock(it, it.To.Mode, nil)
+			env, err := FormatEnvelope(it, scopeLocked)
 			if err != nil {
 				return HandoffItem{}, "", false, err
 			}
-			scopeLocked := ShouldApplyScopeLock(started, started.To.Mode, nil)
-			env, err := FormatEnvelope(started, scopeLocked)
-			if err != nil {
-				return HandoffItem{}, "", false, err
-			}
-			return started, env, true, nil
+			w.markSeen(it.ID)
+			return it, env, true, nil
 		}
 		return HandoffItem{}, "", false, nil
 	}

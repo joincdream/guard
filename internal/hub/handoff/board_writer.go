@@ -102,3 +102,30 @@ func (w *markdownBoardWriter) Append(entry BoardEntry) (string, error) {
 	}
 	return boardPath, nil
 }
+
+func (w *markdownBoardWriter) Delete(rootID string) error {
+	trimmed := strings.TrimSpace(rootID)
+	boardPath, err := w.BoardPath(trimmed)
+	if err != nil {
+		return err
+	}
+
+	lockPath := filepath.Join(w.boardDir, "."+trimmed+".md.lock")
+	if _, statErr := os.Stat(w.boardDir); errors.Is(statErr, os.ErrNotExist) {
+		return nil
+	}
+	err = withFileLock(lockPath, func() error {
+		if rmErr := os.Remove(boardPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: delete board file: %v", ErrBoardWriteFailed, rmErr)
+		}
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, ErrBoardWriteFailed) {
+			return fmt.Errorf("%w: %v", ErrBoardWriteFailed, err)
+		}
+		return err
+	}
+	_ = os.Remove(lockPath)
+	return nil
+}

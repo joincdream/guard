@@ -57,6 +57,17 @@ CREATE TABLE IF NOT EXISTS handoff_transitions (
     note        TEXT,
     created_at  DATETIME NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS handoff_threads (
+    root_id    TEXT PRIMARY KEY,
+    subject    TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'open',
+    closed_by  TEXT,
+    closed_at  DATETIME,
+    updated_at DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_threads_status ON handoff_threads(status);
 `
 
 // NewSQLiteStore opens (or initializes) a SQLite WAL-mode Store at dbPath.
@@ -131,6 +142,10 @@ func (s *sqliteStore) Create(ctx context.Context, item HandoffItem, initTransiti
 		return HandoffItem{}, err
 	}
 
+	if err := upsertThreadOnCreateTx(ctx, tx, item.RootID, item.Summary, item.UpdatedAt); err != nil {
+		return HandoffItem{}, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return HandoffItem{}, fmt.Errorf("commit create tx: %w", err)
 	}
@@ -160,9 +175,10 @@ func (s *sqliteStore) List(ctx context.Context, filter ListFilter) ([]HandoffIte
 	var args []any
 
 	if filter.OnlyActive {
-		conds = append(conds, "status IN (?, ?, ?, ?, ?, ?, ?)")
+		conds = append(conds, "status IN (?, ?, ?, ?, ?, ?, ?, ?)")
 		args = append(args,
 			string(StatusPendingApproval),
+			string(StatusSent),
 			string(StatusQueued),
 			string(StatusDelivered),
 			string(StatusInProgress),
@@ -172,8 +188,27 @@ func (s *sqliteStore) List(ctx context.Context, filter ListFilter) ([]HandoffIte
 		)
 	}
 	if filter.Status != "" {
-		conds = append(conds, "status = ?")
-		args = append(args, string(filter.Status))
+		switch filter.Status {
+		case StatusPendingApproval:
+			conds = append(conds, "status IN (?, ?)")
+			args = append(args, string(StatusPendingApproval), string(StatusPending))
+		case StatusSent:
+			conds = append(conds, "status IN (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+			args = append(args,
+				string(StatusSent),
+				string(StatusApproved),
+				string(StatusQueued),
+				string(StatusDelivered),
+				string(StatusInProgress),
+				string(StatusWaitingResponse),
+				string(StatusResolved),
+				string(StatusAcked),
+				string(StatusCancelled),
+			)
+		default:
+			conds = append(conds, "status = ?")
+			args = append(args, string(filter.Status))
+		}
 	}
 	if strings.TrimSpace(filter.RootID) != "" {
 		conds = append(conds, "root_id = ?")
@@ -271,6 +306,10 @@ func (s *sqliteStore) Transition(ctx context.Context, id string, to HandoffStatu
 		return nil, err
 	}
 
+	if _, err := tx.ExecContext(ctx, `UPDATE handoff_threads SET updated_at = ? WHERE root_id = ?`, now, item.RootID); err != nil {
+		return nil, fmt.Errorf("touch thread updated_at for %s: %w", item.RootID, err)
+	}
+
 	hist, err := loadTransitionsQuerier(ctx, tx, item.ID)
 	if err != nil {
 		return nil, err
@@ -283,220 +322,386 @@ func (s *sqliteStore) Transition(ctx context.Context, id string, to HandoffStatu
 	return item, nil
 }
 
-func (s *sqliteStore) CreateChildAndWaitParent(ctx context.Context, parentID string, child HandoffItem, parentTr, childTr StatusTransition) (AskResult, error) {
-	if !ValidSafeID(parentID) {
-		return AskResult{}, fmt.Errorf("%w: invalid parent_id %q", ErrInvalidItem, parentID)
+func (s *sqliteStore) GetThreadState(ctx context.Context, rootID string) (*ThreadState, error) {
+	trimmed := strings.TrimSpace(rootID)
+	if !ValidSafeID(trimmed) {
+		return nil, fmt.Errorf("%w: invalid root_id %q", ErrInvalidItem, rootID)
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	st, found, err := queryThreadRow(ctx, s.db, trimmed)
 	if err != nil {
-		return AskResult{}, fmt.Errorf("begin ask tx: %w", err)
+		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	if found {
+		return &st, nil
+	}
 
-	parent, err := getTicketQuerier(ctx, tx, parentID)
+	fallback, ok, err := deriveLegacyThreadState(ctx, s.db, trimmed)
 	if err != nil {
-		return AskResult{}, err
+		return nil, err
 	}
-	if parent.Status != StatusInProgress {
-		return AskResult{}, fmt.Errorf("%w: parent %s is in status %q", ErrParentNotActive, parentID, parent.Status)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread %s", ErrNotFound, trimmed)
 	}
-
-	now := time.Now().UTC()
-	child.ParentID = parent.ID
-	child.RootID = parent.RootID
-	if child.BoardPath == "" {
-		child.BoardPath = parent.BoardPath
-	}
-	if child.CreatedAt.IsZero() {
-		child.CreatedAt = now
-	}
-	if child.UpdatedAt.IsZero() {
-		child.UpdatedAt = now
-	}
-
-	if err := insertTicketTx(ctx, tx, child); err != nil {
-		return AskResult{}, err
-	}
-	normChildTr := normalizeTransition(childTr, "", child.Status, child.CreatedAt)
-	if err := insertTransitionTx(ctx, tx, child.ID, normChildTr); err != nil {
-		return AskResult{}, err
-	}
-
-	parentFrom := parent.Status
-	parent.Status = StatusWaitingResponse
-	parent.WaitingForID = child.ID
-	parent.UpdatedAt = now
-	if err := updateTicketTx(ctx, tx, *parent); err != nil {
-		return AskResult{}, err
-	}
-	normParentTr := normalizeTransition(parentTr, parentFrom, StatusWaitingResponse, now)
-	if err := insertTransitionTx(ctx, tx, parent.ID, normParentTr); err != nil {
-		return AskResult{}, err
-	}
-
-	parentHist, err := loadTransitionsQuerier(ctx, tx, parent.ID)
-	if err != nil {
-		return AskResult{}, err
-	}
-	parent.History = parentHist
-	child.History = []StatusTransition{normChildTr}
-
-	if err := tx.Commit(); err != nil {
-		return AskResult{}, fmt.Errorf("commit ask tx: %w", err)
-	}
-
-	return AskResult{
-		Parent: *parent,
-		Child:  child,
-	}, nil
+	return &fallback, nil
 }
 
-func (s *sqliteStore) ResolveAndWakeParent(ctx context.Context, id string, res HandoffResolution, childTr, parentTr StatusTransition) (HandoffItem, *HandoffItem, error) {
-	if !ValidSafeID(id) {
-		return HandoffItem{}, nil, fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
-	}
+func (s *sqliteStore) ListThreadStates(ctx context.Context) (map[string]ThreadState, error) {
+	res := make(map[string]ThreadState)
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	rows, err := s.db.QueryContext(ctx, `
+SELECT root_id, subject, status, closed_by, closed_at, updated_at
+FROM handoff_threads`)
 	if err != nil {
-		return HandoffItem{}, nil, fmt.Errorf("begin resolve tx: %w", err)
+		return nil, fmt.Errorf("list handoff threads: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	item, err := getTicketQuerier(ctx, tx, id)
-	if err != nil {
-		return HandoffItem{}, nil, err
-	}
-	if err := ValidateStatusTransition(item.Status, StatusResolved); err != nil {
-		return HandoffItem{}, nil, err
-	}
-
-	now := time.Now().UTC()
-	if res.ResolvedAt.IsZero() {
-		res.ResolvedAt = now
-	}
-	from := item.Status
-	item.Status = StatusResolved
-	resCopy := res
-	item.Resolution = &resCopy
-	item.UpdatedAt = now
-
-	if err := updateTicketTx(ctx, tx, *item); err != nil {
-		return HandoffItem{}, nil, err
-	}
-	normChildTr := normalizeTransition(childTr, from, StatusResolved, now)
-	if err := insertTransitionTx(ctx, tx, item.ID, normChildTr); err != nil {
-		return HandoffItem{}, nil, err
-	}
-
-	var wokenParent *HandoffItem
-	if item.ParentID != "" {
-		parent, pErr := getTicketQuerier(ctx, tx, item.ParentID)
-		if pErr == nil && parent != nil && parent.Status == StatusWaitingResponse &&
-			(parent.WaitingForID == "" || parent.WaitingForID == item.ID) {
-			parentFrom := parent.Status
-			parent.Status = StatusDelivered
-			parent.WaitingForID = ""
-			parent.UpdatedAt = now
-			if err := updateTicketTx(ctx, tx, *parent); err != nil {
-				return HandoffItem{}, nil, err
-			}
-			normParentTr := normalizeTransition(parentTr, parentFrom, StatusDelivered, now)
-			if err := insertTransitionTx(ctx, tx, parent.ID, normParentTr); err != nil {
-				return HandoffItem{}, nil, err
-			}
-			pHist, err := loadTransitionsQuerier(ctx, tx, parent.ID)
-			if err != nil {
-				return HandoffItem{}, nil, err
-			}
-			parent.History = pHist
-			wokenParent = parent
-		}
-	}
-
-	hist, err := loadTransitionsQuerier(ctx, tx, item.ID)
-	if err != nil {
-		return HandoffItem{}, nil, err
-	}
-	item.History = hist
-
-	if err := tx.Commit(); err != nil {
-		return HandoffItem{}, nil, fmt.Errorf("commit resolve tx: %w", err)
-	}
-	return *item, wokenParent, nil
-}
-
-func (s *sqliteStore) ClaimQueuedForMode(ctx context.Context, mode, sessionID string, tr StatusTransition) ([]HandoffItem, error) {
-	normMode := strings.ToLower(strings.TrimSpace(mode))
-	if normMode == "" {
-		return nil, fmt.Errorf("%w: mode is required", ErrInvalidItem)
-	}
-	if !ValidSafeID(sessionID) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
-	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin claim tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	query := ticketSelectColumns + ` FROM handoff_tickets
-WHERE status = ? AND LOWER(to_mode) = LOWER(?) AND (to_session_id IS NULL OR to_session_id = '')
-ORDER BY created_at ASC, id ASC`
-
-	rows, err := tx.QueryContext(ctx, query, string(StatusQueued), normMode)
-	if err != nil {
-		return nil, fmt.Errorf("query queued tickets: %w", err)
-	}
-	var queued []HandoffItem
 	for rows.Next() {
-		it, scanErr := scanTicket(rows)
+		st, scanErr := scanThreadState(rows)
 		if scanErr != nil {
 			_ = rows.Close()
 			return nil, scanErr
 		}
-		queued = append(queued, it)
+		res[st.RootID] = st
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, fmt.Errorf("iterate queued tickets: %w", err)
+		return nil, fmt.Errorf("iterate handoff threads: %w", err)
 	}
 	_ = rows.Close()
 
-	if len(queued) == 0 {
-		if err := tx.Commit(); err != nil {
-			return nil, err
+	// Fallback for legacy DB rows that have tickets without a handoff_threads entry.
+	tRows, err := s.db.QueryContext(ctx, `
+SELECT root_id, status, summary, updated_at
+FROM handoff_tickets
+ORDER BY created_at ASC, id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list ticket roots for thread states: %w", err)
+	}
+	defer func() { _ = tRows.Close() }()
+
+	type legacyAgg struct {
+		subject     string
+		allTerminal bool
+		updatedAt   time.Time
+	}
+	missing := make(map[string]*legacyAgg)
+	for tRows.Next() {
+		var (
+			rootID    string
+			rawStatus string
+			summary   string
+			updatedAt time.Time
+		)
+		if err := tRows.Scan(&rootID, &rawStatus, &summary, &updatedAt); err != nil {
+			return nil, fmt.Errorf("scan ticket root state: %w", err)
 		}
-		return []HandoffItem{}, nil
+		if _, exists := res[rootID]; exists {
+			continue
+		}
+		agg, ok := missing[rootID]
+		if !ok {
+			agg = &legacyAgg{
+				subject:     summary,
+				allTerminal: true,
+				updatedAt:   updatedAt.UTC(),
+			}
+			missing[rootID] = agg
+		}
+		if !isLegacyTerminalStatus(HandoffStatus(rawStatus)) {
+			agg.allTerminal = false
+		}
+		if updatedAt.UTC().After(agg.updatedAt) {
+			agg.updatedAt = updatedAt.UTC()
+		}
+	}
+	if err := tRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate ticket roots for thread states: %w", err)
 	}
 
-	now := time.Now().UTC()
-	claimed := make([]HandoffItem, 0, len(queued))
-	for _, it := range queued {
-		from := it.Status
-		it.Status = StatusDelivered
-		it.To.SessionID = sessionID
-		it.UpdatedAt = now
-		if err := updateTicketTx(ctx, tx, it); err != nil {
-			return nil, err
+	for rootID, agg := range missing {
+		status := ThreadOpen
+		if agg.allTerminal {
+			status = ThreadClosed
 		}
-		normTr := normalizeTransition(tr, from, StatusDelivered, now)
-		if err := insertTransitionTx(ctx, tx, it.ID, normTr); err != nil {
-			return nil, err
+		res[rootID] = ThreadState{
+			RootID:    rootID,
+			Subject:   agg.subject,
+			Status:    status,
+			UpdatedAt: agg.updatedAt,
 		}
-		hist, err := loadTransitionsQuerier(ctx, tx, it.ID)
-		if err != nil {
-			return nil, err
+	}
+	return res, nil
+}
+
+func (s *sqliteStore) SetThreadStatus(ctx context.Context, rootID string, status ThreadStatus, actor string, at time.Time) (ThreadState, error) {
+	trimmed := strings.TrimSpace(rootID)
+	if !ValidSafeID(trimmed) {
+		return ThreadState{}, fmt.Errorf("%w: invalid root_id %q", ErrInvalidItem, rootID)
+	}
+	if !ValidThreadStatus(status) {
+		return ThreadState{}, fmt.Errorf("%w: invalid thread status %q", ErrInvalidItem, status)
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	cleanActor := strings.TrimSpace(actor)
+	if cleanActor == "" {
+		cleanActor = "user"
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ThreadState{}, fmt.Errorf("begin set thread status tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	existing, found, err := queryThreadRow(ctx, tx, trimmed)
+	if err != nil {
+		return ThreadState{}, err
+	}
+	subject := existing.Subject
+	if !found {
+		fallback, ok, fbErr := deriveLegacyThreadState(ctx, tx, trimmed)
+		if fbErr != nil {
+			return ThreadState{}, fbErr
 		}
-		it.History = hist
-		claimed = append(claimed, it)
+		if !ok {
+			return ThreadState{}, fmt.Errorf("%w: thread %s", ErrNotFound, trimmed)
+		}
+		subject = fallback.Subject
+	}
+
+	var closedBy sql.NullString
+	var closedAt sql.NullTime
+	result := ThreadState{
+		RootID:    trimmed,
+		Subject:   subject,
+		Status:    status,
+		UpdatedAt: at,
+	}
+	if status == ThreadClosed {
+		closedBy = sql.NullString{String: cleanActor, Valid: true}
+		closedAt = sql.NullTime{Time: at, Valid: true}
+		atCopy := at
+		result.ClosedBy = cleanActor
+		result.ClosedAt = &atCopy
+	}
+
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO handoff_threads (root_id, subject, status, closed_by, closed_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(root_id) DO UPDATE SET
+	status = excluded.status,
+	closed_by = excluded.closed_by,
+	closed_at = excluded.closed_at,
+	updated_at = excluded.updated_at`,
+		trimmed, subject, string(status), closedBy, closedAt, at,
+	)
+	if err != nil {
+		return ThreadState{}, fmt.Errorf("upsert thread status %s: %w", trimmed, err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit claim tx: %w", err)
+		return ThreadState{}, fmt.Errorf("commit set thread status tx: %w", err)
 	}
-	return claimed, nil
+	return result, nil
+}
+
+func (s *sqliteStore) DeleteThread(ctx context.Context, rootID string) error {
+	trimmed := strings.TrimSpace(rootID)
+	if !ValidSafeID(trimmed) {
+		return fmt.Errorf("%w: invalid root_id %q", ErrInvalidItem, rootID)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete thread tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var count int
+	if err := tx.QueryRowContext(ctx, `
+SELECT (SELECT COUNT(*) FROM handoff_tickets WHERE root_id = ?) +
+       (SELECT COUNT(*) FROM handoff_threads WHERE root_id = ?)`, trimmed, trimmed).Scan(&count); err != nil {
+		return fmt.Errorf("check thread existence %s: %w", trimmed, err)
+	}
+	if count == 0 {
+		return fmt.Errorf("%w: thread %s", ErrNotFound, trimmed)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM handoff_transitions
+WHERE ticket_id IN (SELECT id FROM handoff_tickets WHERE root_id = ?)`, trimmed); err != nil {
+		return fmt.Errorf("delete thread transitions %s: %w", trimmed, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM handoff_tickets WHERE root_id = ?`, trimmed); err != nil {
+		return fmt.Errorf("delete thread tickets %s: %w", trimmed, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM handoff_threads WHERE root_id = ?`, trimmed); err != nil {
+		return fmt.Errorf("delete thread row %s: %w", trimmed, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete thread tx: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) DeleteMessage(ctx context.Context, id string) (string, error) {
+	trimmed := strings.TrimSpace(id)
+	if !ValidSafeID(trimmed) {
+		return "", fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("begin delete message tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var rootID string
+	if err := tx.QueryRowContext(ctx, `SELECT root_id FROM handoff_tickets WHERE id = ?`, trimmed).Scan(&rootID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("%w: %s", ErrNotFound, trimmed)
+		}
+		return "", fmt.Errorf("lookup message root_id %s: %w", trimmed, err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM handoff_transitions WHERE ticket_id = ?`, trimmed); err != nil {
+		return "", fmt.Errorf("delete message transitions %s: %w", trimmed, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM handoff_tickets WHERE id = ?`, trimmed); err != nil {
+		return "", fmt.Errorf("delete message ticket %s: %w", trimmed, err)
+	}
+
+	var remaining int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM handoff_tickets WHERE root_id = ?`, rootID).Scan(&remaining); err != nil {
+		return "", fmt.Errorf("count remaining tickets for %s: %w", rootID, err)
+	}
+	if remaining == 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM handoff_threads WHERE root_id = ?`, rootID); err != nil {
+			return "", fmt.Errorf("delete empty thread %s: %w", rootID, err)
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE handoff_threads SET updated_at = ? WHERE root_id = ?`, time.Now().UTC(), rootID); err != nil {
+			return "", fmt.Errorf("touch thread %s after message delete: %w", rootID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit delete message tx: %w", err)
+	}
+	return rootID, nil
+}
+
+func upsertThreadOnCreateTx(ctx context.Context, tx *sql.Tx, rootID, subject string, updatedAt time.Time) error {
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO handoff_threads (root_id, subject, status, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(root_id) DO UPDATE SET updated_at = excluded.updated_at`,
+		rootID, subject, string(ThreadOpen), updatedAt.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("upsert handoff thread %s: %w", rootID, err)
+	}
+	return nil
+}
+
+func queryThreadRow(ctx context.Context, q sqlQuerier, rootID string) (ThreadState, bool, error) {
+	row := q.QueryRowContext(ctx, `
+SELECT root_id, subject, status, closed_by, closed_at, updated_at
+FROM handoff_threads
+WHERE root_id = ?`, rootID)
+	st, err := scanThreadState(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ThreadState{}, false, nil
+		}
+		return ThreadState{}, false, fmt.Errorf("get handoff thread %s: %w", rootID, err)
+	}
+	return st, true, nil
+}
+
+func scanThreadState(sc rowScanner) (ThreadState, error) {
+	var (
+		st        ThreadState
+		statusStr string
+		closedBy  sql.NullString
+		closedAt  sql.NullTime
+		updatedAt time.Time
+	)
+	if err := sc.Scan(&st.RootID, &st.Subject, &statusStr, &closedBy, &closedAt, &updatedAt); err != nil {
+		return ThreadState{}, err
+	}
+	st.Status = ThreadStatus(statusStr)
+	if !ValidThreadStatus(st.Status) {
+		st.Status = ThreadOpen
+	}
+	st.ClosedBy = closedBy.String
+	if closedAt.Valid {
+		t := closedAt.Time.UTC()
+		st.ClosedAt = &t
+	}
+	st.UpdatedAt = updatedAt.UTC()
+	return st, nil
+}
+
+func deriveLegacyThreadState(ctx context.Context, q sqlQuerier, rootID string) (ThreadState, bool, error) {
+	rows, err := q.QueryContext(ctx, `
+SELECT status, summary, updated_at
+FROM handoff_tickets
+WHERE root_id = ?
+ORDER BY created_at ASC, id ASC`, rootID)
+	if err != nil {
+		return ThreadState{}, false, fmt.Errorf("derive legacy thread state %s: %w", rootID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var (
+		found       bool
+		subject     string
+		allTerminal = true
+		maxUpdated  time.Time
+	)
+	for rows.Next() {
+		var (
+			rawStatus string
+			summary   string
+			updatedAt time.Time
+		)
+		if err := rows.Scan(&rawStatus, &summary, &updatedAt); err != nil {
+			return ThreadState{}, false, fmt.Errorf("scan legacy ticket for %s: %w", rootID, err)
+		}
+		if !found {
+			found = true
+			subject = summary
+			maxUpdated = updatedAt.UTC()
+		}
+		if !isLegacyTerminalStatus(HandoffStatus(rawStatus)) {
+			allTerminal = false
+		}
+		if updatedAt.UTC().After(maxUpdated) {
+			maxUpdated = updatedAt.UTC()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return ThreadState{}, false, err
+	}
+	if !found {
+		return ThreadState{}, false, nil
+	}
+	status := ThreadOpen
+	if allTerminal {
+		status = ThreadClosed
+	}
+	return ThreadState{
+		RootID:    rootID,
+		Subject:   subject,
+		Status:    status,
+		UpdatedAt: maxUpdated,
+	}, true, nil
 }
 
 // --- SQLite internal helpers ---
@@ -550,9 +755,9 @@ func scanTicket(sc rowScanner) (HandoffItem, error) {
 	it.ParentID = parentID.String
 	it.WaitingForID = waitingForID.String
 	it.Type = HandoffType(typeStr)
-	it.Status = HandoffStatus(statusStr)
 	it.From = HandoffNode{Mode: fromMode.String, SessionID: fromSessionID.String}
 	it.To = HandoffNode{Mode: toMode.String, SessionID: toSessionID.String}
+	it.Status = NormalizeLegacyStatus(HandoffStatus(statusStr), it.To.SessionID != "")
 	it.Payload = payload.String
 	it.RejectReason = rejectReason.String
 	it.CreatedAt = createdAt.UTC()

@@ -33,6 +33,7 @@ type eventBroker struct {
 
 	pollMu       sync.Mutex
 	prevMessages map[string]messageFingerprint
+	prevThreads  map[string]string
 	prevPending  map[string]struct{}
 	prevSessions map[string]string
 }
@@ -66,6 +67,7 @@ func NewEventBroker(
 		notifyCh:     make(chan struct{}, 1),
 		subs:         make(map[chan schema.SSEEvent]struct{}),
 		prevMessages: make(map[string]messageFingerprint),
+		prevThreads:  make(map[string]string),
 		prevPending:  make(map[string]struct{}),
 		prevSessions: make(map[string]string),
 	}
@@ -199,6 +201,9 @@ func (b *eventBroker) seedBaseline(ctx context.Context) {
 	msgs, msgOK := b.fetchMessages(ctx)
 	if msgOK {
 		b.prevMessages, b.prevPending = snapshotMessageFingerprints(msgs)
+		if states, ok := b.fetchThreadStates(ctx); ok {
+			b.prevThreads = snapshotThreadFingerprints(states)
+		}
 	}
 
 	sessions, sessOK := b.fetchSessions(ctx)
@@ -217,7 +222,8 @@ func (b *eventBroker) pollOnce(ctx context.Context) {
 	now := time.Now()
 	msgs, msgOK := b.fetchMessages(ctx)
 	if msgOK {
-		b.diffAndBroadcastHandoffs(msgs, now)
+		states, statesOK := b.fetchThreadStates(ctx)
+		b.diffAndBroadcastHandoffs(msgs, states, statesOK, now)
 	}
 
 	sessions, sessOK := b.fetchSessions(ctx)
@@ -250,9 +256,27 @@ func (b *eventBroker) fetchSessions(ctx context.Context) ([]schema.SessionView, 
 	return list, true
 }
 
-func (b *eventBroker) diffAndBroadcastHandoffs(msgs []schema.Message, now time.Time) {
+func (b *eventBroker) fetchThreadStates(ctx context.Context) (map[string]schema.ThreadStateResponse, bool) {
+	if b.handoffs == nil {
+		return nil, true
+	}
+	states, err := b.handoffs.ListThreadStates(ctx)
+	if err != nil {
+		b.logger.Warn("event broker failed to list thread states", "error", err)
+		return nil, false
+	}
+	return states, true
+}
+
+func (b *eventBroker) diffAndBroadcastHandoffs(msgs []schema.Message, states map[string]schema.ThreadStateResponse, statesOK bool, now time.Time) {
 	nextFP, nextPending := snapshotMessageFingerprints(msgs)
 	updatedRoots := diffUpdatedRootIDs(b.prevMessages, nextFP)
+	if statesOK {
+		nextThreads := snapshotThreadFingerprints(states)
+		threadRoots := diffUpdatedThreadRoots(b.prevThreads, nextThreads)
+		updatedRoots = mergeSortedStrings(updatedRoots, threadRoots)
+		b.prevThreads = nextThreads
+	}
 
 	for _, msg := range msgs {
 		if msg.Status != statusPendingApproval {
@@ -347,6 +371,62 @@ func diffUpdatedRootIDs(prev, next map[string]messageFingerprint) []string {
 	out := make([]string, 0, len(roots))
 	for rid := range roots {
 		out = append(out, rid)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func snapshotThreadFingerprints(states map[string]schema.ThreadStateResponse) map[string]string {
+	fps := make(map[string]string, len(states))
+	for rootID, st := range states {
+		fps[rootID] = fmt.Sprintf("%s|%d", st.Status, st.UpdatedAt.UnixNano())
+	}
+	return fps
+}
+
+func diffUpdatedThreadRoots(prev, next map[string]string) []string {
+	roots := make(map[string]struct{})
+	for id, cur := range next {
+		if old, ok := prev[id]; !ok || old != cur {
+			roots[id] = struct{}{}
+		}
+	}
+	for id := range prev {
+		if _, ok := next[id]; !ok {
+			roots[id] = struct{}{}
+		}
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(roots))
+	for rid := range roots {
+		out = append(out, rid)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func mergeSortedStrings(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	if len(a) == 0 {
+		return b
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, s := range a {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	for _, s := range b {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
 	}
 	sort.Strings(out)
 	return out

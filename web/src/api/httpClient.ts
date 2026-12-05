@@ -44,13 +44,18 @@ export interface HttpClientOptions {
 export interface HttpClient {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
+  del<T>(path: string): Promise<T>;
 }
 
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
   const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
 
-  async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  async function request<T>(
+    method: 'GET' | 'POST' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
     const url = `${baseUrl}${path}`;
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -95,6 +100,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     },
     post<T>(path: string, body?: unknown): Promise<T> {
       return request<T>('POST', path, body);
+    },
+    del<T>(path: string): Promise<T> {
+      return request<T>('DELETE', path);
     },
   };
 }

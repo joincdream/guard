@@ -102,6 +102,8 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		inboxPath         string
 		deliveredHandoffs int
 		initialScopePaths []string
+		syncCoord         handoff.Coordinator
+		bootstrapInbox    []handoff.HandoffItem
 	)
 	knownModes := core.ExtractModes(polRes.Policy)
 	if l.handoffMgr != nil {
@@ -138,13 +140,15 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 			defer func() { _ = store.Close() }()
 			if board, bErr := handoff.NewMarkdownBoardWriter(boardDir); bErr == nil {
 				if coord, cErr := handoff.NewCoordinator(store, board, l.sessionMgr, workspace, knownModes, handoff.TrustPolicy{}); cErr == nil {
-					claimed, claimErr := coord.ConsumeQueuedForMode(context.Background(), normalizedMode, sessionID)
-					if claimErr != nil {
-						fmt.Fprintf(l.stderr, "⚠️  [Handoff] Offline queue delivery warning: %v\n", claimErr)
-					} else if len(claimed) > 0 {
-						deliveredHandoffs = len(claimed)
+					syncCoord = coord
+					inboxItems, inboxErr := coord.Inbox(context.Background(), normalizedMode, sessionID)
+					if inboxErr != nil {
+						fmt.Fprintf(l.stderr, "⚠️  [Handoff] Inbox sync warning: %v\n", inboxErr)
+					} else if len(inboxItems) > 0 {
+						bootstrapInbox = inboxItems
+						deliveredHandoffs = len(inboxItems)
 						seen := make(map[string]bool)
-						for _, it := range claimed {
+						for _, it := range inboxItems {
 							if !handoff.ShouldApplyScopeLock(it, normalizedMode, nil) {
 								continue
 							}
@@ -195,6 +199,12 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 	}
 	cmd.Env = mergeEnv(os.Environ(), envOverrides)
 
+	if len(bootstrapInbox) > 0 && inboxPath != "" {
+		if writeErr := writeBootstrapInbox(inboxPath, bootstrapInbox, normalizedMode); writeErr != nil {
+			fmt.Fprintf(l.stderr, "⚠️  [Handoff] Inbox write warning: %v\n", writeErr)
+		}
+	}
+
 	// Pre-create session file before spawning the child process so fast child processes
 	// always observe the session file even under -race scheduling overhead.
 	sess := &session.Session{
@@ -206,6 +216,12 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 	}
 	if err := l.sessionMgr.Create(sess); err != nil {
 		fmt.Fprintf(l.stderr, "⚠️  [Session] Failed to persist session %s: %v\n", session.ShortID(sessionID), err)
+	} else if syncCoord != nil {
+		if syncErr := syncCoord.SyncSessionScope(context.Background(), normalizedMode, sessionID); syncErr != nil {
+			fmt.Fprintf(l.stderr, "⚠️  [Handoff] Session scope sync warning: %v\n", syncErr)
+		} else if refreshed, getErr := l.sessionMgr.Get(sessionID); getErr == nil && refreshed != nil {
+			sess.AllowedWritePaths = refreshed.AllowedWritePaths
+		}
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -321,4 +337,26 @@ func isTerminalWriter(w io.Writer) bool {
 		return false
 	}
 	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
+func writeBootstrapInbox(inboxPath string, items []handoff.HandoffItem, mode string) error {
+	if err := os.MkdirAll(filepath.Dir(inboxPath), 0o755); err != nil {
+		return err
+	}
+	var b strings.Builder
+	for i, it := range items {
+		scopeLocked := handoff.ShouldApplyScopeLock(it, mode, nil)
+		env, err := handoff.FormatEnvelope(it, scopeLocked)
+		if err != nil {
+			return err
+		}
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(env)
+		if !strings.HasSuffix(env, "\n") {
+			b.WriteString("\n")
+		}
+	}
+	return os.WriteFile(inboxPath, []byte(b.String()), 0o600)
 }

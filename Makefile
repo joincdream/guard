@@ -109,6 +109,9 @@ clean-threads:
 		fi; \
 		board_paths=$$(sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; SELECT board_path FROM handoff_tickets WHERE root_id = '$(ROOT_ID)';"); \
 		sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; BEGIN; DELETE FROM handoff_transitions WHERE ticket_id IN (SELECT id FROM handoff_tickets WHERE root_id = '$(ROOT_ID)'); DELETE FROM handoff_tickets WHERE root_id = '$(ROOT_ID)'; COMMIT;"; \
+		if sqlite3 .guard/state.db "SELECT 1 FROM sqlite_master WHERE type='table' AND name='handoff_threads';" | grep -q 1; then \
+			sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; DELETE FROM handoff_threads WHERE root_id = '$(ROOT_ID)';"; \
+		fi; \
 		printf '%s\n' "$$board_paths" | while IFS= read -r p; do \
 			case "$$p" in \
 				"$(CURDIR)/.guard/board/"*|".guard/board/"*) rm -f "$$p" ;; \
@@ -118,6 +121,9 @@ clean-threads:
 	else \
 		if [ -f ".guard/state.db" ] && command -v sqlite3 >/dev/null 2>&1; then \
 			sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; BEGIN; DELETE FROM handoff_transitions; DELETE FROM handoff_tickets; COMMIT;"; \
+			if sqlite3 .guard/state.db "SELECT 1 FROM sqlite_master WHERE type='table' AND name='handoff_threads';" | grep -q 1; then \
+				sqlite3 .guard/state.db "PRAGMA busy_timeout = 5000; DELETE FROM handoff_threads;"; \
+			fi; \
 			rm -rf .guard/board; \
 			echo "✅ Cleared all handoff threads in .guard/state.db and removed .guard/board"; \
 		else \

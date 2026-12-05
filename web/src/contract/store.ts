@@ -4,23 +4,18 @@
 import type { ApiClient, EventStreamClient, SSEConnectionState } from './api';
 import type {
   ApproveMessageResponse,
-  AskMessageRequest,
-  AskMessageResponse,
-  CancelMessageRequest,
+  DeleteResponse,
   FileContentResponse,
   Message,
   OverviewResponse,
   RejectMessageRequest,
-  ReplyMessageRequest,
-  ReplyMessageResponse,
   ResetViolationsResponse,
-  ResolveMessageRequest,
-  ResolveMessageResponse,
   SendMessageRequest,
   SessionPolicyResponse,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
+  ThreadStateResponse,
   ThreadSummary,
 } from './schema';
 
@@ -47,12 +42,12 @@ export interface ThreadStoreContract {
   setBoxFilter(box: ThreadBoxFilter): Promise<void>;
   setToModeFilter(mode: string): Promise<void>;
   sendMessage(req: SendMessageRequest): Promise<Message>;
-  askMessage(id: string, req: AskMessageRequest): Promise<AskMessageResponse>;
-  replyMessage(id: string, req: ReplyMessageRequest): Promise<ReplyMessageResponse>;
-  resolveMessage(id: string, req?: ResolveMessageRequest): Promise<ResolveMessageResponse>;
   approveMessage(id: string): Promise<ApproveMessageResponse>;
   rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
-  cancelMessage(id: string, req?: CancelMessageRequest): Promise<Message>;
+  closeThread(rootId: string): Promise<ThreadStateResponse>;
+  reopenThread(rootId: string): Promise<ThreadStateResponse>;
+  deleteThread(rootId: string): Promise<DeleteResponse>;
+  deleteMessage(id: string): Promise<DeleteResponse>;
 }
 
 export interface SessionStoreContract {

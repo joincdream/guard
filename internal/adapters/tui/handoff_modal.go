@@ -231,12 +231,9 @@ func renderHandoffQueuePanel(m controlTower, width int, panelHeight int) string 
 			summary := truncateText(it.Summary, summaryWidth)
 			prefix := "• "
 			parentTag := ""
-			if it.ParentID != "" {
+			if it.RootID != "" && it.RootID != it.ID {
 				prefix = "  └─ "
-				parentTag = " ↩" + session.ShortID(it.ParentID)
-			}
-			if it.Status == handoff.StatusWaitingResponse && it.WaitingForID != "" {
-				parentTag += " ↳" + session.ShortID(it.WaitingForID)
+				parentTag = " ↩" + session.ShortID(it.RootID)
 			}
 			line := fmt.Sprintf("%s%s %s %-14s %s %s%s",
 				prefix,
@@ -258,15 +255,12 @@ func renderHandoffQueuePanel(m controlTower, width int, panelHeight int) string 
 
 func formatTUINode(n handoff.HandoffNode) string {
 	mode := strings.ToUpper(strings.TrimSpace(n.Mode))
-	sid := strings.TrimSpace(n.SessionID)
-	switch {
-	case mode != "" && sid != "":
-		return fmt.Sprintf("%s(%s)", mode, session.ShortID(sid))
-	case mode != "":
+	if mode != "" {
 		return mode
-	case sid != "":
-		return session.ShortID(sid)
-	default:
-		return "-"
 	}
+	sid := strings.TrimSpace(n.SessionID)
+	if sid != "" {
+		return session.ShortID(sid)
+	}
+	return "-"
 }

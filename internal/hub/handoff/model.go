@@ -20,14 +20,17 @@ const (
 type HandoffStatus string
 
 const (
-	// v2 8-state ticket lifecycle
+	// v3 Fire-and-Forget 3-state message lifecycle (canonical)
 	StatusPendingApproval HandoffStatus = "pending_approval"
+	StatusSent            HandoffStatus = "sent"
+	StatusRejected        HandoffStatus = "rejected"
+
+	// v2 legacy status aliases (preserved for SQLite read-time normalization & backward compatibility)
 	StatusQueued          HandoffStatus = "queued"
 	StatusDelivered       HandoffStatus = "delivered"
 	StatusInProgress      HandoffStatus = "in_progress"
 	StatusWaitingResponse HandoffStatus = "waiting_response"
 	StatusResolved        HandoffStatus = "resolved"
-	StatusRejected        HandoffStatus = "rejected"
 	StatusCancelled       HandoffStatus = "cancelled"
 
 	// v1 legacy status aliases (preserved for JSON migration & backward compatibility)
@@ -35,6 +38,24 @@ const (
 	StatusApproved HandoffStatus = "approved"
 	StatusAcked    HandoffStatus = "acked"
 )
+
+// ThreadStatus represents the human-controlled open/closed state of a thread container.
+type ThreadStatus string
+
+const (
+	ThreadOpen   ThreadStatus = "open"
+	ThreadClosed ThreadStatus = "closed"
+)
+
+// ThreadState persists thread-level metadata independent of individual messages.
+type ThreadState struct {
+	RootID    string       `json:"root_id"`
+	Subject   string       `json:"subject"`
+	Status    ThreadStatus `json:"status"`
+	ClosedBy  string       `json:"closed_by,omitempty"`
+	ClosedAt  *time.Time   `json:"closed_at,omitempty"`
+	UpdatedAt time.Time    `json:"updated_at"`
+}
 
 // Normalized built-in mode values for HandoffNode.
 const (
@@ -131,12 +152,15 @@ type ListFilter struct {
 	ParentID    string
 	ToMode      string
 	ToSessionID string
-	OnlyActive  bool // pending_approval | queued | delivered | in_progress | waiting_response
+	OnlyActive  bool // v3: pending_approval | sent (plus legacy non-terminal aliases for read compatibility)
 }
 
 // SendRequest is the input DTO for Coordinator.Send.
+// ThreadID takes precedence when both ThreadID and ParentID are set;
+// referencing a non-existent ThreadID or ParentID returns ErrNotFound.
 type SendRequest struct {
-	ParentID   string
+	ThreadID   string // Target thread root_id (preferred in v3 container model)
+	ParentID   string // Legacy alias: resolved to its thread's root_id when ThreadID is empty
 	Type       HandoffType
 	From       HandoffNode
 	To         HandoffNode

@@ -100,37 +100,14 @@ func (e *v2Env) addSession(t *testing.T, id, mode string, pid int, ws string) {
 func TestV2Pure01_ValidateStatusTransitionMatrix(t *testing.T) {
 	allStatuses := []handoff.HandoffStatus{
 		handoff.StatusPendingApproval,
-		handoff.StatusQueued,
-		handoff.StatusDelivered,
-		handoff.StatusInProgress,
-		handoff.StatusWaitingResponse,
-		handoff.StatusResolved,
+		handoff.StatusSent,
 		handoff.StatusRejected,
-		handoff.StatusCancelled,
 	}
 
-	// 설계서 2.2 / 2.3절 기준 허용 전이 집합
+	// v3 3-상태 기준 허용 전이 집합
 	allowed := map[[2]handoff.HandoffStatus]bool{
-		{handoff.StatusPendingApproval, handoff.StatusQueued}:    true,
-		{handoff.StatusPendingApproval, handoff.StatusDelivered}: true,
-		{handoff.StatusPendingApproval, handoff.StatusRejected}:  true,
-		{handoff.StatusPendingApproval, handoff.StatusCancelled}: true,
-
-		{handoff.StatusQueued, handoff.StatusDelivered}: true,
-		{handoff.StatusQueued, handoff.StatusCancelled}: true,
-
-		{handoff.StatusDelivered, handoff.StatusInProgress}: true,
-		{handoff.StatusDelivered, handoff.StatusResolved}:   true,
-		{handoff.StatusDelivered, handoff.StatusRejected}:   true,
-		{handoff.StatusDelivered, handoff.StatusCancelled}:  true,
-
-		{handoff.StatusInProgress, handoff.StatusWaitingResponse}: true,
-		{handoff.StatusInProgress, handoff.StatusResolved}:        true,
-		{handoff.StatusInProgress, handoff.StatusCancelled}:       true,
-
-		{handoff.StatusWaitingResponse, handoff.StatusDelivered}:  true,
-		{handoff.StatusWaitingResponse, handoff.StatusInProgress}: true,
-		{handoff.StatusWaitingResponse, handoff.StatusCancelled}:  true,
+		{handoff.StatusPendingApproval, handoff.StatusSent}:     true,
+		{handoff.StatusPendingApproval, handoff.StatusRejected}: true,
 	}
 
 	for _, from := range allStatuses {
@@ -177,18 +154,19 @@ func TestV2Pure03_NormalizeLegacyStatus(t *testing.T) {
 	}{
 		{handoff.StatusPending, false, handoff.StatusPendingApproval},
 		{handoff.StatusPending, true, handoff.StatusPendingApproval},
-		{handoff.StatusApproved, false, handoff.StatusQueued},
-		{handoff.StatusApproved, true, handoff.StatusDelivered},
-		{handoff.StatusAcked, false, handoff.StatusResolved},
-		{handoff.StatusAcked, true, handoff.StatusResolved},
+		{handoff.StatusApproved, false, handoff.StatusSent},
+		{handoff.StatusApproved, true, handoff.StatusSent},
+		{handoff.StatusAcked, false, handoff.StatusSent},
+		{handoff.StatusAcked, true, handoff.StatusSent},
 		{handoff.StatusPendingApproval, false, handoff.StatusPendingApproval},
-		{handoff.StatusQueued, false, handoff.StatusQueued},
-		{handoff.StatusDelivered, true, handoff.StatusDelivered},
-		{handoff.StatusInProgress, true, handoff.StatusInProgress},
-		{handoff.StatusWaitingResponse, true, handoff.StatusWaitingResponse},
-		{handoff.StatusResolved, true, handoff.StatusResolved},
+		{handoff.StatusSent, false, handoff.StatusSent},
+		{handoff.StatusQueued, false, handoff.StatusSent},
+		{handoff.StatusDelivered, true, handoff.StatusSent},
+		{handoff.StatusInProgress, true, handoff.StatusSent},
+		{handoff.StatusWaitingResponse, true, handoff.StatusSent},
+		{handoff.StatusResolved, true, handoff.StatusSent},
 		{handoff.StatusRejected, false, handoff.StatusRejected},
-		{handoff.StatusCancelled, false, handoff.StatusCancelled},
+		{handoff.StatusCancelled, false, handoff.StatusSent},
 	}
 
 	for _, tc := range cases {
@@ -522,11 +500,10 @@ func TestV2Store03_ListFilterAndListThread(t *testing.T) {
 	now := time.Now().UTC()
 
 	seed := []handoff.HandoffItem{
-		{ID: "hnd-20261129-00000001", RootID: "hnd-20261129-00000001", BoardPath: "b1.md", Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev", SessionID: "s1"}, Summary: "root1", Status: handoff.StatusInProgress, CreatedAt: now, UpdatedAt: now},
-		{ID: "hnd-20261129-00000002", RootID: "hnd-20261129-00000001", ParentID: "hnd-20261129-00000001", BoardPath: "b1.md", Type: handoff.TypeReview, To: handoff.HandoffNode{Mode: "plan"}, Summary: "child1", Status: handoff.StatusQueued, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second)},
-		{ID: "hnd-20261129-00000003", RootID: "hnd-20261129-00000001", ParentID: "hnd-20261129-00000002", BoardPath: "b1.md", Type: handoff.TypeReply, To: handoff.HandoffNode{Mode: "dev", SessionID: "s1"}, Summary: "grandchild1", Status: handoff.StatusResolved, CreatedAt: now.Add(2 * time.Second), UpdatedAt: now.Add(2 * time.Second)},
+		{ID: "hnd-20261129-00000001", RootID: "hnd-20261129-00000001", BoardPath: "b1.md", Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev", SessionID: "s1"}, Summary: "root1", Status: handoff.StatusSent, CreatedAt: now, UpdatedAt: now},
+		{ID: "hnd-20261129-00000002", RootID: "hnd-20261129-00000001", ParentID: "hnd-20261129-00000001", BoardPath: "b1.md", Type: handoff.TypeReview, To: handoff.HandoffNode{Mode: "plan"}, Summary: "child1", Status: handoff.StatusPendingApproval, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second)},
+		{ID: "hnd-20261129-00000003", RootID: "hnd-20261129-00000001", ParentID: "hnd-20261129-00000002", BoardPath: "b1.md", Type: handoff.TypeReply, To: handoff.HandoffNode{Mode: "dev", SessionID: "s1"}, Summary: "grandchild1", Status: handoff.StatusRejected, CreatedAt: now.Add(2 * time.Second), UpdatedAt: now.Add(2 * time.Second)},
 		{ID: "hnd-20261129-00000004", RootID: "hnd-20261129-00000004", BoardPath: "b2.md", Type: handoff.TypeVerify, To: handoff.HandoffNode{Mode: "test"}, Summary: "root2-rejected", Status: handoff.StatusRejected, CreatedAt: now.Add(3 * time.Second), UpdatedAt: now.Add(3 * time.Second)},
-		{ID: "hnd-20261129-00000005", RootID: "hnd-20261129-00000005", BoardPath: "b3.md", Type: handoff.TypeFix, To: handoff.HandoffNode{Mode: "dev"}, Summary: "root3-cancelled", Status: handoff.StatusCancelled, CreatedAt: now.Add(4 * time.Second), UpdatedAt: now.Add(4 * time.Second)},
 	}
 	for _, it := range seed {
 		if _, err := env.store.Create(ctx, it, handoff.StatusTransition{To: it.Status, Actor: "sys", Timestamp: it.CreatedAt}); err != nil {
@@ -587,8 +564,8 @@ func TestV2Store04_TransitionErrorsAndRollback(t *testing.T) {
 
 	// (b) mutate 콜백 에러 시 완전 롤백
 	boom := errors.New("mutate boom")
-	_, err = env.store.Transition(ctx, item.ID, handoff.StatusQueued,
-		handoff.StatusTransition{From: handoff.StatusPendingApproval, To: handoff.StatusQueued, Actor: "user", Timestamp: now},
+	_, err = env.store.Transition(ctx, item.ID, handoff.StatusSent,
+		handoff.StatusTransition{From: handoff.StatusPendingApproval, To: handoff.StatusSent, Actor: "user", Timestamp: now},
 		func(it *handoff.HandoffItem) error {
 			it.Summary = "mutated-should-rollback"
 			return boom
@@ -606,316 +583,10 @@ func TestV2Store04_TransitionErrorsAndRollback(t *testing.T) {
 	}
 
 	// (c) 미존재 ID
-	_, err = env.store.Transition(ctx, "hnd-20261129-nonexist", handoff.StatusQueued,
-		handoff.StatusTransition{To: handoff.StatusQueued, Actor: "user", Timestamp: now}, nil)
+	_, err = env.store.Transition(ctx, "hnd-20261129-nonexist", handoff.StatusSent,
+		handoff.StatusTransition{To: handoff.StatusSent, Actor: "user", Timestamp: now}, nil)
 	if !errors.Is(err, handoff.ErrNotFound) {
 		t.Errorf("non-existent Transition: want ErrNotFound, got %v", err)
-	}
-}
-
-func TestV2Store05_CreateChildAndWaitParentSuccess(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	now := time.Now().UTC()
-
-	parent := handoff.HandoffItem{
-		ID: "hnd-20261129-aa000005", RootID: "hnd-20261129-aa000005", BoardPath: "b.md",
-		Type: handoff.TypeTask, Summary: "parent", Status: handoff.StatusInProgress,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if _, err := env.store.Create(ctx, parent, handoff.StatusTransition{To: handoff.StatusInProgress, Actor: "dev", Timestamp: now}); err != nil {
-		t.Fatalf("Create parent failed: %v", err)
-	}
-
-	child := handoff.HandoffItem{
-		ID: "hnd-20261129-aa00005c", RootID: parent.RootID, ParentID: parent.ID, BoardPath: parent.BoardPath,
-		Type: handoff.TypeReview, Summary: "child ask", Status: handoff.StatusPendingApproval,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	res, err := env.store.CreateChildAndWaitParent(ctx, parent.ID, child,
-		handoff.StatusTransition{From: handoff.StatusInProgress, To: handoff.StatusWaitingResponse, Actor: "dev", Timestamp: now},
-		handoff.StatusTransition{To: handoff.StatusPendingApproval, Actor: "dev", Timestamp: now},
-	)
-	if err != nil {
-		t.Fatalf("CreateChildAndWaitParent failed: %v", err)
-	}
-	if res.Parent.Status != handoff.StatusWaitingResponse || res.Parent.WaitingForID != child.ID {
-		t.Errorf("parent state mismatch: status=%q waitingFor=%q", res.Parent.Status, res.Parent.WaitingForID)
-	}
-	if res.Child.ID != child.ID || res.Child.ParentID != parent.ID {
-		t.Errorf("child mismatch: %+v", res.Child)
-	}
-
-	storedParent, err := env.store.Get(ctx, parent.ID)
-	if err != nil {
-		t.Fatalf("Get parent failed: %v", err)
-	}
-	if len(storedParent.History) != 2 {
-		t.Errorf("expected parent history len 2, got %d", len(storedParent.History))
-	}
-}
-
-func TestV2Store06_CreateChildAndWaitParentRollback(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	now := time.Now().UTC()
-
-	nonActive := []handoff.HandoffStatus{
-		handoff.StatusPendingApproval,
-		handoff.StatusQueued,
-		handoff.StatusDelivered,
-		handoff.StatusWaitingResponse,
-		handoff.StatusResolved,
-		handoff.StatusRejected,
-		handoff.StatusCancelled,
-	}
-
-	for i, st := range nonActive {
-		pid := fmt.Sprintf("hnd-20261129-bb00000%d", i)
-		cid := fmt.Sprintf("hnd-20261129-cc00000%d", i)
-		p := handoff.HandoffItem{
-			ID: pid, RootID: pid, BoardPath: "b.md",
-			Type: handoff.TypeTask, Summary: "parent-" + string(st), Status: st,
-			CreatedAt: now, UpdatedAt: now,
-		}
-		if _, err := env.store.Create(ctx, p, handoff.StatusTransition{To: st, Actor: "sys", Timestamp: now}); err != nil {
-			t.Fatalf("Create(%s) failed: %v", pid, err)
-		}
-		c := handoff.HandoffItem{
-			ID: cid, RootID: pid, ParentID: pid, BoardPath: "b.md",
-			Type: handoff.TypeReview, Summary: "child", Status: handoff.StatusPendingApproval,
-			CreatedAt: now, UpdatedAt: now,
-		}
-		_, err := env.store.CreateChildAndWaitParent(ctx, pid, c,
-			handoff.StatusTransition{From: st, To: handoff.StatusWaitingResponse, Actor: "dev", Timestamp: now},
-			handoff.StatusTransition{To: handoff.StatusPendingApproval, Actor: "dev", Timestamp: now},
-		)
-		if !errors.Is(err, handoff.ErrParentNotActive) {
-			t.Errorf("parent status %q: want ErrParentNotActive, got %v", st, err)
-		}
-		// 원자적 롤백 검증: 자식이 DB에 절대 남아있으면 안 됨
-		if _, gerr := env.store.Get(ctx, cid); !errors.Is(gerr, handoff.ErrNotFound) {
-			t.Errorf("parent status %q: child %s leaked into DB (get err=%v)", st, cid, gerr)
-		}
-	}
-
-	// 미존재 부모
-	ghostChild := handoff.HandoffItem{
-		ID: "hnd-20261129-cc999999", RootID: "hnd-20261129-cc999999", ParentID: "hnd-20261129-99999999",
-		BoardPath: "b.md", Type: handoff.TypeReview, Summary: "orphan", Status: handoff.StatusPendingApproval,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	_, err := env.store.CreateChildAndWaitParent(ctx, "hnd-20261129-99999999", ghostChild,
-		handoff.StatusTransition{To: handoff.StatusWaitingResponse, Actor: "dev", Timestamp: now},
-		handoff.StatusTransition{To: handoff.StatusPendingApproval, Actor: "dev", Timestamp: now},
-	)
-	if !errors.Is(err, handoff.ErrNotFound) {
-		t.Errorf("missing parent: want ErrNotFound, got %v", err)
-	}
-	if _, gerr := env.store.Get(ctx, ghostChild.ID); !errors.Is(gerr, handoff.ErrNotFound) {
-		t.Errorf("missing parent: child leaked into DB (get err=%v)", gerr)
-	}
-}
-
-func TestV2Store07_ResolveAndWakeParentCases(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	now := time.Now().UTC()
-
-	// (a) waiting_response 부모(WaitingForID == child.ID) 깨우기
-	p1 := handoff.HandoffItem{
-		ID: "hnd-20261129-dd000001", RootID: "hnd-20261129-dd000001", BoardPath: "b.md",
-		Type: handoff.TypeTask, Summary: "p1", Status: handoff.StatusWaitingResponse,
-		WaitingForID: "hnd-20261129-dd000002", CreatedAt: now, UpdatedAt: now,
-	}
-	c1 := handoff.HandoffItem{
-		ID: "hnd-20261129-dd000002", RootID: p1.ID, ParentID: p1.ID, BoardPath: "b.md",
-		Type: handoff.TypeReview, Summary: "c1", Status: handoff.StatusInProgress,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if _, err := env.store.Create(ctx, p1, handoff.StatusTransition{To: p1.Status, Actor: "dev", Timestamp: now}); err != nil {
-		t.Fatalf("Create p1: %v", err)
-	}
-	if _, err := env.store.Create(ctx, c1, handoff.StatusTransition{To: c1.Status, Actor: "plan", Timestamp: now}); err != nil {
-		t.Fatalf("Create c1: %v", err)
-	}
-
-	res1 := handoff.HandoffResolution{Outcome: "answered", Summary: "ok", ResolvedBy: "plan", ResolvedAt: now}
-	resolved1, woken1, err := env.store.ResolveAndWakeParent(ctx, c1.ID, res1,
-		handoff.StatusTransition{From: handoff.StatusInProgress, To: handoff.StatusResolved, Actor: "plan", Timestamp: now},
-		handoff.StatusTransition{From: handoff.StatusWaitingResponse, To: handoff.StatusDelivered, Actor: "system", Timestamp: now},
-	)
-	if err != nil {
-		t.Fatalf("ResolveAndWakeParent(c1) failed: %v", err)
-	}
-	if resolved1.Status != handoff.StatusResolved {
-		t.Errorf("c1 status: want resolved, got %q", resolved1.Status)
-	}
-	if woken1 == nil || woken1.ID != p1.ID || woken1.Status != handoff.StatusDelivered {
-		t.Errorf("wokenParent mismatch: %+v", woken1)
-	}
-
-	// (b) 루트 티켓 Resolve -> wokenParent == nil
-	rootOnly := handoff.HandoffItem{
-		ID: "hnd-20261129-dd000003", RootID: "hnd-20261129-dd000003", BoardPath: "b.md",
-		Type: handoff.TypeTask, Summary: "root-only", Status: handoff.StatusInProgress,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if _, err := env.store.Create(ctx, rootOnly, handoff.StatusTransition{To: rootOnly.Status, Actor: "dev", Timestamp: now}); err != nil {
-		t.Fatalf("Create rootOnly: %v", err)
-	}
-	_, wokenRoot, err := env.store.ResolveAndWakeParent(ctx, rootOnly.ID, res1,
-		handoff.StatusTransition{From: handoff.StatusInProgress, To: handoff.StatusResolved, Actor: "dev", Timestamp: now},
-		handoff.StatusTransition{},
-	)
-	if err != nil {
-		t.Fatalf("ResolveAndWakeParent(rootOnly) failed: %v", err)
-	}
-	if wokenRoot != nil {
-		t.Errorf("expected wokenParent == nil for root ticket, got %+v", wokenRoot)
-	}
-
-	// (c) 부모가 cancelled 이거나 WaitingForID 불일치 -> 부모 미변경
-	pCancelled := handoff.HandoffItem{
-		ID: "hnd-20261129-dd000004", RootID: "hnd-20261129-dd000004", BoardPath: "b.md",
-		Type: handoff.TypeTask, Summary: "p-cancelled", Status: handoff.StatusCancelled,
-		WaitingForID: "hnd-20261129-dd000005", CreatedAt: now, UpdatedAt: now,
-	}
-	cOfCancelled := handoff.HandoffItem{
-		ID: "hnd-20261129-dd000005", RootID: pCancelled.ID, ParentID: pCancelled.ID, BoardPath: "b.md",
-		Type: handoff.TypeReview, Summary: "c-of-cancelled", Status: handoff.StatusInProgress,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if _, err := env.store.Create(ctx, pCancelled, handoff.StatusTransition{To: pCancelled.Status, Actor: "user", Timestamp: now}); err != nil {
-		t.Fatalf("Create pCancelled: %v", err)
-	}
-	if _, err := env.store.Create(ctx, cOfCancelled, handoff.StatusTransition{To: cOfCancelled.Status, Actor: "plan", Timestamp: now}); err != nil {
-		t.Fatalf("Create cOfCancelled: %v", err)
-	}
-	_, wokenCancelled, err := env.store.ResolveAndWakeParent(ctx, cOfCancelled.ID, res1,
-		handoff.StatusTransition{From: handoff.StatusInProgress, To: handoff.StatusResolved, Actor: "plan", Timestamp: now},
-		handoff.StatusTransition{From: handoff.StatusWaitingResponse, To: handoff.StatusDelivered, Actor: "system", Timestamp: now},
-	)
-	if err != nil {
-		t.Fatalf("ResolveAndWakeParent(cOfCancelled) failed: %v", err)
-	}
-	if wokenCancelled != nil {
-		t.Errorf("cancelled parent must NOT be woken, got %+v", wokenCancelled)
-	}
-	gotPC, _ := env.store.Get(ctx, pCancelled.ID)
-	if gotPC.Status != handoff.StatusCancelled {
-		t.Errorf("cancelled parent status mutated to %q", gotPC.Status)
-	}
-}
-
-func TestV2Store08_ResolveAndWakeParentTerminalRejected(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	now := time.Now().UTC()
-
-	terminals := []handoff.HandoffStatus{handoff.StatusResolved, handoff.StatusRejected, handoff.StatusCancelled}
-	for i, st := range terminals {
-		id := fmt.Sprintf("hnd-20261129-ee00000%d", i)
-		it := handoff.HandoffItem{
-			ID: id, RootID: id, BoardPath: "b.md", Type: handoff.TypeTask,
-			Summary: "term", Status: st,
-			Resolution: &handoff.HandoffResolution{Outcome: "completed", Summary: "original", ResolvedAt: now},
-			CreatedAt:  now, UpdatedAt: now,
-		}
-		if _, err := env.store.Create(ctx, it, handoff.StatusTransition{To: st, Actor: "sys", Timestamp: now}); err != nil {
-			t.Fatalf("Create(%s): %v", id, err)
-		}
-		_, _, err := env.store.ResolveAndWakeParent(ctx, id,
-			handoff.HandoffResolution{Outcome: "fixed", Summary: "overwrite", ResolvedAt: now},
-			handoff.StatusTransition{From: st, To: handoff.StatusResolved, Actor: "dev", Timestamp: now},
-			handoff.StatusTransition{},
-		)
-		if !errors.Is(err, handoff.ErrInvalidTransition) {
-			t.Errorf("terminal %q: want ErrInvalidTransition, got %v", st, err)
-		}
-		got, _ := env.store.Get(ctx, id)
-		if got.Resolution == nil || got.Resolution.Summary != "original" {
-			t.Errorf("terminal %q: Resolution was overwritten: %+v", st, got.Resolution)
-		}
-	}
-}
-
-func TestV2Store09_ClaimQueuedForModeConcurrency(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	now := time.Now().UTC()
-
-	const totalQueued = 10
-	for i := 0; i < totalQueued; i++ {
-		id := fmt.Sprintf("hnd-20261129-ff0000%02d", i)
-		if _, err := env.store.Create(ctx, handoff.HandoffItem{
-			ID: id, RootID: id, BoardPath: "b.md", Type: handoff.TypeTask,
-			To: handoff.HandoffNode{Mode: "dev"}, Summary: "queued-dev", Status: handoff.StatusQueued,
-			CreatedAt: now, UpdatedAt: now,
-		}, handoff.StatusTransition{To: handoff.StatusQueued, Actor: "user", Timestamp: now}); err != nil {
-			t.Fatalf("Create queued %d: %v", i, err)
-		}
-	}
-	// 미클레임 대상: pending_approval 및 타 모드
-	if _, err := env.store.Create(ctx, handoff.HandoffItem{
-		ID: "hnd-20261129-ff009901", RootID: "hnd-20261129-ff009901", BoardPath: "b.md", Type: handoff.TypeTask,
-		To: handoff.HandoffNode{Mode: "dev"}, Summary: "pending-dev", Status: handoff.StatusPendingApproval,
-		CreatedAt: now, UpdatedAt: now,
-	}, handoff.StatusTransition{To: handoff.StatusPendingApproval, Actor: "plan", Timestamp: now}); err != nil {
-		t.Fatalf("Create pending: %v", err)
-	}
-	if _, err := env.store.Create(ctx, handoff.HandoffItem{
-		ID: "hnd-20261129-ff009902", RootID: "hnd-20261129-ff009902", BoardPath: "b.md", Type: handoff.TypeVerify,
-		To: handoff.HandoffNode{Mode: "test"}, Summary: "queued-test", Status: handoff.StatusQueued,
-		CreatedAt: now, UpdatedAt: now,
-	}, handoff.StatusTransition{To: handoff.StatusQueued, Actor: "user", Timestamp: now}); err != nil {
-		t.Fatalf("Create test queued: %v", err)
-	}
-
-	const workers = 10
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	claimedBy := map[string]string{} // ticketID -> sessionID
-	errs := make([]error, 0)
-
-	startCh := make(chan struct{})
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		sessID := fmt.Sprintf("sess-worker-%02d", w)
-		go func(sid string) {
-			defer wg.Done()
-			<-startCh
-			items, err := env.store.ClaimQueuedForMode(ctx, "dev", sid, handoff.StatusTransition{
-				From: handoff.StatusQueued, To: handoff.StatusDelivered, Actor: "system", Timestamp: time.Now().UTC(),
-			})
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				errs = append(errs, fmt.Errorf("worker %s: %w", sid, err))
-				return
-			}
-			for _, it := range items {
-				if prev, dup := claimedBy[it.ID]; dup {
-					errs = append(errs, fmt.Errorf("duplicate claim of %s by %s and %s", it.ID, prev, sid))
-				}
-				claimedBy[it.ID] = sid
-			}
-		}(sessID)
-	}
-	close(startCh)
-	wg.Wait()
-
-	if len(errs) > 0 {
-		t.Fatalf("ClaimQueuedForMode concurrency errors: %v", errs)
-	}
-	if len(claimedBy) != totalQueued {
-		t.Fatalf("expected exactly %d claimed tickets, got %d", totalQueued, len(claimedBy))
-	}
-	if _, bad := claimedBy["hnd-20261129-ff009901"]; bad {
-		t.Errorf("pending_approval ticket was wrongly claimed")
-	}
-	if _, bad := claimedBy["hnd-20261129-ff009902"]; bad {
-		t.Errorf("other mode(test) ticket was wrongly claimed")
 	}
 }
 
@@ -1191,7 +862,7 @@ func TestV2Coord03_ApproveActiveVsQueued(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Approve t1: %v", err)
 	}
-	if res1.Item.Status != handoff.StatusDelivered || res1.Buffered || !res1.ScopeLocked || res1.SessionID != "sess-dev-1" {
+	if res1.Item.Status != handoff.StatusSent || res1.Buffered || !res1.ScopeLocked || res1.SessionID != "sess-dev-1" {
 		t.Errorf("Approve active mismatch: %+v", res1)
 	}
 	if _, err := os.Stat(res1.InboxPath); err != nil {
@@ -1205,7 +876,7 @@ func TestV2Coord03_ApproveActiveVsQueued(t *testing.T) {
 		t.Errorf("Scope Lock not applied: got %v, want [a.go]", sess.AllowedWritePaths)
 	}
 
-	// (b) 활성 TEST 세션 없음(타 워크스페이스 세션만 존재) -> queued
+	// (b) 활성 TEST 세션 없음(타 워크스페이스 세션만 존재) -> v3 즉시 sent (ScopeLocked=false)
 	env.addSession(t, "sess-test-other-ws", "TEST", os.Getpid(), t.TempDir())
 	t2, err := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeVerify, From: handoff.HandoffNode{Mode: "dev"},
@@ -1218,7 +889,7 @@ func TestV2Coord03_ApproveActiveVsQueued(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Approve t2: %v", err)
 	}
-	if res2.Item.Status != handoff.StatusQueued || !res2.Buffered || res2.ScopeLocked {
+	if res2.Item.Status != handoff.StatusSent || res2.ScopeLocked {
 		t.Errorf("Approve offline mismatch: %+v", res2)
 	}
 }
@@ -1242,327 +913,6 @@ func TestV2Coord04_ApproveInvalidTransitionAndNotFound(t *testing.T) {
 	}
 }
 
-func TestV2Coord05_ConsumeQueuedForCustomModes(t *testing.T) {
-	env := newV2Env(t, []string{"plan", "dev", "test", "all", "review", "docs"}, handoff.TrustPolicy{})
-	ctx := context.Background()
-
-	t1, err := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeReview, From: handoff.HandoffNode{Mode: "dev"},
-		To: handoff.HandoffNode{Mode: "review"}, Summary: "custom mode review",
-	})
-	if err != nil {
-		t.Fatalf("Send to custom mode review: %v", err)
-	}
-	res, err := env.coord.Approve(ctx, t1.ID, "user")
-	if err != nil || res.Item.Status != handoff.StatusQueued {
-		t.Fatalf("Approve custom mode: err=%v status=%q", err, res.Item.Status)
-	}
-
-	env.addSession(t, "sess-review-1", "REVIEW", os.Getpid(), env.ws)
-	claimed, err := env.coord.ConsumeQueuedForMode(ctx, "review", "sess-review-1")
-	if err != nil {
-		t.Fatalf("ConsumeQueuedForMode(review) failed: %v", err)
-	}
-	if len(claimed) != 1 || claimed[0].ID != t1.ID || claimed[0].Status != handoff.StatusDelivered || claimed[0].To.SessionID != "sess-review-1" {
-		t.Errorf("unexpected claimed custom mode items: %+v", claimed)
-	}
-}
-
-func TestV2Coord06_ConsumeQueuedValidationErrors(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-
-	if _, err := env.coord.ConsumeQueuedForMode(ctx, "ghost_mode", "sess-1"); !errors.Is(err, handoff.ErrInvalidItem) {
-		t.Errorf("unknown mode: want ErrInvalidItem, got %v", err)
-	}
-	for _, badSess := range []string{"", "../bad", "a/b"} {
-		if _, err := env.coord.ConsumeQueuedForMode(ctx, "dev", badSess); !errors.Is(err, handoff.ErrInvalidSessionID) {
-			t.Errorf("bad sessionID %q: want ErrInvalidSessionID, got %v", badSess, err)
-		}
-	}
-}
-
-func TestV2Coord07_StartAndIdempotency(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	env.addSession(t, "sess-dev-1", "DEV", os.Getpid(), env.ws)
-
-	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "start test",
-	})
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); err != nil {
-		t.Fatalf("Approve: %v", err)
-	}
-
-	started, err := env.coord.Start(ctx, t1.ID, "sess-dev-1", "dev(sess-dev-1)")
-	if err != nil {
-		t.Fatalf("first Start failed: %v", err)
-	}
-	if started.Status != handoff.StatusInProgress {
-		t.Errorf("want in_progress, got %q", started.Status)
-	}
-	sess, _ := env.sessMgr.Get("sess-dev-1")
-	if sess.ActiveHandoffID != t1.ID {
-		t.Errorf("ActiveHandoffID: want %q, got %q", t1.ID, sess.ActiveHandoffID)
-	}
-
-	// 동일 세션 재호출 멱등성 검증
-	again, err := env.coord.Start(ctx, t1.ID, "sess-dev-1", "dev(sess-dev-1)")
-	if err != nil {
-		t.Errorf("idempotent second Start failed: %v", err)
-	}
-	if again.Status != handoff.StatusInProgress {
-		t.Errorf("second Start status: want in_progress, got %q", again.Status)
-	}
-}
-
-func TestV2Coord08_StartInvalidTransitionAndForeignSession(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	env.addSession(t, "sess-dev-A", "DEV", os.Getpid(), env.ws)
-	env.addSession(t, "sess-dev-B", "DEV", os.Getpid(), env.ws)
-
-	// (a) pending_approval에서 Start 금지
-	tPending, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "pending",
-	})
-	if _, err := env.coord.Start(ctx, tPending.ID, "sess-dev-A", "dev"); !errors.Is(err, handoff.ErrInvalidTransition) {
-		t.Errorf("Start on pending_approval: want ErrInvalidTransition, got %v", err)
-	}
-
-	// (b) sess-dev-A에 배정된 티켓을 sess-dev-B가 Start 시도 -> 거부
-	tAssigned, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeTask, To: handoff.HandoffNode{SessionID: "sess-dev-A"}, Summary: "assigned to A",
-	})
-	if _, err := env.coord.Approve(ctx, tAssigned.ID, "user"); err != nil {
-		t.Fatalf("Approve: %v", err)
-	}
-	if _, err := env.coord.Start(ctx, tAssigned.ID, "sess-dev-B", "dev(sess-dev-B)"); err == nil {
-		t.Errorf("expected error when foreign session sess-dev-B attempts Start on ticket assigned to sess-dev-A")
-	}
-	got, _ := env.coord.Get(ctx, tAssigned.ID)
-	if got.Status != handoff.StatusDelivered {
-		t.Errorf("ticket status should remain delivered after rejected foreign Start, got %q", got.Status)
-	}
-}
-
-func TestV2Coord09_AskSuccessAndErrors(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	env.addSession(t, "sess-dev-1", "DEV", os.Getpid(), env.ws)
-
-	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeTask, From: handoff.HandoffNode{Mode: "plan"},
-		To: handoff.HandoffNode{Mode: "dev"}, Summary: "parent work",
-	})
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); err != nil {
-		t.Fatalf("Approve: %v", err)
-	}
-
-	// (b) delivered(미착수) 상태에서 Ask -> ErrParentNotActive
-	if _, err := env.coord.Ask(ctx, handoff.AskRequest{
-		ParentID: t1.ID, From: handoff.HandoffNode{Mode: "dev", SessionID: "sess-dev-1"},
-		To: handoff.HandoffNode{Mode: "plan"}, Summary: "too early",
-	}); !errors.Is(err, handoff.ErrParentNotActive) {
-		t.Errorf("Ask on delivered parent: want ErrParentNotActive, got %v", err)
-	}
-
-	// 착수 후 (c) 잘못된 입력 -> ErrInvalidItem + 부모 in_progress 유지
-	if _, err := env.coord.Start(ctx, t1.ID, "sess-dev-1", "dev"); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if _, err := env.coord.Ask(ctx, handoff.AskRequest{
-		ParentID: t1.ID, From: handoff.HandoffNode{Mode: "dev"},
-		To: handoff.HandoffNode{Mode: "plan"}, Summary: "   ",
-	}); !errors.Is(err, handoff.ErrInvalidItem) {
-		t.Errorf("Ask with blank summary: want ErrInvalidItem, got %v", err)
-	}
-	pAfterErr, _ := env.coord.Get(ctx, t1.ID)
-	if pAfterErr.Status != handoff.StatusInProgress {
-		t.Errorf("parent status should remain in_progress after invalid Ask, got %q", pAfterErr.Status)
-	}
-
-	// (a) 정상 Ask
-	askRes, err := env.coord.Ask(ctx, handoff.AskRequest{
-		ParentID:  t1.ID,
-		From:      handoff.HandoffNode{Mode: "dev", SessionID: "sess-dev-1"},
-		To:        handoff.HandoffNode{Mode: "plan"},
-		Summary:   "스펙 확인 요청",
-		Questions: []string{"Q1"},
-		Options:   []string{"A", "B"},
-		Actor:     "dev(sess-dev-1)",
-	})
-	if err != nil {
-		t.Fatalf("valid Ask failed: %v", err)
-	}
-	if askRes.Parent.Status != handoff.StatusWaitingResponse || askRes.Parent.WaitingForID != askRes.Child.ID {
-		t.Errorf("Ask parent state mismatch: %+v", askRes.Parent)
-	}
-	if askRes.Child.Type != handoff.TypeReview || askRes.Child.RootID != t1.ID {
-		t.Errorf("Ask child mismatch: %+v", askRes.Child)
-	}
-}
-
-func TestV2Coord10_PingPongResolveWakesParentAndDeliversInbox(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	env.addSession(t, "sess-plan", "PLAN", os.Getpid(), env.ws)
-	env.addSession(t, "sess-dev", "DEV", os.Getpid(), env.ws)
-
-	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeTask, From: handoff.HandoffNode{Mode: "plan", SessionID: "sess-plan"},
-		To: handoff.HandoffNode{Mode: "dev"}, Summary: "T1 구현",
-	})
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); err != nil {
-		t.Fatalf("Approve T1: %v", err)
-	}
-	if _, err := env.coord.Start(ctx, t1.ID, "sess-dev", "dev"); err != nil {
-		t.Fatalf("Start T1: %v", err)
-	}
-
-	askRes, err := env.coord.Ask(ctx, handoff.AskRequest{
-		ParentID: t1.ID, From: handoff.HandoffNode{Mode: "dev", SessionID: "sess-dev"},
-		To: handoff.HandoffNode{Mode: "plan"}, Summary: "T2 질의", Questions: []string{"락 방식?"},
-	})
-	if err != nil {
-		t.Fatalf("Ask T2: %v", err)
-	}
-	if _, err := env.coord.Approve(ctx, askRes.Child.ID, "user"); err != nil {
-		t.Fatalf("Approve T2: %v", err)
-	}
-
-	rep, err := env.coord.Resolve(ctx, handoff.ResolveRequest{
-		TicketID: askRes.Child.ID,
-		Outcome:  "answered",
-		Summary:  "Flock 사용 확정",
-		Actor:    "plan(sess-plan)",
-	})
-	if err != nil {
-		t.Fatalf("Resolve T2: %v", err)
-	}
-	if rep.Resolved.Status != handoff.StatusResolved {
-		t.Errorf("T2 status: want resolved, got %q", rep.Resolved.Status)
-	}
-	if rep.WokenParent == nil || rep.WokenParent.ID != t1.ID || rep.WokenParent.Status != handoff.StatusDelivered {
-		t.Fatalf("T1 should wake to delivered, got %+v", rep.WokenParent)
-	}
-
-	// 부모(DEV) 세션 인박스에 회신 전달 확인
-	devInboxPath := filepath.Join(env.sessDir, "sess-dev.inbox")
-	rawInbox, err := os.ReadFile(devInboxPath)
-	if err != nil {
-		t.Fatalf("ReadFile dev inbox: %v", err)
-	}
-	if !strings.Contains(string(rawInbox), "Flock 사용 확정") {
-		t.Errorf("parent inbox missing reply resolution summary:\n%s", string(rawInbox))
-	}
-}
-
-func TestV2Coord11_ScopeLockRecalculateAndRelease(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	env.addSession(t, "sess-dev", "DEV", os.Getpid(), env.ws)
-
-	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeFix, To: handoff.HandoffNode{Mode: "dev"},
-		Summary: "fix a.go", Targets: []string{"a.go"},
-	})
-	t2, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeFix, To: handoff.HandoffNode{Mode: "dev"},
-		Summary: "fix b.go", Targets: []string{"b.go"},
-	})
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); err != nil {
-		t.Fatalf("Approve t1: %v", err)
-	}
-	if _, err := env.coord.Approve(ctx, t2.ID, "user"); err != nil {
-		t.Fatalf("Approve t2: %v", err)
-	}
-
-	// t1만 Resolve -> 잔여 활성 t2의 ["b.go"]로 정확히 재계산되어야 함
-	if _, err := env.coord.Resolve(ctx, handoff.ResolveRequest{
-		TicketID: t1.ID, Outcome: "fixed", Summary: "done a.go", Actor: "dev",
-	}); err != nil {
-		t.Fatalf("Resolve t1: %v", err)
-	}
-	sessAfterT1, _ := env.sessMgr.Get("sess-dev")
-	if !reflect.DeepEqual(sessAfterT1.AllowedWritePaths, []string{"b.go"}) {
-		t.Errorf("Scope Lock recalculation after resolving t1: want [b.go], got %v", sessAfterT1.AllowedWritePaths)
-	}
-
-	// t2도 Resolve -> 완전 해제
-	if _, err := env.coord.Resolve(ctx, handoff.ResolveRequest{
-		TicketID: t2.ID, Outcome: "fixed", Summary: "done b.go", Actor: "dev",
-	}); err != nil {
-		t.Fatalf("Resolve t2: %v", err)
-	}
-	sessAfterT2, _ := env.sessMgr.Get("sess-dev")
-	if len(sessAfterT2.AllowedWritePaths) != 0 {
-		t.Errorf("Scope Lock should be empty after resolving all tickets, got %v", sessAfterT2.AllowedWritePaths)
-	}
-}
-
-func TestV2Coord12_ReplyWithForwardTo(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	env.addSession(t, "sess-dev", "DEV", os.Getpid(), env.ws)
-
-	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeFix, From: handoff.HandoffNode{Mode: "test"},
-		To: handoff.HandoffNode{Mode: "dev"}, Summary: "fix bug",
-	})
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); err != nil {
-		t.Fatalf("Approve: %v", err)
-	}
-
-	rep, err := env.coord.Reply(ctx, handoff.ReplyRequest{
-		ResolveRequest: handoff.ResolveRequest{
-			TicketID: t1.ID, Outcome: "fixed", Summary: "수정 완료", Actor: "dev",
-		},
-		ForwardTo:      &handoff.HandoffNode{Mode: "test"},
-		ForwardType:    handoff.TypeVerify,
-		ForwardTargets: []string{"pkg/a.go"},
-		ForwardDetails: &handoff.HandoffDetails{TestCommands: []string{"go test ./..."}},
-	})
-	if err != nil {
-		t.Fatalf("Reply with ForwardTo failed: %v", err)
-	}
-	if rep.Resolved.Status != handoff.StatusResolved {
-		t.Errorf("Resolved status: want resolved, got %q", rep.Resolved.Status)
-	}
-	if rep.Forwarded == nil {
-		t.Fatalf("expected Forwarded ticket, got nil")
-	}
-	if rep.Forwarded.RootID != t1.RootID || rep.Forwarded.ParentID != t1.ID || rep.Forwarded.Type != handoff.TypeVerify {
-		t.Errorf("Forwarded metadata mismatch: %+v", rep.Forwarded)
-	}
-}
-
-func TestV2Coord13_ResolveReplyInvalidTransitions(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-
-	// pending_approval
-	tPend, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "pend",
-	})
-	if _, err := env.coord.Resolve(ctx, handoff.ResolveRequest{TicketID: tPend.ID, Outcome: "completed", Summary: "x"}); !errors.Is(err, handoff.ErrInvalidTransition) {
-		t.Errorf("Resolve pending_approval: want ErrInvalidTransition, got %v", err)
-	}
-
-	// queued
-	tQueued, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "queued",
-	})
-	if _, err := env.coord.Approve(ctx, tQueued.ID, "user"); err != nil {
-		t.Fatalf("Approve: %v", err)
-	}
-	if _, err := env.coord.Reply(ctx, handoff.ReplyRequest{
-		ResolveRequest: handoff.ResolveRequest{TicketID: tQueued.ID, Outcome: "completed", Summary: "x"},
-	}); !errors.Is(err, handoff.ErrInvalidTransition) {
-		t.Errorf("Reply queued: want ErrInvalidTransition, got %v", err)
-	}
-}
-
 func TestV2Coord14_RejectSuccessAndInvalidTransitions(t *testing.T) {
 	env := newV2Env(t, nil, handoff.TrustPolicy{})
 	ctx := context.Background()
@@ -1577,41 +927,15 @@ func TestV2Coord14_RejectSuccessAndInvalidTransitions(t *testing.T) {
 		t.Errorf("Reject pending_approval failed: err=%v item=%+v", err, rej1)
 	}
 
-	// in_progress -> rejected 금지
+	// sent -> rejected 금지
 	t2, _ := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "r2",
 	})
-	_, _ = env.coord.Approve(ctx, t2.ID, "user")
-	_, _ = env.coord.Start(ctx, t2.ID, "sess-dev", "dev")
+	if _, err := env.coord.Approve(ctx, t2.ID, "user"); err != nil {
+		t.Fatalf("Approve r2: %v", err)
+	}
 	if _, err := env.coord.Reject(ctx, t2.ID, "no", "user"); !errors.Is(err, handoff.ErrInvalidTransition) {
-		t.Errorf("Reject in_progress: want ErrInvalidTransition, got %v", err)
-	}
-}
-
-func TestV2Coord15_CancelReleasesScopeLockAndRejectsTerminal(t *testing.T) {
-	env := newV2Env(t, nil, handoff.TrustPolicy{})
-	ctx := context.Background()
-	env.addSession(t, "sess-dev", "DEV", os.Getpid(), env.ws)
-
-	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
-		Type: handoff.TypeFix, To: handoff.HandoffNode{Mode: "dev"},
-		Summary: "cancel me", Targets: []string{"c.go"},
-	})
-	_, _ = env.coord.Approve(ctx, t1.ID, "user")
-	_, _ = env.coord.Start(ctx, t1.ID, "sess-dev", "dev")
-
-	cancelled, err := env.coord.Cancel(ctx, t1.ID, "중단", "user")
-	if err != nil || cancelled.Status != handoff.StatusCancelled {
-		t.Fatalf("Cancel failed: err=%v item=%+v", err, cancelled)
-	}
-	sess, _ := env.sessMgr.Get("sess-dev")
-	if len(sess.AllowedWritePaths) != 0 {
-		t.Errorf("Scope Lock not released on Cancel: %v", sess.AllowedWritePaths)
-	}
-
-	// 이미 cancelled 상태에서 재취소 금지
-	if _, err := env.coord.Cancel(ctx, t1.ID, "again", "user"); !errors.Is(err, handoff.ErrInvalidTransition) {
-		t.Errorf("Cancel on cancelled: want ErrInvalidTransition, got %v", err)
+		t.Errorf("Reject sent: want ErrInvalidTransition, got %v", err)
 	}
 }
 
@@ -1648,7 +972,7 @@ func TestV2Trust02_AutoApproveRuleMatching(t *testing.T) {
 	ctx := context.Background()
 	env.addSession(t, "sess-test", "TEST", os.Getpid(), env.ws)
 
-	// (a) 완전 일치 -> 자동 승인 -> delivered
+	// (a) 완전 일치 -> 자동 승인 -> sent
 	matched, err := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeVerify, From: handoff.HandoffNode{Mode: "dev"},
 		To: handoff.HandoffNode{Mode: "test"}, Summary: "auto ok",
@@ -1656,8 +980,8 @@ func TestV2Trust02_AutoApproveRuleMatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send matched: %v", err)
 	}
-	if matched.Status != handoff.StatusDelivered {
-		t.Errorf("matched rule: want delivered, got %q", matched.Status)
+	if matched.Status != handoff.StatusSent {
+		t.Errorf("matched rule: want sent, got %q", matched.Status)
 	}
 
 	// (b) From 불일치 -> pending_approval
@@ -1706,8 +1030,8 @@ func TestV2Trust03_RequireManualIfScopeLockWithAutoDefault(t *testing.T) {
 		Type: handoff.TypeFix, From: handoff.HandoffNode{Mode: "test"},
 		To: handoff.HandoffNode{Mode: "dev"}, Summary: "no targets",
 	})
-	if noTargets.Status != handoff.StatusDelivered {
-		t.Errorf("non-locked fix without targets: want delivered, got %q", noTargets.Status)
+	if noTargets.Status != handoff.StatusSent {
+		t.Errorf("non-locked fix without targets: want sent, got %q", noTargets.Status)
 	}
 
 	// (c) 읽기 전용 모드(TEST) verify + Targets -> Scope Lock 비대상 -> 자동 승인
@@ -1715,8 +1039,8 @@ func TestV2Trust03_RequireManualIfScopeLockWithAutoDefault(t *testing.T) {
 		Type: handoff.TypeVerify, From: handoff.HandoffNode{Mode: "dev"},
 		To: handoff.HandoffNode{Mode: "test"}, Summary: "verify", Targets: []string{"a.go"},
 	})
-	if verifyItem.Status != handoff.StatusDelivered {
-		t.Errorf("verify to TEST: want delivered, got %q", verifyItem.Status)
+	if verifyItem.Status != handoff.StatusSent {
+		t.Errorf("verify to TEST: want sent, got %q", verifyItem.Status)
 	}
 }
 
@@ -1784,13 +1108,10 @@ func TestV2Hook01_SessionStartAndPreInvocationInject(t *testing.T) {
 	}
 
 	gotTicket, _ := env.coord.Get(ctx, t1.ID)
-	if gotTicket.Status != handoff.StatusInProgress {
-		t.Errorf("ticket status after hook inject: want in_progress, got %q", gotTicket.Status)
+	if gotTicket.Status != handoff.StatusSent {
+		t.Errorf("ticket status after hook inject: want sent, got %q", gotTicket.Status)
 	}
 	sess, _ := env.sessMgr.Get("sess-dev-hook")
-	if sess.ActiveHandoffID != t1.ID {
-		t.Errorf("Session.ActiveHandoffID: want %q, got %q", t1.ID, sess.ActiveHandoffID)
-	}
 	foundDelivered := false
 	for _, id := range sess.DeliveredHandoffIDs {
 		if id == t1.ID {
@@ -1871,7 +1192,7 @@ func TestV2Hook03_HookIgnoresUnapprovedAndForeignTickets(t *testing.T) {
 		t.Errorf("pending ticket mutated to %q", gotPend.Status)
 	}
 	gotForeign, _ := env.coord.Get(ctx, tForeign.ID)
-	if gotForeign.Status != handoff.StatusDelivered {
+	if gotForeign.Status != handoff.StatusSent {
 		t.Errorf("foreign ticket mutated to %q", gotForeign.Status)
 	}
 }
@@ -1936,7 +1257,7 @@ func TestV2Watch01_ImmediateDeliveredTicket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Watch failed: %v", err)
 	}
-	if item.ID != t1.ID || item.Status != handoff.StatusInProgress {
+	if item.ID != t1.ID || item.Status != handoff.StatusSent {
 		t.Errorf("Watch item mismatch: %+v", item)
 	}
 	if !strings.Contains(envelope, t1.ID) {
@@ -1972,7 +1293,7 @@ func TestV2Watch02_AsyncApproveWakeup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Watch async wakeup failed: %v", err)
 	}
-	if item.ID != t1.ID || item.Status != handoff.StatusInProgress || !strings.Contains(envelope, "async wakeup") {
+	if item.ID != t1.ID || item.Status != handoff.StatusSent || !strings.Contains(envelope, "async wakeup") {
 		t.Errorf("unexpected wakeup result: item=%+v env=%q", item, envelope)
 	}
 }
@@ -2046,54 +1367,26 @@ func TestV2Watch04_ContextCancelStopsImmediately(t *testing.T) {
 func TestV2Migrate01_LegacyQueueFullMigrationAndIntactSource(t *testing.T) {
 	legacyRoot := t.TempDir()
 	legacyHandoffDir := filepath.Join(legacyRoot, "handoff")
-	legacySessDir := filepath.Join(legacyRoot, "sessions")
-	legacyMgr, err := handoff.NewManager(legacyHandoffDir, legacySessDir)
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
+	if err := os.MkdirAll(legacyHandoffDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
 	}
 
-	// 5종 상태의 레거시 티켓 구성
-	itPending, err := legacyMgr.Enqueue(handoff.HandoffItem{Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-pending"})
+	now := time.Now().UTC().Truncate(time.Second)
+	legacyItems := []handoff.HandoffItem{
+		{ID: "hnd-20261129-10000001", Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-pending", Status: handoff.StatusPending, CreatedAt: now, UpdatedAt: now},
+		{ID: "hnd-20261129-10000002", Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-approved-queued", Status: handoff.StatusApproved, CreatedAt: now, UpdatedAt: now},
+		{ID: "hnd-20261129-10000003", Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev", SessionID: "sess-old"}, Summary: "leg-approved-delivered", Status: handoff.StatusApproved, CreatedAt: now, UpdatedAt: now},
+		{ID: "hnd-20261129-10000004", Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-acked", Status: handoff.StatusAcked, CreatedAt: now, UpdatedAt: now},
+		{ID: "hnd-20261129-10000005", Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-rejected", Status: handoff.StatusRejected, RejectReason: "old reject", CreatedAt: now, UpdatedAt: now},
+	}
+	queueBytes, err := json.MarshalIndent(legacyItems, "", "  ")
 	if err != nil {
-		t.Fatalf("Enqueue pending: %v", err)
+		t.Fatalf("MarshalIndent: %v", err)
 	}
-
-	itApprovedNoSess, err := legacyMgr.Enqueue(handoff.HandoffItem{Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-approved-queued"})
-	if err != nil {
-		t.Fatalf("Enqueue approvedNoSess: %v", err)
-	}
-	if _, err := legacyMgr.UpdateStatus(itApprovedNoSess.ID, handoff.StatusApproved, ""); err != nil {
-		t.Fatalf("UpdateStatus approvedNoSess: %v", err)
-	}
-
-	itApprovedWithSess, err := legacyMgr.Enqueue(handoff.HandoffItem{Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev", SessionID: "sess-old"}, Summary: "leg-approved-delivered"})
-	if err != nil {
-		t.Fatalf("Enqueue approvedWithSess: %v", err)
-	}
-	if _, err := legacyMgr.UpdateStatus(itApprovedWithSess.ID, handoff.StatusApproved, ""); err != nil {
-		t.Fatalf("UpdateStatus approvedWithSess: %v", err)
-	}
-
-	itAcked, err := legacyMgr.Enqueue(handoff.HandoffItem{Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-acked"})
-	if err != nil {
-		t.Fatalf("Enqueue acked: %v", err)
-	}
-	if _, err := legacyMgr.UpdateStatus(itAcked.ID, handoff.StatusApproved, ""); err != nil {
-		t.Fatalf("UpdateStatus acked->approved: %v", err)
-	}
-	if _, err := legacyMgr.UpdateStatus(itAcked.ID, handoff.StatusAcked, ""); err != nil {
-		t.Fatalf("UpdateStatus acked->acked: %v", err)
-	}
-
-	itRejected, err := legacyMgr.Enqueue(handoff.HandoffItem{Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "leg-rejected"})
-	if err != nil {
-		t.Fatalf("Enqueue rejected: %v", err)
-	}
-	if _, err := legacyMgr.UpdateStatus(itRejected.ID, handoff.StatusRejected, "old reject"); err != nil {
-		t.Fatalf("UpdateStatus rejected: %v", err)
-	}
-
 	queuePath := filepath.Join(legacyHandoffDir, "queue.json")
+	if err := os.WriteFile(queuePath, queueBytes, 0o600); err != nil {
+		t.Fatalf("WriteFile queue.json: %v", err)
+	}
 	beforeBytes, err := os.ReadFile(queuePath)
 	if err != nil {
 		t.Fatalf("ReadFile legacy queue.json: %v", err)
@@ -2119,11 +1412,11 @@ func TestV2Migrate01_LegacyQueueFullMigrationAndIntactSource(t *testing.T) {
 	}
 
 	wantStatuses := map[string]handoff.HandoffStatus{
-		itPending.ID:          handoff.StatusPendingApproval,
-		itApprovedNoSess.ID:   handoff.StatusQueued,
-		itApprovedWithSess.ID: handoff.StatusDelivered,
-		itAcked.ID:            handoff.StatusResolved,
-		itRejected.ID:         handoff.StatusRejected,
+		"hnd-20261129-10000001": handoff.StatusPendingApproval,
+		"hnd-20261129-10000002": handoff.StatusSent,
+		"hnd-20261129-10000003": handoff.StatusSent,
+		"hnd-20261129-10000004": handoff.StatusSent,
+		"hnd-20261129-10000005": handoff.StatusRejected,
 	}
 	for id, wantSt := range wantStatuses {
 		got, err := env.store.Get(ctx, id)
@@ -2193,5 +1486,44 @@ func TestV2Migrate04_CorruptedJSONReturnsErrorAndIntactSource(t *testing.T) {
 	all, _ := env.store.List(ctx, handoff.ListFilter{})
 	if len(all) != 0 {
 		t.Errorf("expected 0 items in store after failed migration, got %d", len(all))
+	}
+}
+
+type listThreadErrStore struct {
+	handoff.Store
+	listThreadErr error
+}
+
+func (s *listThreadErrStore) ListThread(ctx context.Context, rootID string) ([]handoff.HandoffItem, error) {
+	if s.listThreadErr != nil {
+		return nil, s.listThreadErr
+	}
+	return s.Store.ListThread(ctx, rootID)
+}
+
+func TestV3Coord_DeleteMessagePropagatesListThreadError(t *testing.T) {
+	env := newV2Env(t, nil, handoff.TrustPolicy{})
+	ctx := context.Background()
+
+	listErr := errors.New("injected list thread io error")
+	wrappedStore := &listThreadErrStore{Store: env.store}
+	coord, err := handoff.NewCoordinator(wrappedStore, env.board, env.sessMgr, env.ws, env.knownMode, handoff.TrustPolicy{})
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+
+	msg, err := coord.Send(ctx, handoff.SendRequest{
+		Type:    handoff.TypeTask,
+		From:    handoff.HandoffNode{Mode: "plan"},
+		To:      handoff.HandoffNode{Mode: "dev"},
+		Summary: "delete error propagation",
+	})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	wrappedStore.listThreadErr = listErr
+	if _, err := coord.DeleteMessage(ctx, msg.ID); !errors.Is(err, listErr) {
+		t.Fatalf("Coordinator.DeleteMessage must propagate ListThread error %v, got %v", listErr, err)
 	}
 }

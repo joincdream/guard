@@ -5,22 +5,13 @@ import type {
   ThreadListPaneProps,
 } from '../../contract/components';
 import type { SessionView } from '../../contract/schema';
+import { formatNodeLabel, formatNodeTooltip } from '../../utils/format';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
 defineProps<ThreadListPaneProps>();
 
 const emit = defineEmits<ThreadListPaneEmits>();
-
-function formatNode(mode?: string, sessionId?: string): string {
-  if (mode && sessionId) {
-    return `${mode.toUpperCase()}(${sessionId.slice(0, 8)})`;
-  }
-  if (mode) {
-    return mode.toUpperCase();
-  }
-  return sessionId ?? 'UNKNOWN';
-}
 
 function isSessionBlocked(sess: SessionView): boolean {
   return sess.violation_count > 0 || sess.state.toUpperCase() === 'BLOCKED';
@@ -100,15 +91,18 @@ function isSessionBlocked(sess: SessionView): boolean {
         <div class="shrink-0">
           <StatusBadge
             v-if="thread.has_pending_approval"
-            label="pending_approval"
+            label="승인 대기"
+            tone="wait"
           />
           <StatusBadge
-            v-else-if="thread.has_waiting_response"
-            label="waiting_response"
+            v-else-if="thread.thread_status === 'closed'"
+            label="종료"
+            tone="idle"
           />
           <StatusBadge
             v-else
-            :label="thread.latest_status"
+            label="진행 중"
+            tone="info"
           />
         </div>
 
@@ -117,9 +111,13 @@ function isSessionBlocked(sess: SessionView): boolean {
         </p>
 
         <span class="hidden shrink-0 items-center gap-1 font-mono text-code text-fg-secondary sm:flex">
-          <span>{{ formatNode(thread.latest_from.mode, thread.latest_from.session_id) }}</span>
+          <span :title="formatNodeTooltip(thread.latest_from)">
+            {{ formatNodeLabel(thread.latest_from) }}
+          </span>
           <ArrowRight class="h-3 w-3 shrink-0 text-fg-muted" />
-          <span>{{ formatNode(thread.latest_to.mode, thread.latest_to.session_id) }}</span>
+          <span :title="formatNodeTooltip(thread.latest_to)">
+            {{ formatNodeLabel(thread.latest_to) }}
+          </span>
         </span>
 
         <span class="flex shrink-0 items-center gap-1 font-mono text-code text-fg-muted">
