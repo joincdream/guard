@@ -3,6 +3,14 @@
 
 import type { ApiClient, EventStreamClient, SSEConnectionState } from './api';
 import type {
+  FrontendLogger,
+  LogCategory,
+  LogCategoryFilter,
+  LogEntry,
+  LogLevel,
+  LogLevelFilter,
+} from './logging';
+import type {
   ApproveMessageResponse,
   DeleteResponse,
   FileContentResponse,
@@ -22,6 +30,7 @@ import type {
 export interface StoreDependencies {
   api: ApiClient;
   events: EventStreamClient;
+  logger?: FrontendLogger;
 }
 
 export interface ThreadStoreContract {
@@ -78,4 +87,35 @@ export interface EventSyncContract {
   connectionState: SSEConnectionState;
   start(): void;
   stop(): void;
+}
+
+export interface ToastItem {
+  id: string;
+  logId: string;
+  level: LogLevel;
+  category: LogCategory;
+  title: string;
+  detail?: string;
+  createdAt: string;
+  dedupeKey?: string;
+}
+
+export interface LogStoreContract {
+  logs: LogEntry[];
+  toasts: ToastItem[];
+  drawerOpen: boolean;
+  levelFilter: LogLevelFilter;
+  categoryFilter: LogCategoryFilter;
+  unreadAlertCount: number;
+  filteredLogs: LogEntry[];
+
+  attachToLogger(logger: FrontendLogger): () => void;
+  dismissToast(id: string): void;
+  clearToasts(): void;
+  clearLogs(): void;
+  setLevelFilter(filter: LogLevelFilter): void;
+  setCategoryFilter(filter: LogCategoryFilter): void;
+  openDrawer(): void;
+  closeDrawer(): void;
+  toggleDrawer(): void;
 }

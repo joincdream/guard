@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -583,5 +584,130 @@ func TestAPI_V3ThreadErrorsAndLegacyRemoved(t *testing.T) {
 		if errResp.Error.Code != schema.ErrCodeInvalidInput {
 			t.Errorf("BE-API-07 %s %s: want 400 INVALID_INPUT, got %+v", tc.method, tc.path, errResp)
 		}
+	}
+}
+
+// TC-BE-API-01: RequestID propagation on custom header and generated header error responses.
+func TestAPI_AG3_RequestIDPropagation(t *testing.T) {
+	env := newAPITestEnv(t)
+	seedTestSessions(t, env)
+	reqIDRe := regexp.MustCompile(`^req-[0-9a-f]{16}$`)
+
+	// TC-BE-API-01a: custom valid X-Request-Id echoed in header & ErrorDetail.request_id (404).
+	req404, err := http.NewRequest(http.MethodGet, env.httpSrv.URL+"/api/threads/hnd-20261205-missing0", nil)
+	if err != nil {
+		t.Fatalf("new 404 req: %v", err)
+	}
+	req404.Header.Set(schema.RequestIDHeader, "ui.req-404_test")
+	resp404, err := http.DefaultClient.Do(req404)
+	if err != nil {
+		t.Fatalf("do 404 req: %v", err)
+	}
+	defer func() { closeMust(t, resp404.Body) }()
+	if resp404.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", resp404.StatusCode)
+	}
+	err404 := decodeStrict[schema.ErrorResponse](t, resp404.Body)
+	if hdr := resp404.Header.Get(schema.RequestIDHeader); hdr != "ui.req-404_test" || err404.Error.RequestID != hdr {
+		t.Errorf("TC-BE-API-01a request_id mismatch: header=%q body=%q", hdr, err404.Error.RequestID)
+	}
+
+	// TC-BE-API-01b: missing X-Request-Id generates req-<16hex> in header & ErrorDetail.request_id (400).
+	resp400 := doJSONRequest(t, http.MethodPost, env.httpSrv.URL+"/api/messages", "{broken-json", "")
+	defer func() { closeMust(t, resp400.Body) }()
+	if resp400.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", resp400.StatusCode)
+	}
+	err400 := decodeStrict[schema.ErrorResponse](t, resp400.Body)
+	hdr400 := resp400.Header.Get(schema.RequestIDHeader)
+	if !reqIDRe.MatchString(hdr400) || err400.Error.RequestID != hdr400 {
+		t.Errorf("TC-BE-API-01b generated request_id mismatch: header=%q body=%q", hdr400, err400.Error.RequestID)
+	}
+}
+
+type apiSSEFrame struct {
+	event string
+	data  string
+}
+
+func startAG3SSEReader(r io.Reader) <-chan apiSSEFrame {
+	frames := make(chan apiSSEFrame, 32)
+	go func() {
+		scanner := bufio.NewScanner(r)
+		var curEvent, curData string
+		for scanner.Scan() {
+			line := scanner.Text()
+			switch {
+			case strings.HasPrefix(line, "event: "):
+				curEvent = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				curData = strings.TrimPrefix(line, "data: ")
+			case line == "" && curEvent != "":
+				frames <- apiSSEFrame{event: curEvent, data: curData}
+				curEvent, curData = "", ""
+			}
+		}
+		close(frames)
+	}()
+	return frames
+}
+
+func waitForSSEEvent(ctx context.Context, t *testing.T, frames <-chan apiSSEFrame, wantEvent string) apiSSEFrame {
+	t.Helper()
+	for {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatalf("SSE stream closed before receiving %q", wantEvent)
+			}
+			if f.event == wantEvent {
+				return f
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for SSE event %q", wantEvent)
+		}
+	}
+}
+
+// TC-BE-API-02 & TC-BE-API-03: Approve push fields and SSE system_log stream.
+func TestAPI_AG3_ApprovePushAndSSESystemLog(t *testing.T) {
+	env := newAPITestEnv(t)
+	seedTestSessions(t, env)
+
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer sseCancel()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, env.httpSrv.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatalf("new sse req: %v", err)
+	}
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("open sse: %v", err)
+	}
+	defer func() {
+		if closeErr := sseResp.Body.Close(); closeErr != nil {
+			t.Errorf("close sse body: %v", closeErr)
+		}
+	}()
+
+	frames := startAG3SSEReader(sseResp.Body)
+	waitForSSEEvent(sseCtx, t, frames, string(schema.SSEEventSnapshot))
+
+	// TC-BE-API-02: approve message targeting active session without PTY socket -> pushed=false, push_reason=socket_unavailable_or_failed.
+	msg := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan", SessionID: "plan-01"},
+		To: schema.NodeRef{Mode: "dev", SessionID: "dev-01"}, Summary: "AG-3 approve push check",
+	}, "", http.StatusCreated)
+
+	appr := doExpectJSON[schema.ApproveMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/approve", nil, "", http.StatusOK)
+	if appr.Pushed || appr.PushReason != "socket_unavailable_or_failed" {
+		t.Errorf("TC-BE-API-02 expected pushed=false push_reason=socket_unavailable_or_failed, got %+v", appr)
+	}
+
+	// TC-BE-API-03: SSE system_log arrives and strictly decodes into schema.SystemLogEventData.
+	sysFrame := waitForSSEEvent(sseCtx, t, frames, string(schema.SSEEventSystemLog))
+	logData := decodeStrict[schema.SystemLogEventData](t, strings.NewReader(sysFrame.data))
+	if logData.Level != schema.SystemLogInfo || logData.Category != schema.SystemLogCategoryHandoff || logData.Timestamp.IsZero() {
+		t.Errorf("TC-BE-API-03 unexpected system_log payload: %+v", logData)
 	}
 }

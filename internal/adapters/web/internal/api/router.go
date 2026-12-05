@@ -10,7 +10,7 @@ import (
 )
 
 // NewRouter builds the guard-web HTTP handler with standard REST/SSE routes
-// and the Recover -> Logging -> OriginCheck middleware chain.
+// and the RequestID -> Recover -> Logging -> OriginCheck middleware chain.
 func NewRouter(cfg contract.RouterConfig) http.Handler {
 	mux := http.NewServeMux()
 
@@ -26,8 +26,8 @@ func NewRouter(cfg contract.RouterConfig) http.Handler {
 	events := &eventHandler{broker: cfg.Events}
 	events.register(mux)
 
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
-		writeError(w, http.StatusNotFound, schema.ErrCodeNotFound, "endpoint not found")
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, http.StatusNotFound, schema.ErrCodeNotFound, "endpoint not found")
 	})
 
 	if cfg.StaticHandler != nil {
@@ -43,6 +43,9 @@ func NewRouter(cfg contract.RouterConfig) http.Handler {
 	}
 	if cfg.Middlewares.Recover != nil {
 		handler = cfg.Middlewares.Recover(handler)
+	}
+	if cfg.Middlewares.RequestID != nil {
+		handler = cfg.Middlewares.RequestID(handler)
 	}
 	return handler
 }

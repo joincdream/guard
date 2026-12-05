@@ -19,7 +19,7 @@ func (h *sessionHandler) register(mux *http.ServeMux) {
 
 func (h *sessionHandler) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -27,7 +27,7 @@ func (h *sessionHandler) handleListSessions(w http.ResponseWriter, r *http.Reque
 
 	resp, err := h.svc.ListSessions(ctx)
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -35,7 +35,7 @@ func (h *sessionHandler) handleListSessions(w http.ResponseWriter, r *http.Reque
 
 func (h *sessionHandler) handleGetSessionPolicy(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -43,7 +43,7 @@ func (h *sessionHandler) handleGetSessionPolicy(w http.ResponseWriter, r *http.R
 
 	resp, err := h.svc.GetSessionPolicy(ctx, r.PathValue("id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -51,7 +51,7 @@ func (h *sessionHandler) handleGetSessionPolicy(w http.ResponseWriter, r *http.R
 
 func (h *sessionHandler) handleResetViolations(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -59,7 +59,7 @@ func (h *sessionHandler) handleResetViolations(w http.ResponseWriter, r *http.Re
 
 	resp, err := h.svc.ResetViolations(ctx, r.PathValue("id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

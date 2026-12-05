@@ -256,6 +256,8 @@ type ApproveMessageResponse struct {
 	SessionID   string  `json:"session_id,omitempty"`
 	ScopeLocked bool    `json:"scope_locked"`
 	Buffered    bool    `json:"buffered"`
+	Pushed      bool    `json:"pushed"`
+	PushReason  string  `json:"push_reason,omitempty"`
 }
 
 // RejectMessageRequest is the payload for POST /api/messages/{id}/reject.

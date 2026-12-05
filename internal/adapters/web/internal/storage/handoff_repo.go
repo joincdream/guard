@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"guard/internal/adapters/web/contract"
 	"guard/internal/adapters/web/contract/schema"
@@ -87,7 +88,22 @@ func (r *handoffRepo) Approve(ctx context.Context, id, actor string) (schema.App
 		SessionID:   res.SessionID,
 		ScopeLocked: res.ScopeLocked,
 		Buffered:    res.Buffered,
+		Pushed:      res.Pushed,
+		PushReason:  derivePushReason(res),
 	}, nil
+}
+
+func derivePushReason(res handoff.ApproveResult) string {
+	if res.Pushed {
+		return ""
+	}
+	if res.Buffered {
+		return "offline_buffered"
+	}
+	if strings.TrimSpace(res.SessionID) == "" {
+		return "no_active_session"
+	}
+	return "socket_unavailable_or_failed"
 }
 
 func (r *handoffRepo) Reject(ctx context.Context, id, reason, actor string) (schema.Message, error) {

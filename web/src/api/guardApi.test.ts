@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiErrorShape } from '../contract/api';
+import type { LogEntry } from '../contract/logging';
 import type {
   ApproveMessageResponse,
   DeleteResponse,
@@ -15,6 +16,7 @@ import type {
   ThreadListResponse,
   ThreadStateResponse,
 } from '../contract/schema';
+import { createFrontendLogger } from '../logging/logger';
 import { createGuardApi } from './guardApi';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -105,6 +107,7 @@ describe('createGuardApi (REST Transport)', () => {
       message: makeMessage({ status: 'sent' }),
       scope_locked: true,
       buffered: false,
+      pushed: true,
     };
     const closedState: ThreadStateResponse = {
       root_id: 'hnd-001',
@@ -266,6 +269,69 @@ describe('createGuardApi (REST Transport)', () => {
     await expect(api.closeThread('hnd-missing')).rejects.toMatchObject({
       status: 404,
       code: 'NOT_FOUND',
+    });
+  });
+
+  it('TC-FE-API-09: logs non-JSON 502 (X-Request-Id header fallback), 200 broken JSON, and network failure with toast=false', async () => {
+    const logger = createFrontendLogger();
+    const entries: LogEntry[] = [];
+    logger.addSink({ name: 'spy', handle: (e) => entries.push(e) });
+
+    // 1. 502 non-JSON response with X-Request-Id header fallback
+    const fetch502 = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('Bad Gateway', {
+        status: 502,
+        headers: { 'X-Request-Id': 'req-502-header' },
+      }),
+    );
+    const api502 = createGuardApi({ fetchImpl: fetch502, logger });
+    await expect(api502.getOverview()).rejects.toMatchObject({
+      status: 502,
+      code: 'INTERNAL_ERROR',
+      requestId: 'req-502-header',
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      category: 'api',
+      level: 'error',
+      toast: false,
+      requestId: 'req-502-header',
+    });
+
+    // 2. 200 OK with broken JSON body
+    const fetchBrokenJson = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('{broken-json', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Request-Id': 'req-200-broken' },
+      }),
+    );
+    const apiBroken = createGuardApi({ fetchImpl: fetchBrokenJson, logger });
+    await expect(apiBroken.getOverview()).rejects.toMatchObject({
+      status: 200,
+      code: 'INTERNAL_ERROR',
+      requestId: 'req-200-broken',
+    });
+    expect(entries).toHaveLength(2);
+    expect(entries[1]).toMatchObject({
+      category: 'api',
+      level: 'error',
+      toast: false,
+      requestId: 'req-200-broken',
+    });
+
+    // 3. fetch reject (network disconnect) -> status 0, code INTERNAL_ERROR, logged as NETWORK_ERROR with toast=false
+    const fetchNetworkErr = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
+    const apiNet = createGuardApi({ fetchImpl: fetchNetworkErr, logger });
+    await expect(apiNet.getOverview()).rejects.toMatchObject({
+      status: 0,
+      code: 'INTERNAL_ERROR',
+    });
+    expect(entries).toHaveLength(3);
+    expect(entries[2]).toMatchObject({
+      category: 'api',
+      level: 'error',
+      toast: false,
+      code: 'NETWORK_ERROR',
     });
   });
 });

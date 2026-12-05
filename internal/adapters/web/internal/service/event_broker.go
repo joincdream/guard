@@ -17,6 +17,7 @@ import (
 const (
 	defaultBrokerPollInterval = 500 * time.Millisecond
 	subscriberChannelBuffer   = 16
+	pollErrorCooldown         = 30 * time.Second
 )
 
 type eventBroker struct {
@@ -36,6 +37,12 @@ type eventBroker struct {
 	prevThreads  map[string]string
 	prevPending  map[string]struct{}
 	prevSessions map[string]string
+	pollErrState map[string]pollErrorRecord
+}
+
+type pollErrorRecord struct {
+	lastMsg     string
+	lastEmitted time.Time
 }
 
 type messageFingerprint struct {
@@ -70,6 +77,7 @@ func NewEventBroker(
 		prevThreads:  make(map[string]string),
 		prevPending:  make(map[string]struct{}),
 		prevSessions: make(map[string]string),
+		pollErrState: make(map[string]pollErrorRecord),
 	}
 	b.seedBaseline(context.Background())
 	return b
@@ -170,6 +178,22 @@ func (b *eventBroker) Notify() {
 	}
 }
 
+func (b *eventBroker) PublishSystemLog(data schema.SystemLogEventData) {
+	if data.Level == "" {
+		data.Level = schema.SystemLogInfo
+	}
+	if data.Category == "" {
+		data.Category = schema.SystemLogCategorySystem
+	}
+	if data.Timestamp.IsZero() {
+		data.Timestamp = time.Now()
+	}
+	b.broadcast(schema.SSEEvent{
+		Type: schema.SSEEventSystemLog,
+		Data: data,
+	})
+}
+
 func (b *eventBroker) broadcast(ev schema.SSEEvent) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -198,15 +222,15 @@ func (b *eventBroker) seedBaseline(ctx context.Context) {
 	b.pollMu.Lock()
 	defer b.pollMu.Unlock()
 
-	msgs, msgOK := b.fetchMessages(ctx)
+	msgs, msgOK := b.fetchMessages(ctx, false)
 	if msgOK {
 		b.prevMessages, b.prevPending = snapshotMessageFingerprints(msgs)
-		if states, ok := b.fetchThreadStates(ctx); ok {
+		if states, ok := b.fetchThreadStates(ctx, false); ok {
 			b.prevThreads = snapshotThreadFingerprints(states)
 		}
 	}
 
-	sessions, sessOK := b.fetchSessions(ctx)
+	sessions, sessOK := b.fetchSessions(ctx, false)
 	if sessOK && msgOK {
 		b.prevSessions = snapshotSessionFingerprints(sessions, msgs, time.Now())
 	}
@@ -220,52 +244,92 @@ func (b *eventBroker) pollOnce(ctx context.Context) {
 	defer b.pollMu.Unlock()
 
 	now := time.Now()
-	msgs, msgOK := b.fetchMessages(ctx)
+	msgs, msgOK := b.fetchMessages(ctx, true)
 	if msgOK {
-		states, statesOK := b.fetchThreadStates(ctx)
+		states, statesOK := b.fetchThreadStates(ctx, true)
 		b.diffAndBroadcastHandoffs(msgs, states, statesOK, now)
 	}
 
-	sessions, sessOK := b.fetchSessions(ctx)
+	sessions, sessOK := b.fetchSessions(ctx, true)
 	if sessOK && msgOK {
 		b.diffAndBroadcastSessions(sessions, msgs, now)
 	}
 }
 
-func (b *eventBroker) fetchMessages(ctx context.Context) ([]schema.Message, bool) {
+func (b *eventBroker) fetchMessages(ctx context.Context, emitLog bool) ([]schema.Message, bool) {
 	if b.handoffs == nil {
 		return nil, true
 	}
 	msgs, err := b.handoffs.List(ctx, "")
 	if err != nil {
 		b.logger.Warn("event broker failed to list handoffs", "error", err)
+		if emitLog {
+			b.emitPollError("handoffs", err)
+		}
 		return nil, false
+	}
+	if emitLog {
+		delete(b.pollErrState, "handoffs")
 	}
 	return msgs, true
 }
 
-func (b *eventBroker) fetchSessions(ctx context.Context) ([]schema.SessionView, bool) {
+func (b *eventBroker) fetchSessions(ctx context.Context, emitLog bool) ([]schema.SessionView, bool) {
 	if b.sessions == nil {
 		return nil, true
 	}
 	list, err := b.sessions.ListActive(ctx)
 	if err != nil {
 		b.logger.Warn("event broker failed to list sessions", "error", err)
+		if emitLog {
+			b.emitPollError("sessions", err)
+		}
 		return nil, false
+	}
+	if emitLog {
+		delete(b.pollErrState, "sessions")
 	}
 	return list, true
 }
 
-func (b *eventBroker) fetchThreadStates(ctx context.Context) (map[string]schema.ThreadStateResponse, bool) {
+func (b *eventBroker) fetchThreadStates(ctx context.Context, emitLog bool) (map[string]schema.ThreadStateResponse, bool) {
 	if b.handoffs == nil {
 		return nil, true
 	}
 	states, err := b.handoffs.ListThreadStates(ctx)
 	if err != nil {
 		b.logger.Warn("event broker failed to list thread states", "error", err)
+		if emitLog {
+			b.emitPollError("thread_states", err)
+		}
 		return nil, false
 	}
+	if emitLog {
+		delete(b.pollErrState, "thread_states")
+	}
 	return states, true
+}
+
+func (b *eventBroker) emitPollError(source string, err error) {
+	msg := err.Error()
+	now := time.Now()
+	rec, exists := b.pollErrState[source]
+	if exists && rec.lastMsg == msg && now.Sub(rec.lastEmitted) < pollErrorCooldown {
+		return
+	}
+	b.pollErrState[source] = pollErrorRecord{
+		lastMsg:     msg,
+		lastEmitted: now,
+	}
+	b.PublishSystemLog(schema.SystemLogEventData{
+		Level:     schema.SystemLogWarning,
+		Category:  schema.SystemLogCategorySSE,
+		Code:      schema.ErrCodeInternal,
+		Title:     "실시간 상태 폴링 오류",
+		Detail:    fmt.Sprintf("%s 폴링 중 오류가 발생했습니다: %s", source, msg),
+		Meta:      map[string]any{"source": source},
+		Timestamp: now,
+	})
 }
 
 func (b *eventBroker) diffAndBroadcastHandoffs(msgs []schema.Message, states map[string]schema.ThreadStateResponse, statesOK bool, now time.Time) {

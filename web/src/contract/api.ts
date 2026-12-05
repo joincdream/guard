@@ -17,6 +17,7 @@ import type {
   SessionPolicyResponse,
   SessionsUpdatedEventData,
   SnapshotEventData,
+  SystemLogEventData,
   ThreadDetailResponse,
   ThreadFilter,
   ThreadListResponse,
@@ -27,6 +28,8 @@ export interface ApiErrorShape {
   readonly status: number;
   readonly code: ErrorCode;
   readonly message: string;
+  readonly requestId?: string;
+  readonly details?: Record<string, unknown>;
 }
 
 export interface ApiClient {
@@ -54,6 +57,7 @@ export interface EventStreamHandlers {
   onHandoffsUpdated?: (data: HandoffsUpdatedEventData) => void;
   onApprovalRequired?: (data: ApprovalRequiredEventData) => void;
   onSessionsUpdated?: (data: SessionsUpdatedEventData) => void;
+  onSystemLog?: (data: SystemLogEventData) => void;
 }
 
 export interface EventStreamClient {

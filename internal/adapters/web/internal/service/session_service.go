@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"guard/internal/adapters/web/contract"
@@ -22,6 +24,9 @@ type sessionService struct {
 	handoffs      contract.HandoffRepo
 	policies      contract.PolicyRepo
 	events        contract.EventBroker
+
+	warnMu          sync.Mutex
+	emittedWarnings map[string]string
 }
 
 var _ contract.SessionService = (*sessionService)(nil)
@@ -35,11 +40,12 @@ func NewSessionService(
 	events contract.EventBroker,
 ) contract.SessionService {
 	return &sessionService{
-		workspaceRoot: workspaceRoot,
-		sessions:      sessions,
-		handoffs:      handoffs,
-		policies:      policies,
-		events:        events,
+		workspaceRoot:   workspaceRoot,
+		sessions:        sessions,
+		handoffs:        handoffs,
+		policies:        policies,
+		events:          events,
+		emittedWarnings: make(map[string]string),
 	}
 }
 
@@ -104,6 +110,7 @@ func (s *sessionService) GetSessionPolicy(ctx context.Context, sessionID string)
 		ws = s.workspaceRoot
 	}
 	snap := s.policies.LoadForWorkspace(ws)
+	s.emitPolicyWarningsIfChanged(ctx, ws, sess.ID, snap.Warnings)
 
 	rules := make([]schema.PolicyRuleView, 0, len(snap.Rules))
 	for _, rule := range snap.Rules {
@@ -139,6 +146,47 @@ func (s *sessionService) ResetViolations(ctx context.Context, sessionID string) 
 		s.events.Notify()
 	}
 	return res, nil
+}
+
+func (s *sessionService) emitPolicyWarningsIfChanged(ctx context.Context, workspace, sessionID string, warnings []string) {
+	if s.events == nil {
+		return
+	}
+	if len(warnings) == 0 {
+		s.warnMu.Lock()
+		delete(s.emittedWarnings, workspace)
+		s.warnMu.Unlock()
+		return
+	}
+	digest := policyWarningsDigest(warnings)
+	s.warnMu.Lock()
+	prev, ok := s.emittedWarnings[workspace]
+	if ok && prev == digest {
+		s.warnMu.Unlock()
+		return
+	}
+	s.emittedWarnings[workspace] = digest
+	s.warnMu.Unlock()
+
+	s.events.PublishSystemLog(schema.SystemLogEventData{
+		Level:     schema.SystemLogWarning,
+		Category:  schema.SystemLogCategorySession,
+		Title:     "세션 정책 로드 경고",
+		Detail:    strings.Join(warnings, "; "),
+		RequestID: contract.RequestIDFromContext(ctx),
+		Meta: map[string]any{
+			"session_id":    sessionID,
+			"warning_count": len(warnings),
+		},
+		Timestamp: time.Now(),
+	})
+}
+
+func policyWarningsDigest(warnings []string) string {
+	cp := make([]string, len(warnings))
+	copy(cp, warnings)
+	sort.Strings(cp)
+	return strings.Join(cp, "\n")
 }
 
 func ruleMatchesSessionMode(ruleMode, sessionMode string) bool {

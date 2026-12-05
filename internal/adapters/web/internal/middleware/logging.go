@@ -18,6 +18,7 @@ func NewMiddlewareSet(logger *slog.Logger) contract.MiddlewareSet {
 		logger = slog.Default()
 	}
 	return contract.MiddlewareSet{
+		RequestID:   requestIDMiddleware(),
 		Recover:     recoverMiddleware(logger),
 		Logging:     loggingMiddleware(logger),
 		OriginCheck: originCheckMiddleware(logger),
@@ -39,6 +40,7 @@ func loggingMiddleware(logger *slog.Logger) contract.Middleware {
 				"path", r.URL.Path,
 				"status", rec.status,
 				"duration_ms", time.Since(start).Milliseconds(),
+				"request_id", contract.RequestIDFromContext(r.Context()),
 			)
 		})
 	}
@@ -78,15 +80,20 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
 
-func writeJSONError(w http.ResponseWriter, status int, code schema.ErrorCode, message string, logger *slog.Logger) {
+func writeJSONError(w http.ResponseWriter, r *http.Request, status int, code schema.ErrorCode, message string, logger *slog.Logger) {
+	reqID := ""
+	if r != nil {
+		reqID = contract.RequestIDFromContext(r.Context())
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(schema.ErrorResponse{
 		Error: schema.ErrorDetail{
-			Code:    code,
-			Message: message,
+			Code:      code,
+			Message:   message,
+			RequestID: reqID,
 		},
 	}); err != nil && logger != nil {
-		logger.Warn("failed to encode middleware error response", "error", err)
+		logger.Warn("failed to encode middleware error response", "error", err, "request_id", reqID)
 	}
 }

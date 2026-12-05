@@ -259,6 +259,24 @@ func (s *threadService) ApproveMessage(ctx context.Context, id string) (schema.A
 		return schema.ApproveMessageResponse{}, err
 	}
 	s.notify()
+	if !res.Pushed && !res.Buffered && s.events != nil {
+		meta := map[string]any{
+			"message_id":  res.Message.ID,
+			"push_reason": res.PushReason,
+		}
+		if sid := strings.TrimSpace(res.SessionID); sid != "" {
+			meta["session_id"] = sid
+		}
+		s.events.PublishSystemLog(schema.SystemLogEventData{
+			Level:     schema.SystemLogInfo,
+			Category:  schema.SystemLogCategoryHandoff,
+			Title:     "승인 완료 (실시간 Push 미전달)",
+			Detail:    fmt.Sprintf("메시지 %s 승인 후 실시간 Push가 전달되지 않았습니다 (%s)", res.Message.ID, res.PushReason),
+			RequestID: contract.RequestIDFromContext(ctx),
+			Meta:      meta,
+			Timestamp: time.Now(),
+		})
+	}
 	return res, nil
 }
 

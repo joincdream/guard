@@ -46,6 +46,7 @@ type EventBroker interface {
 	Subscribe() (<-chan schema.SSEEvent, func())
 	Snapshot(ctx context.Context) schema.SnapshotEventData
 	Notify()
+	PublishSystemLog(data schema.SystemLogEventData)
 }
 
 // NewThreadServiceFunc is the constructor contract for service.NewThreadService.

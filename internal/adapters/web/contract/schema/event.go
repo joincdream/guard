@@ -14,7 +14,20 @@ const (
 	SSEEventApprovalRequired SSEEventType = "approval_required"
 	// SSEEventSessionsUpdated is sent when active sessions or their events change.
 	SSEEventSessionsUpdated SSEEventType = "sessions_updated"
+	// SSEEventSystemLog is sent when the backend emits a structured diagnostic log event.
+	SSEEventSystemLog SSEEventType = "system_log"
 )
+
+// AllSSEEventTypes returns the canonical list of SSE event types for Go <-> TS contract sync tests.
+func AllSSEEventTypes() []SSEEventType {
+	return []SSEEventType{
+		SSEEventSnapshot,
+		SSEEventHandoffsUpdated,
+		SSEEventApprovalRequired,
+		SSEEventSessionsUpdated,
+		SSEEventSystemLog,
+	}
+}
 
 // SSEEvent wraps a typed event name and its JSON-serializable payload.
 type SSEEvent struct {
@@ -53,4 +66,44 @@ type SessionsUpdatedEventData struct {
 	BlockedSessionIDs []string  `json:"blocked_session_ids"`
 	WorkingSessionIDs []string  `json:"working_session_ids,omitempty"`
 	Timestamp         time.Time `json:"timestamp"`
+}
+
+// SystemLogLevel identifies the severity of a backend-emitted SSE system log event.
+type SystemLogLevel string
+
+const (
+	// SystemLogDebug represents a verbose diagnostic backend log event.
+	SystemLogDebug SystemLogLevel = "debug"
+	// SystemLogInfo represents an informational backend log event.
+	SystemLogInfo SystemLogLevel = "info"
+	// SystemLogWarning represents a non-fatal backend warning event.
+	SystemLogWarning SystemLogLevel = "warning"
+	// SystemLogError represents a backend error event.
+	SystemLogError SystemLogLevel = "error"
+)
+
+// SystemLogCategory identifies the backend subsystem originating an SSE system log event.
+type SystemLogCategory string
+
+const (
+	// SystemLogCategoryHandoff identifies events emitted by the handoff subsystem.
+	SystemLogCategoryHandoff SystemLogCategory = "handoff"
+	// SystemLogCategorySession identifies events emitted by the session/policy subsystem.
+	SystemLogCategorySession SystemLogCategory = "session"
+	// SystemLogCategorySSE identifies events emitted by the SSE event broker subsystem.
+	SystemLogCategorySSE SystemLogCategory = "sse"
+	// SystemLogCategorySystem identifies general backend system events.
+	SystemLogCategorySystem SystemLogCategory = "system"
+)
+
+// SystemLogEventData is the payload for SSEEventSystemLog.
+type SystemLogEventData struct {
+	Level     SystemLogLevel    `json:"level"`
+	Category  SystemLogCategory `json:"category"`
+	Code      ErrorCode         `json:"code,omitempty"`
+	Title     string            `json:"title"`
+	Detail    string            `json:"detail,omitempty"`
+	RequestID string            `json:"request_id,omitempty"`
+	Meta      map[string]any    `json:"meta,omitempty"`
+	Timestamp time.Time         `json:"timestamp"`
 }

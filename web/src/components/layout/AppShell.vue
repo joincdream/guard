@@ -1,19 +1,11 @@
 <script setup lang="ts">
-import { Bell, Shield } from 'lucide-vue-next';
-import type { SSEConnectionState } from '../../contract/api';
-import type { OverviewResponse } from '../../contract/schema';
+import { Bell, ScrollText, Shield } from 'lucide-vue-next';
+import type { AppShellEmits, AppShellProps } from '../../contract/components';
 import ActionButton from '../ui/ActionButton.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
-defineProps<{
-  overview: OverviewResponse | null;
-  connectionState: SSEConnectionState;
-  notificationPermission: string;
-}>();
-
-const emit = defineEmits<{
-  requestNotification: [];
-}>();
+defineProps<AppShellProps>();
+const emit = defineEmits<AppShellEmits>();
 </script>
 
 <template>
@@ -45,6 +37,27 @@ const emit = defineEmits<{
             :tone="(overview?.blocked_sessions ?? 0) > 0 ? 'blocked' : 'idle'"
           />
         </div>
+
+        <ActionButton
+          variant="ghost"
+          aria-label="이벤트 로그 열기"
+          @click="emit('toggleLogDrawer')"
+        >
+          <ScrollText class="h-3.5 w-3.5" />
+          <span>로그</span>
+          <span
+            v-if="(unreadAlertCount ?? 0) > 0"
+            class="rounded-badge border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code text-status-blocked"
+          >
+            {{ unreadAlertCount }}
+          </span>
+          <span
+            v-else-if="(logCount ?? 0) > 0"
+            class="rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-muted"
+          >
+            {{ logCount }}
+          </span>
+        </ActionButton>
 
         <ActionButton
           v-if="notificationPermission === 'default'"

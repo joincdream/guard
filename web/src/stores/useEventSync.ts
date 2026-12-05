@@ -4,6 +4,7 @@ import type { SSEConnectionState } from '../contract/api';
 import type {
   ApprovalRequiredEventData,
   HandoffsUpdatedEventData,
+  SystemLogEventData,
 } from '../contract/schema';
 import type { EventSyncContract } from '../contract/store';
 import { getStoreDependencies } from './registry';
@@ -18,13 +19,28 @@ export const useEventSync = defineStore('eventSync', () => {
     if (disconnect !== null) {
       return;
     }
-    const { events } = getStoreDependencies();
+    const { events, logger } = getStoreDependencies();
     const threadStore = useThreadStore();
     const sessionStore = useSessionStore();
+    let prevState: SSEConnectionState = connectionState.value;
 
     disconnect = events.connect({
       onStateChange(state: SSEConnectionState): void {
+        const previous = prevState;
+        prevState = state;
         connectionState.value = state;
+
+        if (state === 'reconnecting' && previous !== 'reconnecting') {
+          logger?.warn('sse', '실시간 이벤트 연결이 끊어졌습니다', {
+            detail: '자동 재연결을 시도하고 있습니다.',
+            dedupeKey: 'sse:connection',
+          });
+        } else if (state === 'connected' && previous === 'reconnecting') {
+          logger?.success('sse', '실시간 이벤트 연결이 복구되었습니다', {
+            toast: true,
+            dedupeKey: 'sse:connection',
+          });
+        }
       },
       onSnapshot(): void {
         void threadStore.fetchOverview();
@@ -41,6 +57,15 @@ export const useEventSync = defineStore('eventSync', () => {
       },
       onApprovalRequired(data: ApprovalRequiredEventData): void {
         notifyApprovalRequired(data);
+        logger?.info('sse', `승인 대기 요청 도착 (${data.from} → ${data.to})`, {
+          detail: `[${data.type}] ${data.summary}`,
+          meta: {
+            message_id: data.message_id,
+            root_id: data.root_id,
+          },
+          toast: true,
+          dedupeKey: `approval:${data.message_id}`,
+        });
         void threadStore.fetchOverview();
         void threadStore.fetchThreads();
       },
@@ -50,6 +75,20 @@ export const useEventSync = defineStore('eventSync', () => {
         if (sessionStore.selectedSessionId !== null) {
           void sessionStore.selectSession(sessionStore.selectedSessionId);
         }
+      },
+      onSystemLog(data: SystemLogEventData): void {
+        logger?.log({
+          level: data.level,
+          category: 'backend',
+          title: data.title,
+          detail: data.detail,
+          code: data.code,
+          requestId: data.request_id,
+          meta: {
+            ...(data.meta ?? {}),
+            backend_category: data.category,
+          },
+        });
       },
     });
   }

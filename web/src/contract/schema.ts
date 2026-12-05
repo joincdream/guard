@@ -2,18 +2,23 @@
 // internal/adapters/web/contract/schema/*.go 1:1.
 // DEV/TEST read-only.
 
-export type ErrorCode =
-  | 'INVALID_INPUT'
-  | 'FORBIDDEN_ORIGIN'
-  | 'PATH_OUTSIDE_WORKSPACE'
-  | 'NOT_FOUND'
-  | 'INVALID_TRANSITION'
-  | 'FILE_TOO_LARGE'
-  | 'INTERNAL_ERROR';
+export const ERROR_CODES = [
+  'INVALID_INPUT',
+  'FORBIDDEN_ORIGIN',
+  'PATH_OUTSIDE_WORKSPACE',
+  'NOT_FOUND',
+  'INVALID_TRANSITION',
+  'FILE_TOO_LARGE',
+  'INTERNAL_ERROR',
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
 
 export interface ErrorDetail {
   code: ErrorCode;
   message: string;
+  request_id?: string;
+  details?: Record<string, unknown>;
 }
 
 export interface ErrorResponse {
@@ -223,6 +228,8 @@ export interface ApproveMessageResponse {
   session_id?: string;
   scope_locked: boolean;
   buffered: boolean;
+  pushed: boolean;
+  push_reason?: string;
 }
 
 export interface RejectMessageRequest {
@@ -299,11 +306,30 @@ export interface FileContentResponse {
   content: string;
 }
 
-export type SSEEventType =
-  | 'snapshot'
-  | 'handoffs_updated'
-  | 'approval_required'
-  | 'sessions_updated';
+export const SSE_EVENT_TYPES = [
+  'snapshot',
+  'handoffs_updated',
+  'approval_required',
+  'sessions_updated',
+  'system_log',
+] as const;
+
+export type SSEEventType = (typeof SSE_EVENT_TYPES)[number];
+
+export type SystemLogLevel = 'debug' | 'info' | 'warning' | 'error';
+
+export type SystemLogCategory = 'handoff' | 'session' | 'sse' | 'system';
+
+export interface SystemLogEventData {
+  level: SystemLogLevel;
+  category: SystemLogCategory;
+  code?: ErrorCode;
+  title: string;
+  detail?: string;
+  request_id?: string;
+  meta?: Record<string, unknown>;
+  timestamp: string;
+}
 
 export interface SnapshotEventData {
   pending_approval_count: number;

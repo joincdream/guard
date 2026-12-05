@@ -59,21 +59,30 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, code schema.ErrorCode, message string) {
+func writeError(w http.ResponseWriter, r *http.Request, status int, code schema.ErrorCode, message string) {
+	reqID := ""
+	if r != nil {
+		reqID = contract.RequestIDFromContext(r.Context())
+	}
 	writeJSON(w, status, schema.ErrorResponse{
 		Error: schema.ErrorDetail{
-			Code:    code,
-			Message: message,
+			Code:      code,
+			Message:   message,
+			RequestID: reqID,
 		},
 	})
 }
 
-func writeDomainError(w http.ResponseWriter, err error) {
+func writeDomainError(w http.ResponseWriter, r *http.Request, err error) {
 	status, code, msg := mapDomainError(err)
 	if status == http.StatusInternalServerError {
-		slog.Default().Error("internal API error", "error", err)
+		reqID := ""
+		if r != nil {
+			reqID = contract.RequestIDFromContext(r.Context())
+		}
+		slog.Default().Error("internal API error", "error", err, "request_id", reqID)
 	}
-	writeError(w, status, code, msg)
+	writeError(w, r, status, code, msg)
 }
 
 func mapDomainError(err error) (int, schema.ErrorCode, string) {

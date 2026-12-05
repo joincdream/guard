@@ -2,6 +2,9 @@
 // payloads shared across the guard-web adapter layers.
 package schema
 
+// RequestIDHeader is the HTTP header carrying the correlation request ID.
+const RequestIDHeader = "X-Request-Id"
+
 // ErrorCode identifies a machine-readable API error category.
 type ErrorCode string
 
@@ -22,10 +25,25 @@ const (
 	ErrCodeInternal ErrorCode = "INTERNAL_ERROR"
 )
 
-// ErrorDetail carries a structured error code and human-readable message.
+// AllErrorCodes returns the canonical list of API error codes for Go <-> TS contract sync tests.
+func AllErrorCodes() []ErrorCode {
+	return []ErrorCode{
+		ErrCodeInvalidInput,
+		ErrCodeForbiddenOrigin,
+		ErrCodePathOutsideWorkspace,
+		ErrCodeNotFound,
+		ErrCodeInvalidTransition,
+		ErrCodeFileTooLarge,
+		ErrCodeInternal,
+	}
+}
+
+// ErrorDetail carries a structured error code, human-readable message, and optional diagnostics.
 type ErrorDetail struct {
-	Code    ErrorCode `json:"code"`
-	Message string    `json:"message"`
+	Code      ErrorCode      `json:"code"`
+	Message   string         `json:"message"`
+	RequestID string         `json:"request_id,omitempty"`
+	Details   map[string]any `json:"details,omitempty"`
 }
 
 // ErrorResponse is the standard JSON error envelope returned by guard-web APIs.

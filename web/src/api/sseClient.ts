@@ -8,6 +8,7 @@ import type {
   HandoffsUpdatedEventData,
   SessionsUpdatedEventData,
   SnapshotEventData,
+  SystemLogEventData,
 } from '../contract/schema';
 
 const DEFAULT_SSE_URL = '/api/events';
@@ -132,6 +133,16 @@ export function createEventStreamClient(options: EventStreamOptions = {}): Event
           const data = parseMessageEvent<SessionsUpdatedEventData>(event);
           if (data !== undefined) {
             handlers.onSessionsUpdated?.(data);
+          }
+        });
+
+        es.addEventListener('system_log', (event: Event) => {
+          if (disposed || source !== es) {
+            return;
+          }
+          const data = parseMessageEvent<SystemLogEventData>(event);
+          if (data !== undefined) {
+            handlers.onSystemLog?.(data);
           }
         });
 

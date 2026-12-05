@@ -5,6 +5,7 @@ import type {
   HandoffsUpdatedEventData,
   SessionsUpdatedEventData,
   SnapshotEventData,
+  SystemLogEventData,
 } from '../contract/schema';
 import { createEventStreamClient } from './sseClient';
 
@@ -207,5 +208,35 @@ describe('createEventStreamClient (SSE Transport)', () => {
 
     vi.advanceTimersByTime(10_000);
     expect(sources).toHaveLength(1);
+  });
+
+  it('TC-FE-SSE-06: ignores empty or malformed system_log frames and delivers valid system_log', () => {
+    const sources: FakeEventSource[] = [];
+    const onSystemLog = vi.fn();
+    const client = createEventStreamClient({
+      eventSourceFactory: (url) => {
+        const es = new FakeEventSource(url);
+        sources.push(es);
+        return es as unknown as EventSource;
+      },
+    });
+
+    const disconnect = client.connect({ onSystemLog });
+    expect(() => sources[0]?.emitEvent('system_log', '')).not.toThrow();
+    expect(() => sources[0]?.emitEvent('system_log', '{broken-json')).not.toThrow();
+    expect(onSystemLog).not.toHaveBeenCalled();
+
+    const validLog: SystemLogEventData = {
+      level: 'warning',
+      category: 'session',
+      title: 'Policy warning',
+      detail: 'invalid pattern',
+      timestamp: '2026-12-05T14:00:00Z',
+    };
+    sources[0]?.emitEvent('system_log', JSON.stringify(validLog));
+    expect(onSystemLog).toHaveBeenCalledTimes(1);
+    expect(onSystemLog).toHaveBeenCalledWith(validLog);
+
+    disconnect();
   });
 });

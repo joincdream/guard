@@ -22,12 +22,12 @@ func (h *eventHandler) register(mux *http.ServeMux) {
 
 func (h *eventHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if h.broker == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "event broker unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "event broker unavailable")
 		return
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "streaming unsupported")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "streaming unsupported")
 		return
 	}
 

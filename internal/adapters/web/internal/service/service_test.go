@@ -38,6 +38,12 @@ func (m *mockHandoffRepo) setMessages(msgs []schema.Message) {
 	m.messages = cp
 }
 
+func (m *mockHandoffRepo) setListErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listErr = err
+}
+
 func (m *mockHandoffRepo) setThreadState(rootID string, st schema.ThreadStateResponse) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -221,7 +227,9 @@ func (m *mockGitInspector) DiffStat(_ context.Context) schema.GitDiffStat {
 }
 
 type spyEventBroker struct {
-	notified atomic.Int64
+	notified   atomic.Int64
+	mu         sync.Mutex
+	systemLogs []schema.SystemLogEventData
 }
 
 func (s *spyEventBroker) Start(_ context.Context) {}
@@ -232,6 +240,18 @@ func (s *spyEventBroker) Snapshot(_ context.Context) schema.SnapshotEventData {
 	return schema.SnapshotEventData{}
 }
 func (s *spyEventBroker) Notify() { s.notified.Add(1) }
+func (s *spyEventBroker) PublishSystemLog(data schema.SystemLogEventData) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.systemLogs = append(s.systemLogs, data)
+}
+func (s *spyEventBroker) SystemLogs() []schema.SystemLogEventData {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := make([]schema.SystemLogEventData, len(s.systemLogs))
+	copy(cp, s.systemLogs)
+	return cp
+}
 
 func newThreadFixtures(now time.Time) (*mockHandoffRepo, *mockSessionRepo) {
 	closedAt := now.Add(-1 * time.Hour)
@@ -961,4 +981,259 @@ func TestEventBroker_AG4_WorkingToIdleBroadcastWithUnchangedEventCount(t *testin
 		},
 	})
 	waitForSessionsUpdatedWorking(t, ch, []string{"s-work"})
+}
+
+func assertFallbackSystemLog(t *testing.T, logs []schema.SystemLogEventData, wantCount int, msgID, wantReason, wantSessMeta string) {
+	t.Helper()
+	if len(logs) != wantCount {
+		t.Fatalf("expected %d system logs, got %d (%+v)", wantCount, len(logs), logs)
+	}
+	if wantCount != 1 {
+		return
+	}
+	lg := logs[0]
+	if lg.Level != schema.SystemLogInfo || lg.Category != schema.SystemLogCategoryHandoff {
+		t.Errorf("unexpected log level/category: %+v", lg)
+	}
+	if lg.Meta["message_id"] != msgID || lg.Meta["push_reason"] != wantReason {
+		t.Errorf("unexpected log meta: %+v", lg.Meta)
+	}
+	if wantSessMeta != "" && lg.Meta["session_id"] != wantSessMeta {
+		t.Errorf("expected meta.session_id=%q, got %+v", wantSessMeta, lg.Meta)
+	}
+}
+
+// TC-BE-SV-01: ThreadService.ApproveMessage emits PublishSystemLog(info, handoff) only when !Pushed && !Buffered.
+func TestThreadService_ApproveMessage_SystemLogOnFallback(t *testing.T) {
+	cases := []struct {
+		name         string
+		resp         schema.ApproveMessageResponse
+		wantLogCount int
+		wantReason   string
+		wantSessMeta string
+	}{
+		{
+			name: "pushed true emits no fallback system log",
+			resp: schema.ApproveMessageResponse{
+				Message: schema.Message{ID: "m-1", Status: "sent"}, SessionID: "s-1", Pushed: true, Buffered: false, PushReason: "",
+			},
+			wantLogCount: 0,
+		},
+		{
+			name: "offline buffered emits no fallback system log",
+			resp: schema.ApproveMessageResponse{
+				Message: schema.Message{ID: "m-2", Status: "sent"}, SessionID: "", Pushed: false, Buffered: true, PushReason: "offline_buffered",
+			},
+			wantLogCount: 0,
+		},
+		{
+			name: "no active session emits info handoff system log",
+			resp: schema.ApproveMessageResponse{
+				Message: schema.Message{ID: "m-3", Status: "sent"}, SessionID: "", Pushed: false, Buffered: false, PushReason: "no_active_session",
+			},
+			wantLogCount: 1,
+			wantReason:   "no_active_session",
+		},
+		{
+			name: "socket unavailable emits info handoff system log with session_id meta",
+			resp: schema.ApproveMessageResponse{
+				Message: schema.Message{ID: "m-4", Status: "sent"}, SessionID: "s-4", Pushed: false, Buffered: false, PushReason: "socket_unavailable_or_failed",
+			},
+			wantLogCount: 1,
+			wantReason:   "socket_unavailable_or_failed",
+			wantSessMeta: "s-4",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hRepo := &mockHandoffRepo{
+				apprFn: func(_ context.Context, _, _ string) (schema.ApproveMessageResponse, error) {
+					return tc.resp, nil
+				},
+			}
+			broker := &spyEventBroker{}
+			svc := service.NewThreadService("/ws", hRepo, &mockSessionRepo{}, &mockFileReader{}, &mockGitInspector{}, broker)
+
+			got, err := svc.ApproveMessage(context.Background(), tc.resp.Message.ID)
+			if err != nil {
+				t.Fatalf("ApproveMessage failed: %v", err)
+			}
+			if got.Pushed != tc.resp.Pushed || got.PushReason != tc.resp.PushReason {
+				t.Errorf("unexpected response: got %+v, want %+v", got, tc.resp)
+			}
+			assertFallbackSystemLog(t, broker.SystemLogs(), tc.wantLogCount, tc.resp.Message.ID, tc.wantReason, tc.wantSessMeta)
+		})
+	}
+}
+
+// TC-BE-SV-02: EventBroker.PublishSystemLog fills defaults (info/system/timestamp) and does not block on saturated subscriber.
+func TestEventBroker_PublishSystemLog_DefaultsAndNonBlocking(t *testing.T) {
+	broker := service.NewEventBroker(&mockHandoffRepo{}, &mockSessionRepo{}, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ch, unsub := broker.Subscribe()
+	defer unsub()
+
+	// 1. Empty Level/Category/Timestamp defaults to info/system/now.
+	broker.PublishSystemLog(schema.SystemLogEventData{Title: "default check"})
+	select {
+	case ev := <-ch:
+		if ev.Type != schema.SSEEventSystemLog {
+			t.Fatalf("expected event type %q, got %q", schema.SSEEventSystemLog, ev.Type)
+		}
+		data, ok := ev.Data.(schema.SystemLogEventData)
+		if !ok {
+			t.Fatalf("unexpected data type %T", ev.Data)
+		}
+		if data.Level != schema.SystemLogInfo || data.Category != schema.SystemLogCategorySystem || data.Timestamp.IsZero() {
+			t.Errorf("expected defaults info/system/non-zero time, got %+v", data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for system_log event")
+	}
+
+	// 2. Slow subscriber with buffer saturation (>16 events) must not block PublishSystemLog.
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 25; i++ {
+			broker.PublishSystemLog(schema.SystemLogEventData{
+				Level:    schema.SystemLogWarning,
+				Category: schema.SystemLogCategorySSE,
+				Title:    "burst",
+			})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("PublishSystemLog blocked on saturated slow subscriber")
+	}
+}
+
+// TC-BE-SV-03: EventBroker polling error emits 1 warning during cooldown and re-emits after recovery.
+func TestEventBroker_PollErrorCooldownAndRecovery(t *testing.T) {
+	hRepo := &mockHandoffRepo{listErr: errors.New("db locked")}
+	sRepo := &mockSessionRepo{}
+	broker := service.NewEventBroker(hRepo, sRepo, 20*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	ch, unsub := broker.Subscribe()
+	defer unsub()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go broker.Start(ctx)
+
+	countSystemLogs := func(wait time.Duration) int {
+		deadline := time.After(wait)
+		n := 0
+		for {
+			select {
+			case ev := <-ch:
+				if ev.Type == schema.SSEEventSystemLog {
+					data, ok := ev.Data.(schema.SystemLogEventData)
+					if !ok || data.Level != schema.SystemLogWarning || data.Category != schema.SystemLogCategorySSE {
+						t.Errorf("unexpected polling error system_log: %+v", ev.Data)
+					}
+					n++
+				}
+			case <-deadline:
+				return n
+			}
+		}
+	}
+
+	// Multiple failing polls within 30s cooldown -> exactly 1 warning emitted.
+	if got := countSystemLogs(120 * time.Millisecond); got != 1 {
+		t.Fatalf("expected exactly 1 system_log warning during cooldown, got %d", got)
+	}
+
+	// Recover -> state resets.
+	hRepo.setListErr(nil)
+	time.Sleep(80 * time.Millisecond)
+
+	// Drain any non-system_log events.
+	for len(ch) > 0 {
+		<-ch
+	}
+
+	// Trigger error again -> must emit 1 new warning.
+	hRepo.setListErr(errors.New("db locked"))
+	if got := countSystemLogs(120 * time.Millisecond); got != 1 {
+		t.Fatalf("expected 1 system_log warning after recovery + re-failure, got %d", got)
+	}
+}
+
+// TC-BE-SV-04: SessionService.GetSessionPolicy deduplicates warnings by (workspace, sorted digest) and resets on clear.
+func TestSessionService_GetSessionPolicy_WarningDedupeAndReset(t *testing.T) {
+	now := time.Now().UTC()
+	sRepo := &mockSessionRepo{
+		sessions: []schema.SessionView{
+			{ID: "sess-1", Mode: "DEV", Workspace: "/ws-a", UpdatedAt: now},
+		},
+	}
+	pRepo := &mockPolicyRepo{
+		snap: contract.PolicySnapshot{
+			Source:   "guard-policy.yaml",
+			Warnings: []string{"warn-b", "warn-a"},
+		},
+	}
+	broker := &spyEventBroker{}
+	svc := service.NewSessionService("/ws-a", sRepo, &mockHandoffRepo{}, pRepo, broker)
+	ctx := context.Background()
+
+	// 1. First call emits 1 warning.
+	if _, err := svc.GetSessionPolicy(ctx, "sess-1"); err != nil {
+		t.Fatalf("call 1 failed: %v", err)
+	}
+	if len(broker.SystemLogs()) != 1 {
+		t.Fatalf("expected 1 log after call 1, got %d", len(broker.SystemLogs()))
+	}
+
+	// 2. Repeat with identical warnings -> suppressed.
+	if _, err := svc.GetSessionPolicy(ctx, "sess-1"); err != nil {
+		t.Fatalf("call 2 failed: %v", err)
+	}
+	if len(broker.SystemLogs()) != 1 {
+		t.Fatalf("expected still 1 log after duplicate call 2, got %d", len(broker.SystemLogs()))
+	}
+
+	// 3. Reordered identical set -> suppressed by sorted digest.
+	pRepo.snap.Warnings = []string{"warn-a", "warn-b"}
+	if _, err := svc.GetSessionPolicy(ctx, "sess-1"); err != nil {
+		t.Fatalf("call 3 failed: %v", err)
+	}
+	if len(broker.SystemLogs()) != 1 {
+		t.Fatalf("expected still 1 log after reordered call 3, got %d", len(broker.SystemLogs()))
+	}
+
+	// 4. Changed warning set -> emits 2nd warning.
+	pRepo.snap.Warnings = []string{"warn-a", "warn-b", "warn-c"}
+	if _, err := svc.GetSessionPolicy(ctx, "sess-1"); err != nil {
+		t.Fatalf("call 4 failed: %v", err)
+	}
+	if len(broker.SystemLogs()) != 2 {
+		t.Fatalf("expected 2 logs after changed set call 4, got %d", len(broker.SystemLogs()))
+	}
+
+	// 5. Warnings cleared -> state deleted, no new log.
+	pRepo.snap.Warnings = nil
+	if _, err := svc.GetSessionPolicy(ctx, "sess-1"); err != nil {
+		t.Fatalf("call 5 failed: %v", err)
+	}
+	if len(broker.SystemLogs()) != 2 {
+		t.Fatalf("expected still 2 logs after clear call 5, got %d", len(broker.SystemLogs()))
+	}
+
+	// 6. Same warning set reappears -> emits 3rd warning.
+	pRepo.snap.Warnings = []string{"warn-a", "warn-b", "warn-c"}
+	if _, err := svc.GetSessionPolicy(ctx, "sess-1"); err != nil {
+		t.Fatalf("call 6 failed: %v", err)
+	}
+	logs := broker.SystemLogs()
+	if len(logs) != 3 {
+		t.Fatalf("expected 3 logs after clear->reappear call 6, got %d", len(logs))
+	}
+	if logs[2].Level != schema.SystemLogWarning || logs[2].Category != schema.SystemLogCategorySession {
+		t.Errorf("unexpected warning log level/category: %+v", logs[2])
+	}
 }

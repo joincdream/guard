@@ -29,11 +29,13 @@ func recoverMiddleware(logger *slog.Logger) contract.Middleware {
 					"panic", recovered,
 					"method", r.Method,
 					"path", r.URL.Path,
+					"request_id", contract.RequestIDFromContext(r.Context()),
 					"stack", string(debug.Stack()),
 				)
 				if !rec.wroteHeader {
 					writeJSONError(
 						rec,
+						r,
 						http.StatusInternalServerError,
 						schema.ErrCodeInternal,
 						"internal server error",

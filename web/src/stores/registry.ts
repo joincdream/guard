@@ -1,4 +1,5 @@
 import type { ApiErrorShape } from '../contract/api';
+import type { FrontendLogger } from '../contract/logging';
 import type { StoreDependencies } from '../contract/store';
 
 let dependencies: StoreDependencies | null = null;
@@ -12,6 +13,10 @@ export function getStoreDependencies(): StoreDependencies {
     throw new Error('Store dependencies have not been initialized. Call setStoreDependencies() first.');
   }
   return dependencies;
+}
+
+export function getOptionalLogger(): FrontendLogger | undefined {
+  return dependencies?.logger;
 }
 
 export function resetStoreDependencies(): void {

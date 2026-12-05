@@ -25,6 +25,7 @@ func originCheckMiddleware(logger *slog.Logger) contract.Middleware {
 			if !isAllowedLoopbackOrigin(origin) {
 				writeJSONError(
 					w,
+					r,
 					http.StatusForbidden,
 					schema.ErrCodeForbiddenOrigin,
 					"forbidden request origin",

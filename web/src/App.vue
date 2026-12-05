@@ -14,8 +14,13 @@ import ConfirmDeleteModal from './components/thread/ConfirmDeleteModal.vue';
 import RejectModal from './components/thread/RejectModal.vue';
 import ThreadDetailPane from './components/thread/ThreadDetailPane.vue';
 import ThreadListPane from './components/thread/ThreadListPane.vue';
+import EventLogDrawer from './components/ui/EventLogDrawer.vue';
+import ToastContainer from './components/ui/ToastContainer.vue';
+import { mapErrorToLog } from './logging/errorMapper';
+import { getOptionalLogger } from './stores/registry';
 import { useEventSync } from './stores/useEventSync';
 import { useFileStore } from './stores/useFileStore';
+import { useLogStore } from './stores/useLogStore';
 import { useSessionStore } from './stores/useSessionStore';
 import { useThreadStore } from './stores/useThreadStore';
 
@@ -23,6 +28,7 @@ const threadStore = useThreadStore();
 const sessionStore = useSessionStore();
 const fileStore = useFileStore();
 const eventSync = useEventSync();
+const logStore = useLogStore();
 
 const composeOpen = ref(false);
 const rejectOpen = ref(false);
@@ -92,6 +98,25 @@ const nextRootId = computed(() => {
   return threadStore.threads[idx + 1]?.root_id ?? null;
 });
 
+function logActionError(err: unknown, contextTitle: string): void {
+  const logger = getOptionalLogger();
+  if (!logger) {
+    return;
+  }
+  const mapped = mapErrorToLog(err, contextTitle);
+  logger.log({
+    level: mapped.level,
+    category: 'action',
+    title: mapped.title,
+    detail: mapped.detail,
+    code: mapped.code,
+    requestId: mapped.requestId,
+    meta: mapped.meta,
+    toast: true,
+    dedupeKey: mapped.requestId ? `api:${mapped.requestId}` : undefined,
+  });
+}
+
 function readNotificationPermission(): string {
   if (typeof globalThis === 'undefined' || !('Notification' in globalThis)) {
     return 'unsupported';
@@ -141,10 +166,37 @@ async function handleSelectSession(sessionId: string): Promise<void> {
 }
 
 async function handleApprove(id: string): Promise<void> {
+  const logger = getOptionalLogger();
   try {
-    await threadStore.approveMessage(id);
-  } catch {
-    // Error is stored on threadStore.error
+    const res = await threadStore.approveMessage(id);
+    if (res.pushed) {
+      logger?.success('action', '승인 및 실시간 Push 전달 완료', {
+        detail: res.session_id
+          ? `대상 세션(${res.session_id})으로 즉시 전달되었습니다.`
+          : '대상 세션으로 즉시 전달되었습니다.',
+        meta: { message_id: id, session_id: res.session_id, pushed: true },
+        toast: true,
+      });
+    } else if (res.buffered) {
+      logger?.warn('action', '승인 완료 (오프라인 버퍼 대기)', {
+        detail: '대상 모드의 활성 세션이 없어 오프라인 큐에 적재되었습니다.',
+        meta: { message_id: id, buffered: true, push_reason: res.push_reason },
+        toast: true,
+      });
+    } else {
+      logger?.info('action', '승인 완료 (실시간 Push 미전달)', {
+        detail: `대상 세션에 즉시 Push되지 않았습니다 (${res.push_reason ?? 'unknown'}).`,
+        meta: {
+          message_id: id,
+          session_id: res.session_id,
+          pushed: false,
+          push_reason: res.push_reason,
+        },
+        toast: true,
+      });
+    }
+  } catch (err: unknown) {
+    logActionError(err, '승인 처리에 실패했습니다');
   }
 }
 
@@ -176,63 +228,109 @@ function openDeleteMessageModal(msg: Message): void {
 }
 
 async function handleCloseThread(rootId: string): Promise<void> {
+  const logger = getOptionalLogger();
   try {
     await threadStore.closeThread(rootId);
-  } catch {
-    // Error is stored on threadStore.error
+    logger?.info('action', '스레드를 종료했습니다', {
+      detail: rootId,
+      meta: { root_id: rootId },
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '스레드 종료에 실패했습니다');
   }
 }
 
 async function handleReopenThread(rootId: string): Promise<void> {
+  const logger = getOptionalLogger();
   try {
     await threadStore.reopenThread(rootId);
-  } catch {
-    // Error is stored on threadStore.error
+    logger?.info('action', '스레드를 다시 열었습니다', {
+      detail: rootId,
+      meta: { root_id: rootId },
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '스레드 재개에 실패했습니다');
   }
 }
 
 async function handleConfirmDelete(): Promise<void> {
+  const logger = getOptionalLogger();
   modalError.value = null;
+  const targetType = deleteTargetType.value;
+  const targetId = deleteTargetId.value;
+  const targetSummary = deleteTargetSummary.value;
   try {
-    if (deleteTargetType.value === 'thread') {
-      await threadStore.deleteThread(deleteTargetId.value);
+    if (targetType === 'thread') {
+      await threadStore.deleteThread(targetId);
     } else {
-      await threadStore.deleteMessage(deleteTargetId.value);
+      await threadStore.deleteMessage(targetId);
     }
     deleteConfirmOpen.value = false;
-  } catch {
+    logger?.info(
+      'action',
+      targetType === 'thread' ? '스레드를 삭제했습니다' : '메시지를 삭제했습니다',
+      {
+        detail: targetSummary || targetId,
+        meta: { target_type: targetType, target_id: targetId },
+        toast: true,
+      },
+    );
+  } catch (err: unknown) {
     modalError.value = threadStore.error ?? '삭제 처리에 실패했습니다.';
+    logActionError(err, '삭제 처리에 실패했습니다');
   }
 }
 
 async function handleSendMessage(req: SendMessageRequest): Promise<void> {
+  const logger = getOptionalLogger();
   modalError.value = null;
   try {
-    await threadStore.sendMessage(req);
+    const msg = await threadStore.sendMessage(req);
     sessionStore.clearSelection();
     composeOpen.value = false;
-  } catch {
+    logger?.success('action', '메시지를 발송했습니다', {
+      detail: msg.summary,
+      meta: { message_id: msg.id, root_id: msg.root_id },
+      toast: true,
+    });
+  } catch (err: unknown) {
     modalError.value = threadStore.error ?? '메시지 발송에 실패했습니다.';
+    logActionError(err, '메시지 발송에 실패했습니다');
   }
 }
 
 async function handleSubmitReject(id: string, reason: string): Promise<void> {
+  const logger = getOptionalLogger();
   modalError.value = null;
   try {
     await threadStore.rejectMessage(id, { reason });
     rejectOpen.value = false;
-  } catch {
+    logger?.info('action', '메시지를 반려했습니다', {
+      detail: reason,
+      meta: { message_id: id },
+      toast: true,
+    });
+  } catch (err: unknown) {
     modalError.value = threadStore.error ?? '반려 처리에 실패했습니다.';
+    logActionError(err, '반려 처리에 실패했습니다');
   }
 }
 
 async function handleResetViolations(sessionId: string): Promise<void> {
+  const logger = getOptionalLogger();
   resettingSession.value = true;
   try {
     await sessionStore.resetViolations(sessionId);
     await threadStore.fetchOverview();
-  } catch {
-    // Error is stored on sessionStore.error
+    logger?.success('action', '세션 위반 횟수를 초기화했습니다', {
+      detail: sessionId,
+      meta: { session_id: sessionId },
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '위반 횟수 초기화에 실패했습니다');
   } finally {
     resettingSession.value = false;
   }
@@ -257,7 +355,10 @@ onBeforeUnmount(() => {
     :overview="threadStore.overview"
     :connection-state="eventSync.connectionState"
     :notification-permission="notificationPermission"
+    :log-count="logStore.logs.length"
+    :unread-alert-count="logStore.unreadAlertCount"
     @request-notification="handleRequestNotification"
+    @toggle-log-drawer="logStore.toggleDrawer"
   >
     <template #sidebar>
       <SidebarPane
@@ -353,5 +454,22 @@ onBeforeUnmount(() => {
     :loading="fileStore.loading"
     :error="fileStore.error"
     @close="fileStore.close"
+  />
+
+  <EventLogDrawer
+    :open="logStore.drawerOpen"
+    :logs="logStore.filteredLogs"
+    :total-count="logStore.logs.length"
+    :level-filter="logStore.levelFilter"
+    :category-filter="logStore.categoryFilter"
+    @close="logStore.closeDrawer"
+    @clear="logStore.clearLogs"
+    @select-level-filter="logStore.setLevelFilter"
+    @select-category-filter="logStore.setCategoryFilter"
+  />
+
+  <ToastContainer
+    :toasts="logStore.toasts"
+    @dismiss="logStore.dismissToast"
   />
 </template>

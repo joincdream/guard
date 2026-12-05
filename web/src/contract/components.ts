@@ -5,6 +5,8 @@
 // defineProps<...>() / defineEmits<...>() rather than redefining shadow
 // interfaces inside .vue files.
 
+import type { SSEConnectionState } from './api';
+import type { LogCategoryFilter, LogEntry, LogLevelFilter } from './logging';
 import type {
   Message,
   OverviewResponse,
@@ -14,6 +16,7 @@ import type {
   ThreadDetailResponse,
   ThreadSummary,
 } from './schema';
+import type { ToastItem } from './store';
 
 export type LabelMode = 'plan' | 'dev' | 'test' | 'review';
 
@@ -92,4 +95,40 @@ export interface SessionDetailPaneProps {
 export interface SessionDetailPaneEmits {
   back: [];
   resetViolations: [sessionId: string];
+}
+
+export interface AppShellProps {
+  overview: OverviewResponse | null;
+  connectionState: SSEConnectionState;
+  notificationPermission: string;
+  logCount?: number;
+  unreadAlertCount?: number;
+}
+
+export interface AppShellEmits {
+  requestNotification: [];
+  toggleLogDrawer: [];
+}
+
+export interface ToastContainerProps {
+  toasts: ToastItem[];
+}
+
+export interface ToastContainerEmits {
+  dismiss: [id: string];
+}
+
+export interface EventLogDrawerProps {
+  open: boolean;
+  logs: LogEntry[];
+  totalCount: number;
+  levelFilter: LogLevelFilter;
+  categoryFilter: LogCategoryFilter;
+}
+
+export interface EventLogDrawerEmits {
+  close: [];
+  clear: [];
+  selectLevelFilter: [filter: LogLevelFilter];
+  selectCategoryFilter: [filter: LogCategoryFilter];
 }

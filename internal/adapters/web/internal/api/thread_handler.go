@@ -26,7 +26,7 @@ func (h *threadHandler) register(mux *http.ServeMux) {
 
 func (h *threadHandler) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -34,7 +34,7 @@ func (h *threadHandler) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.svc.Overview(ctx)
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -42,7 +42,7 @@ func (h *threadHandler) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 func (h *threadHandler) handleListThreads(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -56,7 +56,7 @@ func (h *threadHandler) handleListThreads(w http.ResponseWriter, r *http.Request
 	}
 	resp, err := h.svc.ListThreads(ctx, filter)
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -64,7 +64,7 @@ func (h *threadHandler) handleListThreads(w http.ResponseWriter, r *http.Request
 
 func (h *threadHandler) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -72,7 +72,7 @@ func (h *threadHandler) handleGetThread(w http.ResponseWriter, r *http.Request) 
 
 	resp, err := h.svc.GetThread(ctx, r.PathValue("root_id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -80,12 +80,12 @@ func (h *threadHandler) handleGetThread(w http.ResponseWriter, r *http.Request) 
 
 func (h *threadHandler) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	var req schema.SendMessageRequest
 	if err := decodeJSONBody(w, r, &req, false); err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -93,7 +93,7 @@ func (h *threadHandler) handleSendMessage(w http.ResponseWriter, r *http.Request
 
 	resp, err := h.svc.SendMessage(ctx, req)
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
@@ -101,7 +101,7 @@ func (h *threadHandler) handleSendMessage(w http.ResponseWriter, r *http.Request
 
 func (h *threadHandler) handleApproveMessage(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -109,7 +109,7 @@ func (h *threadHandler) handleApproveMessage(w http.ResponseWriter, r *http.Requ
 
 	resp, err := h.svc.ApproveMessage(ctx, r.PathValue("id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -117,12 +117,12 @@ func (h *threadHandler) handleApproveMessage(w http.ResponseWriter, r *http.Requ
 
 func (h *threadHandler) handleRejectMessage(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	var req schema.RejectMessageRequest
 	if err := decodeJSONBody(w, r, &req, false); err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -130,7 +130,7 @@ func (h *threadHandler) handleRejectMessage(w http.ResponseWriter, r *http.Reque
 
 	resp, err := h.svc.RejectMessage(ctx, r.PathValue("id"), req)
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -138,7 +138,7 @@ func (h *threadHandler) handleRejectMessage(w http.ResponseWriter, r *http.Reque
 
 func (h *threadHandler) handleCloseThread(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -146,7 +146,7 @@ func (h *threadHandler) handleCloseThread(w http.ResponseWriter, r *http.Request
 
 	resp, err := h.svc.CloseThread(ctx, r.PathValue("root_id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -154,7 +154,7 @@ func (h *threadHandler) handleCloseThread(w http.ResponseWriter, r *http.Request
 
 func (h *threadHandler) handleReopenThread(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -162,7 +162,7 @@ func (h *threadHandler) handleReopenThread(w http.ResponseWriter, r *http.Reques
 
 	resp, err := h.svc.ReopenThread(ctx, r.PathValue("root_id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -170,7 +170,7 @@ func (h *threadHandler) handleReopenThread(w http.ResponseWriter, r *http.Reques
 
 func (h *threadHandler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -178,7 +178,7 @@ func (h *threadHandler) handleDeleteThread(w http.ResponseWriter, r *http.Reques
 
 	resp, err := h.svc.DeleteThread(ctx, r.PathValue("root_id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -186,7 +186,7 @@ func (h *threadHandler) handleDeleteThread(w http.ResponseWriter, r *http.Reques
 
 func (h *threadHandler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -194,7 +194,7 @@ func (h *threadHandler) handleDeleteMessage(w http.ResponseWriter, r *http.Reque
 
 	resp, err := h.svc.DeleteMessage(ctx, r.PathValue("id"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

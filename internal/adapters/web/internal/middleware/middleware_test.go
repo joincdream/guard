@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
+	"guard/internal/adapters/web/contract"
 	"guard/internal/adapters/web/contract/schema"
 	"guard/internal/adapters/web/internal/middleware"
 )
@@ -150,4 +152,119 @@ func TestMiddleware_LoggingPreservesStatusAndFlusher(t *testing.T) {
 	if !flushed || !rec.Flushed {
 		t.Errorf("expected Flush() to reach underlying ResponseWriter (flushed=%v, rec.Flushed=%v)", flushed, rec.Flushed)
 	}
+}
+
+// TC-BE-MW-01 & TC-BE-MW-02: X-Request-Id adoption, validation, and injection-safe generation.
+func TestMiddleware_RequestID_ValidAndInvalid(t *testing.T) {
+	mw := middleware.NewMiddlewareSet(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	generatedRe := regexp.MustCompile(`^req-[0-9a-f]{16}$`)
+
+	var capturedCtxID string
+	h := mw.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedCtxID = contract.RequestIDFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// TC-BE-MW-01: valid incoming header is adopted.
+	t.Run("valid header adopted", func(t *testing.T) {
+		capturedCtxID = ""
+		req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+		req.Header.Set(schema.RequestIDHeader, "client.req_01-abc")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		gotHdr := rec.Header().Get(schema.RequestIDHeader)
+		if gotHdr != "client.req_01-abc" {
+			t.Fatalf("expected response header %q, got %q", "client.req_01-abc", gotHdr)
+		}
+		if capturedCtxID != "client.req_01-abc" {
+			t.Fatalf("expected context request_id %q, got %q", "client.req_01-abc", capturedCtxID)
+		}
+	})
+
+	// TC-BE-MW-02: missing or invalid headers are replaced with req-<16hex>.
+	invalidCases := []struct {
+		name string
+		raw  string
+	}{
+		{"missing", ""},
+		{"contains space", "bad id"},
+		{"contains crlf", "bad\r\nid"},
+		{"contains slash", "../etc/passwd"},
+		{"exceeds 64 chars", strings.Repeat("a", 65)},
+	}
+	for _, tc := range invalidCases {
+		t.Run("generated/"+tc.name, func(t *testing.T) {
+			capturedCtxID = ""
+			req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+			if tc.raw != "" {
+				req.Header.Set(schema.RequestIDHeader, tc.raw)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			gotHdr := rec.Header().Get(schema.RequestIDHeader)
+			if !generatedRe.MatchString(gotHdr) {
+				t.Fatalf("expected generated req-<16hex>, got %q", gotHdr)
+			}
+			if capturedCtxID != gotHdr {
+				t.Fatalf("context request_id %q != response header %q", capturedCtxID, gotHdr)
+			}
+		})
+	}
+}
+
+// TC-BE-MW-03: RequestID -> Recover -> Logging -> OriginCheck chain populates ErrorDetail.RequestID on 403 & 500.
+func TestMiddleware_Chain_RequestIDInErrorResponses(t *testing.T) {
+	mw := middleware.NewMiddlewareSet(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	chain := func(next http.Handler) http.Handler {
+		return mw.RequestID(mw.Recover(mw.Logging(mw.OriginCheck(next))))
+	}
+
+	t.Run("403 FORBIDDEN_ORIGIN includes matching request_id", func(t *testing.T) {
+		h := chain(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/api/messages", nil)
+		req.Header.Set("Origin", "https://evil.example.com")
+		req.Header.Set(schema.RequestIDHeader, "req-origin-check-1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403, got %d", rec.Code)
+		}
+		errResp := decodeStrictError(t, rec.Body.Bytes())
+		if errResp.Error.Code != schema.ErrCodeForbiddenOrigin {
+			t.Errorf("expected %q, got %q", schema.ErrCodeForbiddenOrigin, errResp.Error.Code)
+		}
+		gotHdr := rec.Header().Get(schema.RequestIDHeader)
+		if gotHdr != "req-origin-check-1" || errResp.Error.RequestID != gotHdr {
+			t.Errorf("request_id mismatch: header=%q body=%q", gotHdr, errResp.Error.RequestID)
+		}
+	})
+
+	t.Run("500 INTERNAL_ERROR panic includes matching request_id without leaking panic", func(t *testing.T) {
+		h := chain(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+			panic("super-secret-panic")
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500, got %d", rec.Code)
+		}
+		errResp := decodeStrictError(t, rec.Body.Bytes())
+		if errResp.Error.Code != schema.ErrCodeInternal {
+			t.Errorf("expected %q, got %q", schema.ErrCodeInternal, errResp.Error.Code)
+		}
+		gotHdr := rec.Header().Get(schema.RequestIDHeader)
+		if gotHdr == "" || errResp.Error.RequestID != gotHdr {
+			t.Errorf("expected non-empty matching request_id: header=%q body=%q", gotHdr, errResp.Error.RequestID)
+		}
+		if strings.Contains(rec.Body.String(), "super-secret-panic") {
+			t.Errorf("panic detail leaked in response body: %q", rec.Body.String())
+		}
+	})
 }

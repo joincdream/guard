@@ -451,3 +451,87 @@ func TestSessionRepoAndPolicyRepo(t *testing.T) {
 		t.Errorf("expected non-empty policy source from LoadForWorkspace, got %+v", snap)
 	}
 }
+
+type stubApproveCoordinator struct {
+	handoff.Coordinator
+	res handoff.ApproveResult
+	err error
+}
+
+func (s *stubApproveCoordinator) Approve(_ context.Context, _, _ string) (handoff.ApproveResult, error) {
+	return s.res, s.err
+}
+
+// TC-BE-ST-01: storage.NewHandoffRepo.Approve deterministically derives Pushed and PushReason for all 4 branches.
+func TestHandoffRepo_Approve_DerivePushReason(t *testing.T) {
+	cases := []struct {
+		name           string
+		approveResult  handoff.ApproveResult
+		wantPushed     bool
+		wantBuffered   bool
+		wantPushReason string
+	}{
+		{
+			name: "pushed true",
+			approveResult: handoff.ApproveResult{
+				Item:      handoff.HandoffItem{ID: "msg-1", RootID: "msg-1", Status: handoff.StatusSent},
+				SessionID: "sess-1",
+				Pushed:    true,
+				Buffered:  false,
+			},
+			wantPushed:     true,
+			wantBuffered:   false,
+			wantPushReason: "",
+		},
+		{
+			name: "offline buffered",
+			approveResult: handoff.ApproveResult{
+				Item:      handoff.HandoffItem{ID: "msg-2", RootID: "msg-2", Status: handoff.StatusSent},
+				SessionID: "",
+				Pushed:    false,
+				Buffered:  true,
+			},
+			wantPushed:     false,
+			wantBuffered:   true,
+			wantPushReason: "offline_buffered",
+		},
+		{
+			name: "no active session",
+			approveResult: handoff.ApproveResult{
+				Item:      handoff.HandoffItem{ID: "msg-3", RootID: "msg-3", Status: handoff.StatusSent},
+				SessionID: "",
+				Pushed:    false,
+				Buffered:  false,
+			},
+			wantPushed:     false,
+			wantBuffered:   false,
+			wantPushReason: "no_active_session",
+		},
+		{
+			name: "socket unavailable or failed",
+			approveResult: handoff.ApproveResult{
+				Item:      handoff.HandoffItem{ID: "msg-4", RootID: "msg-4", Status: handoff.StatusSent},
+				SessionID: "sess-4",
+				Pushed:    false,
+				Buffered:  false,
+			},
+			wantPushed:     false,
+			wantBuffered:   false,
+			wantPushReason: "socket_unavailable_or_failed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := storage.NewHandoffRepo(&stubApproveCoordinator{res: tc.approveResult})
+			got, err := repo.Approve(context.Background(), tc.approveResult.Item.ID, "human")
+			if err != nil {
+				t.Fatalf("Approve failed: %v", err)
+			}
+			if got.Pushed != tc.wantPushed || got.Buffered != tc.wantBuffered || got.PushReason != tc.wantPushReason {
+				t.Errorf("got pushed=%v buffered=%v push_reason=%q, want pushed=%v buffered=%v push_reason=%q",
+					got.Pushed, got.Buffered, got.PushReason, tc.wantPushed, tc.wantBuffered, tc.wantPushReason)
+			}
+		})
+	}
+}

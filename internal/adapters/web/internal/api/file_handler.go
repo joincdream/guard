@@ -17,7 +17,7 @@ func (h *fileHandler) register(mux *http.ServeMux) {
 
 func (h *fileHandler) handleReadFile(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
-		writeError(w, http.StatusInternalServerError, schema.ErrCodeInternal, "file service unavailable")
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "file service unavailable")
 		return
 	}
 	ctx, cancel := withRequestTimeout(r)
@@ -25,7 +25,7 @@ func (h *fileHandler) handleReadFile(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.svc.ReadFile(ctx, r.URL.Query().Get("path"))
 	if err != nil {
-		writeDomainError(w, err)
+		writeDomainError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
