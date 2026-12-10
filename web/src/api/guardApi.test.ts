@@ -15,6 +15,7 @@ import type {
   ThreadDetailResponse,
   ThreadListResponse,
   ThreadStateResponse,
+  WorkspacePoliciesResponse,
 } from '../contract/schema';
 import { createFrontendLogger } from '../logging/logger';
 import { createGuardApi } from './guardApi';
@@ -333,5 +334,29 @@ describe('createGuardApi (REST Transport)', () => {
       toast: false,
       code: 'NETWORK_ERROR',
     });
+  });
+
+  it('TC-FE-API-AG6: getPolicies calls GET /api/policies and listThreads serializes bidirectional mode filter', async () => {
+    const policiesResp: WorkspacePoliciesResponse = {
+      workspace_root: '/ws',
+      policy_source: 'guard-policy.yaml',
+      rules: [
+        { name: 'dev-deny-tests', mode: 'DEV', type: 'write', patterns: ['**/*_test.go'] },
+      ],
+    };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(policiesResp))
+      .mockResolvedValueOnce(jsonResponse({ threads: [] }));
+    const api = createGuardApi({ fetchImpl: fetchMock });
+
+    await expect(api.getPolicies()).resolves.toEqual(policiesResp);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/policies');
+
+    await api.listThreads({ box: 'pending_approval', mode: 'plan' });
+    const url = new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://127.0.0.1');
+    expect(url.pathname).toBe('/api/threads');
+    expect(url.searchParams.get('box')).toBe('pending_approval');
+    expect(url.searchParams.get('mode')).toBe('plan');
   });
 });

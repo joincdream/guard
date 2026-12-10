@@ -42,7 +42,7 @@ const violationEntries = computed(() => {
   if (!props.thread) {
     return [];
   }
-  return Object.entries(props.thread.sender_violations);
+  return Object.entries(props.thread.sender_violations).filter(([, count]) => count > 0);
 });
 </script>
 
@@ -60,7 +60,8 @@ const violationEntries = computed(() => {
         </button>
         <StatusBadge
           v-if="thread"
-          :label="isThreadClosed ? 'closed' : 'open'"
+          :label="isThreadClosed ? '종료됨' : '진행 중'"
+          :tone="isThreadClosed ? 'idle' : 'info'"
         />
       </div>
 
@@ -82,7 +83,7 @@ const violationEntries = computed(() => {
             @click="emit('closeThread', thread.root_id)"
           >
             <CheckCircle2 class="h-3.5 w-3.5" />
-            <span>스레드 닫기</span>
+            <span>종료</span>
           </ActionButton>
           <ActionButton
             variant="danger"
@@ -162,12 +163,16 @@ const violationEntries = computed(() => {
           v-if="violationEntries.length > 0"
           class="flex flex-wrap items-center gap-2"
         >
-          <StatusBadge
+          <button
             v-for="[sid, count] in violationEntries"
             :key="sid"
-            :label="`Session ${sid.slice(0, 8)} DENY: ${count}`"
-            :tone="count > 0 ? 'blocked' : 'idle'"
-          />
+            type="button"
+            class="inline-flex cursor-pointer items-center rounded-badge border border-status-blocked-border bg-status-blocked-bg px-2 py-0.5 font-mono text-meta font-medium text-status-blocked transition-opacity hover:opacity-85"
+            :title="`세션 ${sid} 상세로 이동`"
+            @click="emit('openSession', sid)"
+          >
+            Session {{ sid.slice(0, 8) }} DENY: {{ count }}
+          </button>
         </div>
 
         <nav class="mt-1 flex items-center gap-2">

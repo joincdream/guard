@@ -19,12 +19,12 @@ import type {
   RejectMessageRequest,
   ResetViolationsResponse,
   SendMessageRequest,
-  SessionPolicyResponse,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
   ThreadStateResponse,
   ThreadSummary,
+  WorkspacePoliciesResponse,
 } from './schema';
 
 export interface StoreDependencies {
@@ -39,7 +39,7 @@ export interface ThreadStoreContract {
   selectedRootId: string | null;
   selectedThread: ThreadDetailResponse | null;
   boxFilter: ThreadBoxFilter;
-  toModeFilter: string;
+  modeFilter: string;
   loading: boolean;
   actionPendingId: string | null;
   error: string | null;
@@ -49,7 +49,7 @@ export interface ThreadStoreContract {
   selectThread(rootId: string): Promise<void>;
   clearSelection(): void;
   setBoxFilter(box: ThreadBoxFilter): Promise<void>;
-  setToModeFilter(mode: string): Promise<void>;
+  setModeFilter(mode: string): Promise<void>;
   sendMessage(req: SendMessageRequest): Promise<Message>;
   approveMessage(id: string): Promise<ApproveMessageResponse>;
   rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
@@ -62,7 +62,6 @@ export interface ThreadStoreContract {
 export interface SessionStoreContract {
   sessions: SessionView[];
   selectedSessionId: string | null;
-  selectedPolicy: SessionPolicyResponse | null;
   loading: boolean;
   error: string | null;
 
@@ -70,6 +69,14 @@ export interface SessionStoreContract {
   selectSession(sessionId: string): Promise<void>;
   clearSelection(): void;
   resetViolations(sessionId: string): Promise<ResetViolationsResponse>;
+}
+
+export interface PolicyStoreContract {
+  policies: WorkspacePoliciesResponse | null;
+  loading: boolean;
+  error: string | null;
+
+  fetchPolicies(): Promise<void>;
 }
 
 export interface FileStoreContract {

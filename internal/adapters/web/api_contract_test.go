@@ -711,3 +711,78 @@ func TestAPI_AG3_ApprovePushAndSSESystemLog(t *testing.T) {
 		t.Errorf("TC-BE-API-03 unexpected system_log payload: %+v", logData)
 	}
 }
+
+// AG-6: GET /api/policies works with 0 active sessions, handles empty rules warning, and loads workspace rules.
+func TestAPI_AG6_WorkspacePolicies(t *testing.T) {
+	env := newAPITestEnv(t)
+
+	// 1. GET /api/policies with 0 active sessions and no policy file -> 200 OK (builtin fallback)
+	builtinPol := doExpectJSON[schema.WorkspacePoliciesResponse](t, http.MethodGet, env.httpSrv.URL+"/api/policies", nil, "", http.StatusOK)
+	if builtinPol.WorkspaceRoot != env.ws || builtinPol.PolicySource == "" {
+		t.Errorf("unexpected builtin workspace policies: %+v", builtinPol)
+	}
+
+	// 2. Write empty .agents/guard-policy.yaml (rules: []) -> emits warning and falls back to builtin rules.
+	agentsDir := filepath.Join(env.ws, ".agents")
+	if err := os.MkdirAll(agentsDir, 0o750); err != nil {
+		t.Fatalf("mkdir .agents: %v", err)
+	}
+	policyPath := filepath.Join(agentsDir, "guard-policy.yaml")
+	if err := os.WriteFile(policyPath, []byte("version: \"1\"\nrules: []\n"), 0o600); err != nil {
+		t.Fatalf("write empty guard-policy.yaml: %v", err)
+	}
+	warnPol := doExpectJSON[schema.WorkspacePoliciesResponse](t, http.MethodGet, env.httpSrv.URL+"/api/policies", nil, "", http.StatusOK)
+	if warnPol.WorkspaceRoot != env.ws || len(warnPol.Warnings) == 0 {
+		t.Errorf("expected warning for empty guard-policy.yaml, got %+v", warnPol)
+	}
+
+	// 3. Write .agents/guard-policy.yaml with a rule and verify GET /api/policies returns parsed rules.
+	policyYAML := `version: "1"
+rules:
+  - name: dev-deny-tests
+    mode: DEV
+    type: write
+    patterns: ["**/*_test.go"]
+    message: "DEV cannot edit tests"
+`
+	if err := os.WriteFile(policyPath, []byte(policyYAML), 0o600); err != nil {
+		t.Fatalf("write guard-policy.yaml: %v", err)
+	}
+	loadedPol := doExpectJSON[schema.WorkspacePoliciesResponse](t, http.MethodGet, env.httpSrv.URL+"/api/policies", nil, "", http.StatusOK)
+	if len(loadedPol.Rules) != 1 || loadedPol.Rules[0].Name != "dev-deny-tests" {
+		t.Errorf("unexpected loaded workspace policies: %+v", loadedPol)
+	}
+}
+
+// AG-6: GET /api/threads?mode=<mode> performs bidirectional From/To mode filtering while keeping legacy to_mode.
+func TestAPI_AG6_BidirectionalModeFilter(t *testing.T) {
+	env := newAPITestEnv(t)
+
+	sent := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
+		Type:    "task",
+		From:    schema.NodeRef{Mode: "plan"},
+		To:      schema.NodeRef{Mode: "dev"},
+		Summary: "AG-6 bidirectional mode filter check",
+	}, "", http.StatusCreated)
+
+	cases := []struct {
+		query     string
+		wantCount int
+		wantRoot  string
+	}{
+		{"box=pending_approval&mode=plan", 1, sent.RootID},
+		{"box=pending_approval&mode=dev", 1, sent.RootID},
+		{"box=pending_approval&mode=test", 0, ""},
+		{"box=pending_approval&to_mode=plan", 0, ""},
+	}
+	for _, tc := range cases {
+		resp := doExpectJSON[schema.ThreadListResponse](t, http.MethodGet, env.httpSrv.URL+"/api/threads?"+tc.query, nil, "", http.StatusOK)
+		if len(resp.Threads) != tc.wantCount {
+			t.Errorf("GET /api/threads?%s: want %d threads, got %+v", tc.query, tc.wantCount, resp)
+			continue
+		}
+		if tc.wantRoot != "" && resp.Threads[0].RootID != tc.wantRoot {
+			t.Errorf("GET /api/threads?%s: want root %q, got %q", tc.query, tc.wantRoot, resp.Threads[0].RootID)
+		}
+	}
+}

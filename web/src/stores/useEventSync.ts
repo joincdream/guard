@@ -72,9 +72,6 @@ export const useEventSync = defineStore('eventSync', () => {
       onSessionsUpdated(): void {
         void threadStore.fetchOverview();
         void sessionStore.fetchSessions();
-        if (sessionStore.selectedSessionId !== null) {
-          void sessionStore.selectSession(sessionStore.selectedSessionId);
-        }
       },
       onSystemLog(data: SystemLogEventData): void {
         logger?.log({

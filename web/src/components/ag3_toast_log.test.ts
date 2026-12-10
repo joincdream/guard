@@ -168,6 +168,7 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
         deleteMessage: vi.fn(),
         listSessions: vi.fn().mockResolvedValue({ sessions: [] }),
         getSessionPolicy: vi.fn(),
+        getPolicies: vi.fn().mockResolvedValue({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] }),
         resetViolations: vi.fn(),
         readFile: vi.fn(),
       };
@@ -208,6 +209,9 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       if (url.includes('/api/threads?')) return jsonResponse({ threads: [threadSummary] });
       if (url.endsWith(`/api/threads/${threadSummary.root_id}`)) return jsonResponse(threadDetail);
       if (url.endsWith('/api/sessions')) return jsonResponse({ sessions: [] });
+      if (url.endsWith('/api/policies')) {
+        return jsonResponse({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] });
+      }
       if (url.endsWith(`/api/messages/${threadSummary.latest_message_id}/approve`)) {
         return jsonResponse(
           {
@@ -269,6 +273,7 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       deleteMessage: vi.fn(),
       listSessions: vi.fn().mockResolvedValue({ sessions: [] }),
       getSessionPolicy: vi.fn(),
+      getPolicies: vi.fn().mockResolvedValue({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] }),
       resetViolations: vi.fn(),
       readFile: vi.fn(),
     };
@@ -324,6 +329,7 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       deleteMessage: vi.fn(),
       listSessions: vi.fn().mockResolvedValue({ sessions: [] }),
       getSessionPolicy: vi.fn(),
+      getPolicies: vi.fn().mockResolvedValue({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] }),
       resetViolations: vi.fn(),
       readFile: vi.fn(),
     };

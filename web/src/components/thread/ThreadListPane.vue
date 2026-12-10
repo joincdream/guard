@@ -1,70 +1,23 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed } from 'vue';
 import { ArrowRight, MessageSquare } from 'lucide-vue-next';
+import { DEFAULT_LABEL_MODES } from '../../contract/components';
 import type {
   ThreadListPaneEmits,
   ThreadListPaneProps,
 } from '../../contract/components';
-import type { SessionView } from '../../contract/schema';
 import {
-  formatElapsed,
   formatNodeLabel,
   formatNodeTooltip,
-  isSessionWorking,
 } from '../../utils/format';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
-defineProps<ThreadListPaneProps>();
+const props = defineProps<ThreadListPaneProps>();
 
 const emit = defineEmits<ThreadListPaneEmits>();
 
-const nowMs = ref(Date.now());
-let elapsedTimer: ReturnType<typeof setInterval> | undefined;
-
-onMounted(() => {
-  elapsedTimer = setInterval(() => {
-    nowMs.value = Date.now();
-  }, 1000);
-});
-
-onBeforeUnmount(() => {
-  if (elapsedTimer !== undefined) {
-    clearInterval(elapsedTimer);
-    elapsedTimer = undefined;
-  }
-});
-
-function isSessionBlocked(sess: SessionView): boolean {
-  return sess.violation_count > 0 || sess.state.toUpperCase() === 'BLOCKED';
-}
-
-function hasHotlAttentionState(sess: SessionView): boolean {
-  const st = sess.state.toUpperCase();
-  return st === 'WAIT' || st === 'BLOCKED';
-}
-
-function sessionDotClass(sess: SessionView): string {
-  if (isSessionBlocked(sess)) {
-    return 'bg-status-blocked';
-  }
-  if (isSessionWorking(sess)) {
-    return 'bg-status-active animate-pulse';
-  }
-  return 'bg-status-idle';
-}
-
-function sessionActivityDetail(sess: SessionView): string {
-  const tool = sess.current_tool?.trim() ?? '';
-  const elapsed = formatElapsed(sess.last_activity_at ?? sess.updated_at, nowMs.value);
-  if (tool && elapsed) {
-    return `${tool} · ${elapsed}`;
-  }
-  if (tool) {
-    return tool;
-  }
-  return elapsed;
-}
+const resolvedModes = computed(() => props.labelModes ?? DEFAULT_LABEL_MODES);
 </script>
 
 <template>
@@ -78,53 +31,32 @@ function sessionActivityDetail(sess: SessionView): string {
       </span>
     </div>
 
-    <div
-      v-if="activeSessions && activeSessions.length > 0"
-      class="flex flex-wrap items-center gap-2 border-b border-border-subtle bg-surface px-4 py-2"
-    >
+    <div class="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-surface px-4 py-2">
       <button
-        v-for="sess in activeSessions"
-        :key="sess.id"
         type="button"
-        class="flex items-center gap-2 rounded-control border border-border-subtle bg-canvas px-2.5 py-1 text-left transition-colors hover:border-border-strong hover:bg-surface-hover"
-        @click="emit('selectSession', sess.id)"
+        class="rounded-badge border px-2.5 py-0.5 font-mono text-code font-medium transition-colors"
+        :class="
+          modeFilter === ''
+            ? 'border-status-info-border bg-status-info-bg text-status-info'
+            : 'border-border-subtle bg-canvas text-fg-secondary hover:border-border-strong hover:text-fg-primary'
+        "
+        @click="emit('selectModeFilter', '')"
       >
-        <span
-          class="h-2 w-2 shrink-0 rounded-badge"
-          :class="sessionDotClass(sess)"
-        />
-        <span class="font-mono text-code font-semibold text-fg-primary">
-          {{ sess.mode.toUpperCase() }}({{ sess.id.slice(0, 8) }})
-        </span>
-        <span
-          v-if="hasHotlAttentionState(sess)"
-          class="font-mono text-code font-semibold"
-          :class="
-            sess.state.toUpperCase() === 'BLOCKED'
-              ? 'text-status-blocked'
-              : 'text-status-wait'
-          "
-        >
-          {{ sess.state }}
-        </span>
-        <span
-          v-if="isSessionWorking(sess)"
-          class="font-mono text-code font-medium text-status-active"
-        >
-          WORKING<template v-if="sessionActivityDetail(sess)"> ({{ sessionActivityDetail(sess) }})</template>
-        </span>
-        <span
-          v-else
-          class="font-mono text-code text-status-idle"
-        >
-          IDLE
-        </span>
-        <span
-          v-if="sess.violation_count > 0"
-          class="font-mono text-code font-semibold text-status-blocked"
-        >
-          DENY {{ sess.violation_count }}
-        </span>
+        전체
+      </button>
+      <button
+        v-for="mode in resolvedModes"
+        :key="mode"
+        type="button"
+        class="rounded-badge border px-2.5 py-0.5 font-mono text-code font-medium uppercase transition-colors"
+        :class="
+          modeFilter.toLowerCase() === mode.toLowerCase()
+            ? 'border-status-info-border bg-status-info-bg text-status-info'
+            : 'border-border-subtle bg-canvas text-fg-secondary hover:border-border-strong hover:text-fg-primary'
+        "
+        @click="emit('selectModeFilter', mode)"
+      >
+        {{ mode.toUpperCase() }}
       </button>
     </div>
 
@@ -138,7 +70,7 @@ function sessionActivityDetail(sess: SessionView): string {
     <EmptyState
       v-else-if="threads.length === 0"
       title="표시할 스레드가 없습니다"
-      description="필터를 변경하거나 좌측 '새 메시지' 버튼으로 Handoff를 발행해 보세요."
+      description="필터를 변경하거나 CLI(guard handoff send)로 새 Handoff를 발행해 보세요."
     />
 
     <div
@@ -165,7 +97,7 @@ function sessionActivityDetail(sess: SessionView): string {
           />
           <StatusBadge
             v-else-if="thread.thread_status === 'closed'"
-            label="종료"
+            label="종료됨"
             tone="idle"
           />
           <StatusBadge

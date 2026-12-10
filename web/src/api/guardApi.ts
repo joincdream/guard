@@ -14,6 +14,7 @@ import type {
   ThreadFilter,
   ThreadListResponse,
   ThreadStateResponse,
+  WorkspacePoliciesResponse,
 } from '../contract/schema';
 import { createHttpClient, type HttpClientOptions } from './httpClient';
 
@@ -29,6 +30,9 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
       const params = new URLSearchParams();
       if (filter?.box) {
         params.set('box', filter.box);
+      }
+      if (filter?.mode) {
+        params.set('mode', filter.mode);
       }
       if (filter?.to_mode) {
         params.set('to_mode', filter.to_mode);
@@ -79,6 +83,10 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
 
     getSessionPolicy(id: string): Promise<SessionPolicyResponse> {
       return http.get<SessionPolicyResponse>(`/api/sessions/${encodeURIComponent(id)}/policy`);
+    },
+
+    getPolicies(): Promise<WorkspacePoliciesResponse> {
+      return http.get<WorkspacePoliciesResponse>('/api/policies');
     },
 
     resetViolations(id: string): Promise<ResetViolationsResponse> {

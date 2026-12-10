@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type {
-  Message,
-  SendMessageRequest,
-  ThreadBoxFilter,
-} from './contract/schema';
+import { DEFAULT_LABEL_MODES, type MainViewMode } from './contract/components';
+import type { Message, ThreadBoxFilter } from './contract/schema';
 import FilePreviewDrawer from './components/file/FilePreviewDrawer.vue';
 import AppShell from './components/layout/AppShell.vue';
 import SidebarPane from './components/layout/SidebarPane.vue';
+import PolicyCatalogPane from './components/policy/PolicyCatalogPane.vue';
 import SessionDetailPane from './components/session/SessionDetailPane.vue';
-import ComposeModal from './components/thread/ComposeModal.vue';
+import SessionListPane from './components/session/SessionListPane.vue';
 import ConfirmDeleteModal from './components/thread/ConfirmDeleteModal.vue';
 import RejectModal from './components/thread/RejectModal.vue';
 import ThreadDetailPane from './components/thread/ThreadDetailPane.vue';
@@ -21,16 +19,21 @@ import { getOptionalLogger } from './stores/registry';
 import { useEventSync } from './stores/useEventSync';
 import { useFileStore } from './stores/useFileStore';
 import { useLogStore } from './stores/useLogStore';
+import { usePolicyStore } from './stores/usePolicyStore';
 import { useSessionStore } from './stores/useSessionStore';
 import { useThreadStore } from './stores/useThreadStore';
 
 const threadStore = useThreadStore();
 const sessionStore = useSessionStore();
+const policyStore = usePolicyStore();
 const fileStore = useFileStore();
 const eventSync = useEventSync();
 const logStore = useLogStore();
 
-const composeOpen = ref(false);
+const activeView = ref<MainViewMode>('thread_list');
+const policyActiveMode = ref<string>('dev');
+const highlightRuleName = ref<string | null>(null);
+
 const rejectOpen = ref(false);
 const activeTargetMessage = ref<Message | null>(null);
 const deleteConfirmOpen = ref(false);
@@ -42,6 +45,36 @@ const resettingSession = ref(false);
 
 const notificationPermission = ref<string>(readNotificationPermission());
 
+const denySessionCount = computed(
+  () => sessionStore.sessions.filter((sess) => sess.violation_count > 0).length,
+);
+
+const availableModes = computed<string[]>(() => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const mode of DEFAULT_LABEL_MODES) {
+    seen.add(mode);
+    out.push(mode);
+  }
+  for (const sess of sessionStore.sessions) {
+    const norm = sess.mode.trim().toLowerCase();
+    if (norm && norm !== 'all' && !seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  }
+  if (policyStore.policies?.rules) {
+    for (const rule of policyStore.policies.rules) {
+      const norm = rule.mode.trim().toLowerCase();
+      if (norm && norm !== 'all' && !seen.has(norm)) {
+        seen.add(norm);
+        out.push(norm);
+      }
+    }
+  }
+  return out;
+});
+
 const selectedSession = computed(() => {
   if (!sessionStore.selectedSessionId) {
     return null;
@@ -52,27 +85,15 @@ const selectedSession = computed(() => {
 });
 
 const currentListTitle = computed(() => {
-  const mode = threadStore.toModeFilter.trim();
-  if (mode !== '') {
-    return `라벨 · ${mode.toUpperCase()}`;
-  }
   switch (threadStore.boxFilter) {
     case 'pending_approval':
       return '승인 대기';
     case 'closed':
-      return '종료됨 (Closed)';
+      return '종료됨';
     case 'open':
     default:
-      return '받은 편지함 (Open)';
+      return '진행 중';
   }
-});
-
-const visibleActiveSessions = computed(() => {
-  const mode = threadStore.toModeFilter.trim().toLowerCase();
-  if (mode === '') {
-    return sessionStore.sessions;
-  }
-  return sessionStore.sessions.filter((sess) => sess.mode.toLowerCase() === mode);
 });
 
 const currentThreadIndex = computed(() => {
@@ -138,31 +159,74 @@ async function handleRequestNotification(): Promise<void> {
 async function handleSelectBox(box: ThreadBoxFilter): Promise<void> {
   sessionStore.clearSelection();
   threadStore.clearSelection();
+  highlightRuleName.value = null;
+  activeView.value = 'thread_list';
   await threadStore.setBoxFilter(box);
 }
 
-async function handleSelectLabel(mode: string): Promise<void> {
-  sessionStore.clearSelection();
-  threadStore.clearSelection();
-  await threadStore.setToModeFilter(mode);
+async function handleSelectModeFilter(mode: string): Promise<void> {
+  await threadStore.setModeFilter(mode);
 }
 
 function handleBackFromThread(): void {
   threadStore.clearSelection();
+  activeView.value = 'thread_list';
+}
+
+function handleSelectSessionOverview(): void {
+  threadStore.clearSelection();
+  sessionStore.clearSelection();
+  highlightRuleName.value = null;
+  activeView.value = 'session_list';
 }
 
 function handleBackFromSession(): void {
   sessionStore.clearSelection();
+  activeView.value = 'session_list';
 }
 
 async function handleSelectThread(rootId: string): Promise<void> {
   sessionStore.clearSelection();
+  highlightRuleName.value = null;
+  activeView.value = 'thread_detail';
   await threadStore.selectThread(rootId);
 }
 
 async function handleSelectSession(sessionId: string): Promise<void> {
   threadStore.clearSelection();
+  highlightRuleName.value = null;
+  activeView.value = 'session_detail';
   await sessionStore.selectSession(sessionId);
+}
+
+async function handleSelectPolicies(): Promise<void> {
+  threadStore.clearSelection();
+  sessionStore.clearSelection();
+  highlightRuleName.value = null;
+  activeView.value = 'policy_catalog';
+  await policyStore.fetchPolicies();
+}
+
+async function handleJumpPending(): Promise<void> {
+  await handleSelectBox('pending_approval');
+}
+
+function handleJumpDenySessions(): void {
+  handleSelectSessionOverview();
+}
+
+async function handleOpenPolicyRule(mode: string, ruleName: string): Promise<void> {
+  threadStore.clearSelection();
+  sessionStore.clearSelection();
+  policyActiveMode.value = mode.trim().toLowerCase() || 'dev';
+  highlightRuleName.value = ruleName;
+  activeView.value = 'policy_catalog';
+  await policyStore.fetchPolicies();
+}
+
+function handleSelectPolicyMode(mode: string): void {
+  policyActiveMode.value = mode;
+  highlightRuleName.value = null;
 }
 
 async function handleApprove(id: string): Promise<void> {
@@ -198,11 +262,6 @@ async function handleApprove(id: string): Promise<void> {
   } catch (err: unknown) {
     logActionError(err, '승인 처리에 실패했습니다');
   }
-}
-
-function openComposeModal(): void {
-  modalError.value = null;
-  composeOpen.value = true;
 }
 
 function openRejectModal(msg: Message): void {
@@ -268,6 +327,9 @@ async function handleConfirmDelete(): Promise<void> {
       await threadStore.deleteMessage(targetId);
     }
     deleteConfirmOpen.value = false;
+    if (threadStore.selectedRootId === null && activeView.value === 'thread_detail') {
+      activeView.value = 'thread_list';
+    }
     logger?.info(
       'action',
       targetType === 'thread' ? '스레드를 삭제했습니다' : '메시지를 삭제했습니다',
@@ -280,24 +342,6 @@ async function handleConfirmDelete(): Promise<void> {
   } catch (err: unknown) {
     modalError.value = threadStore.error ?? '삭제 처리에 실패했습니다.';
     logActionError(err, '삭제 처리에 실패했습니다');
-  }
-}
-
-async function handleSendMessage(req: SendMessageRequest): Promise<void> {
-  const logger = getOptionalLogger();
-  modalError.value = null;
-  try {
-    const msg = await threadStore.sendMessage(req);
-    sessionStore.clearSelection();
-    composeOpen.value = false;
-    logger?.success('action', '메시지를 발송했습니다', {
-      detail: msg.summary,
-      meta: { message_id: msg.id, root_id: msg.root_id },
-      toast: true,
-    });
-  } catch (err: unknown) {
-    modalError.value = threadStore.error ?? '메시지 발송에 실패했습니다.';
-    logActionError(err, '메시지 발송에 실패했습니다');
   }
 }
 
@@ -324,13 +368,13 @@ async function handleResetViolations(sessionId: string): Promise<void> {
   try {
     await sessionStore.resetViolations(sessionId);
     await threadStore.fetchOverview();
-    logger?.success('action', '세션 위반 횟수를 초기화했습니다', {
+    logger?.success('action', '세션 DENY 횟수를 초기화했습니다', {
       detail: sessionId,
       meta: { session_id: sessionId },
       toast: true,
     });
   } catch (err: unknown) {
-    logActionError(err, '위반 횟수 초기화에 실패했습니다');
+    logActionError(err, 'DENY 횟수 초기화에 실패했습니다');
   } finally {
     resettingSession.value = false;
   }
@@ -341,6 +385,7 @@ onMounted(() => {
     threadStore.fetchOverview(),
     threadStore.fetchThreads(),
     sessionStore.fetchSessions(),
+    policyStore.fetchPolicies(),
   ]);
   eventSync.start();
 });
@@ -353,39 +398,62 @@ onBeforeUnmount(() => {
 <template>
   <AppShell
     :overview="threadStore.overview"
+    :deny-session-count="denySessionCount"
     :connection-state="eventSync.connectionState"
     :notification-permission="notificationPermission"
     :log-count="logStore.logs.length"
     :unread-alert-count="logStore.unreadAlertCount"
     @request-notification="handleRequestNotification"
     @toggle-log-drawer="logStore.toggleDrawer"
+    @jump-pending="handleJumpPending"
+    @jump-deny-sessions="handleJumpDenySessions"
   >
     <template #sidebar>
       <SidebarPane
         :overview="threadStore.overview"
+        :active-view="activeView"
         :box-filter="threadStore.boxFilter"
-        :to-mode-filter="threadStore.toModeFilter"
+        :selected-session-id="sessionStore.selectedSessionId"
         :sessions="sessionStore.sessions"
-        @compose="openComposeModal"
+        :policy-rule-count="policyStore.policies?.rules.length"
         @select-box="handleSelectBox"
-        @select-label="handleSelectLabel"
+        @select-session-overview="handleSelectSessionOverview"
+        @select-session="handleSelectSession"
+        @select-policies="handleSelectPolicies"
       />
     </template>
 
     <template #main>
       <SessionDetailPane
-        v-if="sessionStore.selectedSessionId"
+        v-if="activeView === 'session_detail'"
         :session="selectedSession"
-        :policy="sessionStore.selectedPolicy"
         :loading="sessionStore.loading"
         :resetting="resettingSession"
         :error="sessionStore.error"
-        :back-label="currentListTitle"
+        back-label="전체 세션"
         @back="handleBackFromSession"
         @reset-violations="handleResetViolations"
+        @open-thread="handleSelectThread"
+        @open-policy-rule="handleOpenPolicyRule"
+      />
+      <SessionListPane
+        v-else-if="activeView === 'session_list'"
+        :sessions="sessionStore.sessions"
+        :loading="sessionStore.loading"
+        @select-session="handleSelectSession"
+      />
+      <PolicyCatalogPane
+        v-else-if="activeView === 'policy_catalog'"
+        :policies="policyStore.policies"
+        :active-mode="policyActiveMode"
+        :highlight-rule-name="highlightRuleName"
+        :loading="policyStore.loading"
+        :error="policyStore.error"
+        :label-modes="availableModes"
+        @select-mode="handleSelectPolicyMode"
       />
       <ThreadDetailPane
-        v-else-if="threadStore.selectedRootId"
+        v-else-if="activeView === 'thread_detail'"
         :thread="threadStore.selectedThread"
         :loading="threadStore.loading"
         :action-pending-id="threadStore.actionPendingId"
@@ -402,27 +470,21 @@ onBeforeUnmount(() => {
         @delete-thread="openDeleteThreadModal"
         @delete-message="openDeleteMessageModal"
         @open-file="fileStore.openFile"
+        @open-session="handleSelectSession"
       />
       <ThreadListPane
         v-else
         :view-title="currentListTitle"
         :threads="threadStore.threads"
-        :selected-root-id="threadStore.selectedRootId"
-        :active-sessions="visibleActiveSessions"
         :loading="threadStore.loading"
+        :mode-filter="threadStore.modeFilter"
+        :label-modes="availableModes"
+        :selected-root-id="threadStore.selectedRootId"
         @select-thread="handleSelectThread"
-        @select-session="handleSelectSession"
+        @select-mode-filter="handleSelectModeFilter"
       />
     </template>
   </AppShell>
-
-  <ComposeModal
-    :open="composeOpen"
-    :submitting="threadStore.actionPendingId === 'send'"
-    :submit-error="modalError"
-    @close="composeOpen = false"
-    @submit="handleSendMessage"
-  />
 
   <RejectModal
     :open="rejectOpen"

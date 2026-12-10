@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guard Control Tower — AG-6 IA Interactive Prototype (v2: 3-Axis)</title>
+  <style>
+    /* Mirrors web/src/styles/tokens.css */
+    :root {
+      --canvas: #020617;
+      --surface: #0f172a;
+      --surface-elevated: #1e293b;
+      --surface-hover: #1e293b;
+      --surface-active: #334155;
+      --backdrop: rgba(2, 6, 23, 0.75);
+
+      --border-subtle: #1e293b;
+      --border-strong: #334155;
+
+      --fg-primary: #f1f5f9;
+      --fg-secondary: #94a3b8;
+      --fg-muted: #64748b;
+
+      --action-primary: #0284c7;
+      --action-primary-hover: #0ea5e9;
+      --action-approve: #059669;
+      --action-approve-hover: #10b981;
+      --action-danger: #e11d48;
+      --action-danger-hover: #f43f5e;
+
+      --status-wait: #fcd34d;
+      --status-wait-bg: rgba(245, 158, 11, 0.15);
+      --status-wait-border: rgba(245, 158, 11, 0.35);
+
+      --status-blocked: #fda4af;
+      --status-blocked-bg: rgba(244, 63, 94, 0.15);
+      --status-blocked-border: rgba(244, 63, 94, 0.35);
+
+      --status-active: #6ee7b7;
+      --status-active-bg: rgba(16, 185, 129, 0.15);
+      --status-active-border: rgba(16, 185, 129, 0.35);
+
+      --status-info: #7dd3fc;
+      --status-info-bg: rgba(14, 165, 233, 0.15);
+      --status-info-border: rgba(14, 165, 233, 0.35);
+
+      --status-idle: #94a3b8;
+      --status-idle-bg: rgba(100, 116, 139, 0.2);
+      --status-idle-border: rgba(100, 116, 139, 0.35);
+
+      --font-sans: "Inter", "Pretendard", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sidebar-w: 248px;
+      --topbar-h: 50px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--canvas);
+      color: var(--fg-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      cursor: pointer;
+    }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+    .muted { color: var(--fg-muted); }
+    .secondary { color: var(--fg-secondary); }
+
+    /* Layout Shell */
+    .app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    .proto-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: #0c1a33; border-bottom: 1px solid #1d4ed8;
+      padding: 6px 16px; font-size: 12px; color: #bfdbfe;
+    }
+    .proto-banner-controls { display: flex; align-items: center; gap: 10px; }
+    .proto-toggle {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 8px; border-radius: 6px; border: 1px solid #2563eb;
+      background: rgba(37, 99, 235, 0.18); color: #dbeafe; font-size: 12px;
+    }
+    .proto-toggle:hover { background: rgba(37, 99, 235, 0.32); }
+    .proto-toggle.active { background: #2563eb; color: #fff; }
+
+    .topbar {
+      height: var(--topbar-h); flex-shrink: 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
+    }
+    .topbar-left, .topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; white-space: nowrap; }
+    .brand-icon { color: var(--status-info); font-size: 17px; }
+    .ws-pill {
+      padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border-subtle);
+      background: var(--canvas); color: var(--fg-secondary);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px;
+    }
+
+    .body-shell { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+    .sidebar {
+      width: var(--sidebar-w); flex-shrink: 0; overflow-y: auto;
+      background: var(--surface); border-right: 1px solid var(--border-subtle);
+      padding: 14px 12px; display: flex; flex-direction: column; gap: 20px;
+    }
+    .main { flex: 1; min-width: 0; overflow-y: auto; background: var(--canvas); }
+
+    /* Badges & Buttons */
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 9px; border-radius: 9999px; font-size: 12px; font-weight: 500;
+      border: 1px solid var(--border-subtle); white-space: nowrap;
+    }
+    .badge.info { color: var(--status-info); background: var(--status-info-bg); border-color: var(--status-info-border); }
+    .badge.wait { color: var(--status-wait); background: var(--status-wait-bg); border-color: var(--status-wait-border); }
+    .badge.blocked { color: var(--status-blocked); background: var(--status-blocked-bg); border-color: var(--status-blocked-border); }
+    .badge.active { color: var(--status-active); background: var(--status-active-bg); border-color: var(--status-active-border); }
+    .badge.idle { color: var(--status-idle); background: var(--status-idle-bg); border-color: var(--status-idle-border); }
+    .badge.clickable { transition: transform 0.08s ease, filter 0.12s ease; }
+    .badge.clickable:hover { filter: brightness(1.18); transform: translateY(-1px); }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 6px 12px; border-radius: 6px; font-size: 13px; font-weight: 500;
+      border: 1px solid transparent; transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .btn-primary { background: var(--action-primary); color: #fff; }
+    .btn-primary:hover { background: var(--action-primary-hover); }
+    .btn-approve { background: var(--action-approve); color: #fff; }
+    .btn-approve:hover { background: var(--action-approve-hover); }
+    .btn-danger { background: rgba(225, 29, 72, 0.16); color: var(--status-blocked); border-color: var(--status-blocked-border); }
+    .btn-danger:hover { background: rgba(225, 29, 72, 0.28); }
+    .btn-ghost { color: var(--fg-secondary); border-color: var(--border-subtle); background: transparent; }
+    .btn-ghost:hover { background: var(--surface-hover); color: var(--fg-primary); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Sidebar Sections */
+    .side-section { display: flex; flex-direction: column; gap: 3px; }
+    .side-heading {
+      padding: 0 8px 4px; font-size: 11px; font-weight: 600;
+      letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-muted);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .nav-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; padding: 7px 10px; border-radius: 6px; text-align: left;
+      color: var(--fg-secondary); transition: background 0.1s ease, color 0.1s ease;
+    }
+    .nav-item:hover { background: var(--surface-hover); color: var(--fg-primary); }
+    .nav-item.active { background: var(--surface-active); color: var(--fg-primary); font-weight: 500; }
+    .nav-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .nav-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dot { width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0; }
+    .dot.active { background: var(--status-active); box-shadow: 0 0 0 3px rgba(110, 231, 183, 0.2); animation: pulse 1.6s infinite; }
+    .dot.blocked { background: var(--status-blocked); }
+    .dot.idle { background: var(--status-idle); }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .side-empty {
+      padding: 8px 10px; border-radius: 6px; border: 1px dashed var(--border-strong);
+      color: var(--fg-muted); font-size: 12px; line-height: 1.45;
+    }
+
+    /* Main Pane Headers & Toolbars */
+    .pane-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 18px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
+    }
+    .pane-title { font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .filter-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 18px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
+    }
+    .chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .chip {
+      padding: 4px 10px; border-radius: 9999px; font-size: 12px; font-family: var(--font-mono);
+      border: 1px solid var(--border-subtle); color: var(--fg-secondary); background: var(--canvas);
+      transition: all 0.1s ease;
+    }
+    .chip:hover { border-color: var(--border-strong); color: var(--fg-primary); }
+    .chip.active {
+      background: var(--status-info-bg); border-color: var(--status-info-border);
+      color: var(--status-info); font-weight: 600;
+    }
+
+    /* Thread List */
+    .thread-list { display: flex; flex-direction: column; }
+    .thread-row {
+      display: flex; align-items: center; gap: 12px; width: 100%;
+      padding: 11px 18px; border-bottom: 1px solid var(--border-subtle);
+      text-align: left; transition: background 0.1s ease;
+    }
+    .thread-row:hover { background: var(--surface-hover); }
+    .thread-subject { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+    .thread-route { display: flex; align-items: center; gap: 5px; color: var(--fg-secondary); white-space: nowrap; }
+
+    /* Session List */
+    .session-grid {
+      padding: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px;
+    }
+    .session-card {
+      text-align: left; padding: 15px; border-radius: 8px;
+      background: var(--surface); border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 10px;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .session-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+    .session-card.is-blocked { border-color: var(--status-blocked-border); }
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; color: var(--fg-secondary); }
+    .card-task {
+      padding: 7px 10px; border-radius: 6px; background: var(--canvas);
+      border: 1px solid var(--border-subtle); font-size: 12px; color: var(--fg-secondary);
+    }
+
+    /* Detail & Policy Panes */
+    .detail-body { padding: 18px; display: flex; flex-direction: column; gap: 16px; max-width: 1040px; }
+    .detail-head {
+      padding-bottom: 14px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .tabs { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+    .tab {
+      padding: 6px 12px; border-radius: 6px; font-size: 13px; font-weight: 500;
+      color: var(--fg-secondary);
+    }
+    .tab:hover { background: var(--surface-hover); color: var(--fg-primary); }
+    .tab.active { background: var(--surface-active); color: var(--fg-primary); }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border-subtle);
+      border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .card.highlight {
+      border-color: var(--status-wait);
+      box-shadow: 0 0 0 2px rgba(252, 211, 77, 0.25);
+    }
+    .card-header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .msg-body {
+      background: var(--canvas); border: 1px solid var(--border-subtle);
+      border-radius: 6px; padding: 10px 12px; color: var(--fg-secondary); white-space: pre-wrap;
+    }
+    .link-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 6px; border: 1px solid var(--status-info-border);
+      background: var(--status-info-bg); color: var(--status-info);
+      font-family: var(--font-mono); font-size: 12px;
+    }
+    .link-pill:hover { filter: brightness(1.18); }
+    .rule-link {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 1px 7px; border-radius: 5px; border: 1px solid var(--border-strong);
+      background: var(--canvas); color: var(--status-wait);
+      font-family: var(--font-mono); font-size: 12px;
+    }
+    .rule-link:hover { border-color: var(--status-wait-border); background: var(--status-wait-bg); }
+
+    .pattern-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pattern-pill {
+      padding: 2px 8px; border-radius: 5px; background: var(--canvas);
+      border: 1px solid var(--border-subtle); color: var(--fg-secondary);
+      font-family: var(--font-mono); font-size: 12px;
+    }
+
+    .empty-box {
+      margin: 28px auto; max-width: 520px; padding: 28px 24px; text-align: center;
+      background: var(--surface); border: 1px dashed var(--border-strong); border-radius: 8px;
+      display: flex; flex-direction: column; gap: 10px; align-items: center;
+    }
+    .code-block {
+      width: 100%; text-align: left; padding: 10px 12px; border-radius: 6px;
+      background: var(--canvas); border: 1px solid var(--border-subtle);
+      color: var(--status-info); font-family: var(--font-mono); font-size: 12px;
+      overflow-x: auto;
+    }
+
+    /* Drawers */
+    .overlay {
+      position: fixed; inset: 0; background: var(--backdrop);
+      display: flex; justify-content: flex-end; z-index: 50;
+    }
+    .drawer {
+      width: min(520px, 92vw); height: 100%; background: var(--surface);
+      border-left: 1px solid var(--border-strong); display: flex; flex-direction: column;
+    }
+    .drawer-head {
+      padding: 14px 16px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .drawer-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; z-index: 60;
+      padding: 10px 14px; border-radius: 8px;
+      background: var(--surface-elevated); border: 1px solid var(--status-active-border);
+      color: var(--fg-primary); font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- Prototype Control Banner -->
+  <div class="proto-banner">
+    <span><strong>AG-6 IA 프로토타입 (v2 · 3-Axis)</strong> — Compose 제거 · 핸드오프 / 활성 세션(로그 전용) / 가드레일 정책(설정) 분리 · DENY 이벤트 [rule_name] 한정 정책 점프</span>
+    <div class="proto-banner-controls">
+      <button type="button" class="proto-toggle" id="toggleZeroSessions">활성 세션 0개 시뮬레이션: OFF</button>
+    </div>
+  </div>
+
+  <!-- Topbar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-icon">🛡</span>
+        <span>Guard Control Tower</span>
+      </div>
+      <span class="ws-pill mono">/home/yundream/mytask/kms/guard</span>
+    </div>
+    <div class="topbar-right">
+      <span class="badge active mono">connected</span>
+      <button type="button" class="badge wait clickable mono" id="topPendingBtn" title="승인 대기 목록으로 바로 이동">승인 대기: 0</button>
+      <button type="button" class="badge blocked clickable mono" id="topDenyBtn" title="DENY 발생 세션 확인을 위해 활성 세션으로 이동">DENY 세션: 0</button>
+      <button type="button" class="btn btn-ghost" id="openLogBtn">로그 <span class="mono" id="logCountBadge">3</span></button>
+    </div>
+  </header>
+
+  <!-- Shell Body -->
+  <div class="body-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main" id="main"></main>
+  </div>
+</div>
+
+<div id="overlayRoot"></div>
+<div id="toastRoot"></div>
+
+<script>
+  const MODES = ['plan', 'dev', 'test', 'review'];
+
+  const workspacePolicies = {
+    source: 'guard-policy.yaml',
+    modes: {
+      plan: [
+        { name: 'plan-contract-only', type: 'write (allow)', patterns: ['doc/**', '**/contract/**', '**/model.go', '**/contract.go'], message: 'PLAN 모드에서는 설계 문서와 계약 파일만 수정 가능합니다.' },
+        { name: 'plan-deny-prod', type: 'write (deny)', patterns: ['internal/**', 'web/src/**'], exclude: ['**/contract/**', '**/model.go'], message: 'PLAN 모드에서는 프로덕션 구현 코드 수정이 차단됩니다.' }
+      ],
+      dev: [
+        { name: 'dev-deny-tests', type: 'read/write (deny)', patterns: ['**/*_test.go', '**/*.test.ts', '**/*.spec.ts'], message: 'DEV 모드에서는 테스트 파일 접근 및 수정이 차단됩니다.' },
+        { name: 'dev-deny-contracts', type: 'write (deny)', patterns: ['**/contract/**', '**/model.go', '**/contract.go'], message: '계약 파일 수정은 PLAN 모드에 핸드오프로 요청해야 합니다.' },
+        { name: 'dev-deny-test-cmd', type: 'command (deny)', patterns: ['go test*', 'make test*', 'vitest*'], message: 'DEV 모드에서는 테스트 실행 명령이 차단됩니다.' }
+      ],
+      test: [
+        { name: 'test-prod-readonly', type: 'write (deny)', patterns: ['web/src/**', 'internal/**', 'cmd/**'], exclude: ['**/*_test.go', '**/*.test.ts'], message: 'TEST 모드에서는 프로덕션 소스 파일을 수정할 수 없습니다.' },
+        { name: 'test-exec-allow', type: 'command (allow)', patterns: ['go test*', 'make test*', 'npm test*'], message: 'TEST 모드에서는 테스트 실행 명령이 허용됩니다.' }
+      ],
+      review: [
+        { name: 'review-readonly', type: 'write (deny)', patterns: ['**/*'], exclude: ['doc/review/**'], message: 'REVIEW 모드에서는 doc/review/** 외 모든 파일 수정이 차단됩니다.' },
+        { name: 'review-no-mutate-cmd', type: 'command (deny)', patterns: ['git commit*', 'git push*', 'rm *'], message: 'REVIEW 모드에서는 저장소 변경 명령이 차단됩니다.' }
+      ]
+    }
+  };
+
+  const initialThreads = [
+    {
+      root_id: 'ho-20261210-01',
+      subject: '[AG-6] Guard Web IA 재설계 — 3-Axis 프론트엔드 및 정책 뷰어 개편',
+      thread_status: 'open',
+      has_pending_approval: true,
+      latest_from: { mode: 'plan', session_id: 'plan-9f8e7d6c' },
+      latest_to: { mode: 'dev' },
+      sender_violations: { 'dev-a1b2c3d4': 0 },
+      board_markdown: '# Shared Board — ho-20261210-01\n\n- [x] 3-Axis IA 설계안 확정\n- [ ] SidebarPane 개편 (Compose·라벨 제거, 3축 구성)\n- [ ] SessionListPane & PolicyCatalogPane 신규 구현\n- [ ] GET /api/policies 엔드포인트 추가',
+      git_diff_stat: ' web/src/App.vue                               | 52 +++--\n web/src/components/layout/SidebarPane.vue      | 68 ++---\n web/src/components/policy/PolicyCatalogPane.vue | 92 ++++++++\n 3 files changed, 152 insertions(+), 60 deletions(-)',
+      messages: [
+        {
+          id: 'msg-102',
+          type: 'task',
+          status: 'pending_approval',
+          from: { mode: 'plan', session_id: 'plan-9f8e7d6c' },
+          to: { mode: 'dev' },
+          summary: 'Phase 1: 3-Axis IA 프론트엔드 개편 및 GET /api/policies 구현 요청',
+          references: ['doc/task/20_ag6_web_ia_redesign_plan.md', 'web/src/contract/components.ts'],
+          targets: ['web/src/components/layout/SidebarPane.vue', 'web/src/components/session/SessionDetailPane.vue'],
+          payload: '사이드바에서 Compose와 라벨을 제거하고 핸드오프 / 활성 세션 / 가드레일 정책 3축으로 재편합니다.\n승인 후 DEV 세션에 즉시 전달됩니다.',
+          created_at: '2026-12-10 21:05'
+        },
+        {
+          id: 'msg-101',
+          type: 'review',
+          status: 'sent',
+          from: { mode: 'operator' },
+          to: { mode: 'plan' },
+          summary: 'AG-6 IA 초안 작성 및 프로토타입 검증 요청',
+          references: ['doc/okf/architecture.md'],
+          targets: ['doc/task/20_ag6_web_ia_redesign_plan.md'],
+          payload: '시니어 개발자 관점에서 예측 가능한 HOTL 대시보드 IA를 수립해 주세요.',
+          created_at: '2026-12-10 20:58'
+        }
+      ]
+    },
+    {
+      root_id: 'ho-20261210-02',
+      subject: '[AG-5] SessionStrip 작업 로그 진입 및 이벤트 필터 개선',
+      thread_status: 'open',
+      has_pending_approval: false,
+      latest_from: { mode: 'dev', session_id: 'dev-a1b2c3d4' },
+      latest_to: { mode: 'test' },
+      sender_violations: { 'test-e5f60718': 2 },
+      board_markdown: '# Shared Board — ho-20261210-02\n\n- [x] 세션 상세 이벤트 필터 구현\n- [ ] E2E 테스트 검증 (TEST 세션 정책 위반 2건 확인 필요)',
+      git_diff_stat: ' web/src/components/session/SessionDetailPane.vue | 34 +++-\n 1 file changed, 28 insertions(+), 6 deletions(-)',
+      messages: [
+        {
+          id: 'msg-201',
+          type: 'verify',
+          status: 'sent',
+          from: { mode: 'dev', session_id: 'dev-a1b2c3d4' },
+          to: { mode: 'test' },
+          summary: 'SessionDetailPane DENY 필터 및 클릭 진입 검증 요청',
+          references: ['web/src/components/session/SessionDetailPane.vue'],
+          targets: ['test/e2e/web_session_test.go'],
+          payload: '구현 완료했습니다. TEST 모드에서 회귀 테스트를 수행해 주세요.',
+          created_at: '2026-12-10 20:42'
+        }
+      ]
+    },
+    {
+      root_id: 'ho-20261209-09',
+      subject: '[AG-3] 프론트엔드 Toast 및 이벤트 로그 드로어 도입',
+      thread_status: 'closed',
+      has_pending_approval: false,
+      latest_from: { mode: 'review' },
+      latest_to: { mode: 'dev' },
+      sender_violations: {},
+      board_markdown: '# Shared Board — ho-20261209-09\n\n- [x] REVIEW 통과 및 스레드 종료 완료',
+      git_diff_stat: ' 6 files changed, 312 insertions(+), 14 deletions(-)',
+      messages: [
+        {
+          id: 'msg-090',
+          type: 'review',
+          status: 'sent',
+          from: { mode: 'review' },
+          to: { mode: 'dev' },
+          summary: 'AG-3 최종 리뷰 통과 (make review-web PASS)',
+          references: ['doc/task/18_ag3_frontend_toast_log_system_plan.md'],
+          targets: [],
+          payload: '디자인 토큰 계약 및 단위 테스트 모두 통과했습니다.',
+          created_at: '2026-12-09 23:10'
+        }
+      ]
+    }
+  ];
+
+  const initialSessions = [
+    {
+      id: 'dev-a1b2c3d4',
+      mode: 'dev',
+      state: 'ACTIVE',
+      working: true,
+      current_tool: 'edit_file',
+      elapsed: '14s',
+      pid: 41822,
+      workspace: '/home/yundream/mytask/kms/guard',
+      active_handoff_id: 'ho-20261210-02',
+      active_task_summary: '[AG-5] SessionDetailPane 이벤트 필터 정리',
+      allowed_write_paths: ['web/src/components/session/**'],
+      violation_count: 0,
+      events: [
+        { timestamp: '21:14:02', decision: 'ALLOW', tool: 'edit_file', target: 'web/src/components/session/SessionDetailPane.vue', rule_name: 'dev-deny-contracts' },
+        { timestamp: '21:13:48', decision: 'ALLOW', tool: 'read_file', target: 'web/src/contract/components.ts', rule_name: 'dev-deny-tests' }
+      ]
+    },
+    {
+      id: 'test-e5f60718',
+      mode: 'test',
+      state: 'BLOCKED',
+      working: false,
+      current_tool: '',
+      elapsed: '3m 12s 전',
+      pid: 41905,
+      workspace: '/home/yundream/mytask/kms/guard',
+      active_handoff_id: 'ho-20261210-02',
+      active_task_summary: 'SessionDetailPane E2E 검증 수행 중 정책 위반 발생',
+      allowed_write_paths: ['test/e2e/**'],
+      violation_count: 2,
+      events: [
+        { timestamp: '21:11:10', decision: 'DENY', tool: 'edit_file', target: 'web/src/App.vue', rule_name: 'test-prod-readonly', reason: 'TEST 모드에서는 프로덕션 소스 파일을 수정할 수 없습니다.' },
+        { timestamp: '21:10:55', decision: 'DENY', tool: 'edit_file', target: 'web/src/stores/useThreadStore.ts', rule_name: 'test-prod-readonly', reason: 'TEST 모드에서는 프로덕션 소스 파일을 수정할 수 없습니다.' },
+        { timestamp: '21:10:20', decision: 'ALLOW', tool: 'run_command', target: 'make test-frontend', rule_name: 'test-exec-allow' }
+      ]
+    },
+    {
+      id: 'plan-9f8e7d6c',
+      mode: 'plan',
+      state: 'IDLE',
+      working: false,
+      current_tool: '',
+      elapsed: '9m 전',
+      pid: 41701,
+      workspace: '/home/yundream/mytask/kms/guard',
+      active_handoff_id: 'ho-20261210-01',
+      active_task_summary: 'AG-6 IA 설계 문서 작성 완료 후 대기',
+      allowed_write_paths: ['doc/task/**', 'web/src/contract/**'],
+      violation_count: 0,
+      events: [
+        { timestamp: '21:05:11', decision: 'ALLOW', tool: 'write_file', target: 'doc/task/20_ag6_web_ia_redesign_plan.md', rule_name: 'plan-contract-only' }
+      ]
+    }
+  ];
+
+  const state = {
+    view: 'thread_list', // 'thread_list' | 'thread_detail' | 'session_list' | 'session_detail' | 'policy_catalog'
+    boxFilter: 'open',   // 'pending_approval' | 'open' | 'closed'
+    modeFilter: '',      // '' | 'plan' | 'dev' | 'test' | 'review'
+    selectedRootId: null,
+    selectedSessionId: null,
+    detailTab: 'messages',
+    sessionEventFilter: 'ALL',
+    policyMode: 'dev',
+    highlightRuleName: null,
+    simulateZeroSessions: false,
+    threads: JSON.parse(JSON.stringify(initialThreads)),
+    sessions: JSON.parse(JSON.stringify(initialSessions)),
+    logs: [
+      { level: 'info', title: 'SSE 스트림 연결됨', detail: '/api/events snapshot 수신', time: '21:15:01' },
+      { level: 'warning', title: '승인 대기 핸드오프 1건', detail: 'ho-20261210-01 (PLAN → DEV)', time: '21:05:12' },
+      { level: 'error', title: '세션 DENY 감지 (2건)', detail: 'test-e5f60718: web/src/App.vue 수정 거부', time: '21:11:10' }
+    ],
+    drawer: null, // null | { type: 'file', path } | { type: 'log' }
+    toastTimer: null
+  };
+
+  function activeSessions() {
+    return state.simulateZeroSessions ? [] : state.sessions;
+  }
+
+  function showToast(text) {
+    const root = document.getElementById('toastRoot');
+    root.innerHTML = `<div class="toast">${text}</div>`;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { root.innerHTML = ''; }, 2600);
+  }
+
+  function addLog(level, title, detail) {
+    const now = new Date();
+    const t = now.toTimeString().slice(0, 8);
+    state.logs.unshift({ level, title, detail, time: t });
+  }
+
+  function filteredThreads() {
+    return state.threads.filter((th) => {
+      if (state.boxFilter === 'pending_approval' && !th.has_pending_approval) return false;
+      if (state.boxFilter === 'open' && th.thread_status !== 'open') return false;
+      if (state.boxFilter === 'closed' && th.thread_status !== 'closed') return false;
+      if (state.modeFilter) {
+        const m = state.modeFilter.toLowerCase();
+        const hit = th.messages.some(
+          (msg) => (msg.to.mode || '').toLowerCase() === m || (msg.from.mode || '').toLowerCase() === m
+        );
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }
+
+  function boxLabel(box) {
+    if (box === 'pending_approval') return '승인 대기';
+    if (box === 'closed') return '종료됨';
+    return '진행 중';
+  }
+
+  function renderTopbar() {
+    const pendingCount = state.threads.filter((t) => t.has_pending_approval).length;
+    const denySessionCount = activeSessions().filter((s) => s.violation_count > 0).length;
+
+    const pBtn = document.getElementById('topPendingBtn');
+    pBtn.textContent = `승인 대기: ${pendingCount}`;
+    pBtn.className = `badge clickable mono ${pendingCount > 0 ? 'wait' : 'idle'}`;
+
+    const dBtn = document.getElementById('topDenyBtn');
+    dBtn.textContent = `DENY 세션: ${denySessionCount}`;
+    dBtn.className = `badge clickable mono ${denySessionCount > 0 ? 'blocked' : 'idle'}`;
+
+    document.getElementById('logCountBadge').textContent = state.logs.length;
+
+    const zeroBtn = document.getElementById('toggleZeroSessions');
+    zeroBtn.textContent = `활성 세션 0개 시뮬레이션: ${state.simulateZeroSessions ? 'ON' : 'OFF'}`;
+    zeroBtn.classList.toggle('active', state.simulateZeroSessions);
+  }
+
+  function renderSidebar() {
+    const pendingCount = state.threads.filter((t) => t.has_pending_approval).length;
+    const openCount = state.threads.filter((t) => t.thread_status === 'open').length;
+    const closedCount = state.threads.filter((t) => t.thread_status === 'closed').length;
+    const sessions = activeSessions();
+
+    const isBoxActive = (box) =>
+      (state.view === 'thread_list' || state.view === 'thread_detail') && state.boxFilter === box;
+
+    const sessionItemsHtml = sessions.length === 0
+      ? `<div class="side-empty">실행 중인 세션이 없습니다.<br/><span class="mono">guard run --mode dev</span></div>`
+      : sessions.map((s) => {
+          const hasDeny = s.violation_count > 0;
+          const dotCls = hasDeny ? 'blocked' : s.working ? 'active' : 'idle';
+          const isActive = state.view === 'session_detail' && state.selectedSessionId === s.id;
+          const rightBadge = hasDeny
+            ? `<span class="mono" style="color:var(--status-blocked);font-weight:600;">DENY ${s.violation_count}</span>`
+            : s.working
+              ? `<span class="mono" style="color:var(--status-active);">WORKING</span>`
+              : `<span class="mono muted">IDLE</span>`;
+          return `
+            <button type="button" class="nav-item ${isActive ? 'active' : ''}" data-action="open-session" data-id="${s.id}">
+              <span class="nav-left">
+                <span class="dot ${dotCls}"></span>
+                <span class="nav-label mono">${s.mode.toUpperCase()} · ${s.id.slice(-8)}</span>
+              </span>
+              ${rightBadge}
+            </button>
+          `;
+        }).join('');
+
+    const totalRules = Object.values(workspacePolicies.modes).reduce((sum, arr) => sum + arr.length, 0);
+
+    document.getElementById('sidebar').innerHTML = `
+      <section class="side-section">
+        <div class="side-heading"><span>핸드오프 (Handoffs)</span></div>
+        <button type="button" class="nav-item ${isBoxActive('pending_approval') ? 'active' : ''}" data-action="select-box" data-box="pending_approval">
+          <span class="nav-left"><span>⏳</span><span class="nav-label">승인 대기</span></span>
+          <span class="mono" style="color:${pendingCount > 0 ? 'var(--status-wait)' : 'var(--fg-muted)'}">${pendingCount}</span>
+        </button>
+        <button type="button" class="nav-item ${isBoxActive('open') ? 'active' : ''}" data-action="select-box" data-box="open">
+          <span class="nav-left"><span>📥</span><span class="nav-label">진행 중</span></span>
+          <span class="mono secondary">${openCount}</span>
+        </button>
+        <button type="button" class="nav-item ${isBoxActive('closed') ? 'active' : ''}" data-action="select-box" data-box="closed">
+          <span class="nav-left"><span>📦</span><span class="nav-label">종료됨</span></span>
+          <span class="mono muted">${closedCount}</span>
+        </button>
+      </section>
+
+      <section class="side-section">
+        <div class="side-heading"><span>활성 세션 (Sessions)</span></div>
+        <button type="button" class="nav-item ${state.view === 'session_list' ? 'active' : ''}" data-action="open-session-list">
+          <span class="nav-left"><span>🖥</span><span class="nav-label">전체 세션</span></span>
+          <span class="mono secondary">${sessions.length}</span>
+        </button>
+        ${sessionItemsHtml}
+      </section>
+
+      <section class="side-section">
+        <div class="side-heading"><span>설정 (Config)</span></div>
+        <button type="button" class="nav-item ${state.view === 'policy_catalog' ? 'active' : ''}" data-action="open-policy" data-mode="${state.policyMode}" data-rule="">
+          <span class="nav-left"><span>🛡</span><span class="nav-label">가드레일 정책</span></span>
+          <span class="mono muted">${totalRules}</span>
+        </button>
+      </section>
+    `;
+  }
+
+  function renderThreadList() {
+    const list = filteredThreads();
+    const chips = ['', ...MODES].map((m) => {
+      const label = m === '' ? '전체' : m.toUpperCase();
+      return `<button type="button" class="chip ${state.modeFilter === m ? 'active' : ''}" data-action="select-mode-filter" data-mode="${m}">${label}</button>`;
+    }).join('');
+
+    const rowsHtml = list.length === 0
+      ? `<div class="empty-box">
+          <strong>표시할 스레드가 없습니다</strong>
+          <p class="secondary">현재 필터(${boxLabel(state.boxFilter)}${state.modeFilter ? ' · ' + state.modeFilter.toUpperCase() : ''})에 해당하는 스레드가 없습니다.</p>
+          ${state.modeFilter ? `<button type="button" class="btn btn-ghost" data-action="select-mode-filter" data-mode="">모드 필터 해제</button>` : ''}
+        </div>`
+      : `<div class="thread-list">${list.map((th) => {
+          const badge = th.has_pending_approval
+            ? `<span class="badge wait">승인 대기</span>`
+            : th.thread_status === 'closed'
+              ? `<span class="badge idle">종료됨</span>`
+              : `<span class="badge info">진행 중</span>`;
+          return `
+            <button type="button" class="thread-row" data-action="open-thread" data-id="${th.root_id}">
+              ${badge}
+              <span class="thread-subject">${th.subject}</span>
+              <span class="thread-route mono">${(th.latest_from.mode || '?').toUpperCase()} → ${(th.latest_to.mode || '?').toUpperCase()}</span>
+              <span class="mono muted">💬 ${th.messages.length}</span>
+              <span class="mono muted">${th.root_id}</span>
+            </button>
+          `;
+        }).join('')}</div>`;
+
+    document.getElementById('main').innerHTML = `
+      <div class="pane-header">
+        <div class="pane-title">
+          <span>${boxLabel(state.boxFilter)}</span>
+          ${state.modeFilter ? `<span class="badge info mono">${state.modeFilter.toUpperCase()}</span>` : ''}
+        </div>
+        <span class="mono muted">${list.length}건</span>
+      </div>
+      <div class="filter-bar">
+        <div class="chip-group">
+          <span class="muted" style="font-size:12px;margin-right:4px;">모드 필터:</span>
+          ${chips}
+        </div>
+        <span class="muted" style="font-size:12px;">※ 발행은 CLI에서, 승인·검수는 여기서 수행</span>
+      </div>
+      ${rowsHtml}
+    `;
+  }
+
+  function renderThreadDetail() {
+    const th = state.threads.find((t) => t.root_id === state.selectedRootId);
+    if (!th) { state.view = 'thread_list'; render(); return; }
+
+    const violationsHtml = Object.entries(th.sender_violations)
+      .filter(([, cnt]) => cnt > 0)
+      .map(([sid, cnt]) => `
+        <button type="button" class="badge blocked clickable mono" data-action="open-session" data-id="${sid}" title="클릭하여 세션 상세에서 DENY 원인 확인">
+          Session ${sid.slice(-8)} DENY: ${cnt} ↗
+        </button>
+      `).join('');
+
+    let tabContent = '';
+    if (state.detailTab === 'messages') {
+      tabContent = th.messages.map((msg) => {
+        const statusBadge = msg.status === 'pending_approval'
+          ? `<span class="badge wait">승인 대기</span>`
+          : msg.status === 'rejected'
+            ? `<span class="badge blocked">반려됨</span>`
+            : `<span class="badge active">전달 완료</span>`;
+        const refs = (msg.references || []).map((r) =>
+          `<button type="button" class="link-pill" data-action="open-file" data-path="${r}">📄 ${r}</button>`
+        ).join(' ');
+        const actions = msg.status === 'pending_approval'
+          ? `<div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-approve" data-action="approve-msg" data-root="${th.root_id}" data-msg="${msg.id}">✓ 승인 및 전달</button>
+              <button type="button" class="btn btn-danger" data-action="reject-msg" data-root="${th.root_id}" data-msg="${msg.id}">✕ 반려</button>
+            </div>`
+          : '';
+        return `
+          <article class="card">
+            <div class="card-header-row">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                ${statusBadge}
+                <span class="badge info mono">${msg.type.toUpperCase()}</span>
+                <span class="mono">${(msg.from.mode || '?').toUpperCase()} → ${(msg.to.mode || '?').toUpperCase()}</span>
+              </div>
+              <span class="mono muted">${msg.created_at}</span>
+            </div>
+            <strong>${msg.summary}</strong>
+            <div class="msg-body">${msg.payload}</div>
+            ${refs ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;"><span class="muted" style="font-size:12px;">참조:</span>${refs}</div>` : ''}
+            ${actions}
+          </article>
+        `;
+      }).join('');
+    } else if (state.detailTab === 'board') {
+      tabContent = `<div class="card"><pre class="code-block" style="color:var(--fg-primary);">${th.board_markdown}</pre></div>`;
+    } else {
+      tabContent = `<div class="card"><pre class="code-block" style="color:var(--status-active);">${th.git_diff_stat}</pre></div>`;
+    }
+
+    document.getElementById('main').innerHTML = `
+      <div class="pane-header">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button type="button" class="btn btn-ghost" data-action="back-thread-list">← ${boxLabel(state.boxFilter)}</button>
+          <span class="badge ${th.thread_status === 'closed' ? 'idle' : 'info'}">${th.thread_status === 'closed' ? '종료됨' : '진행 중'}</span>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn ${th.thread_status === 'closed' ? 'btn-ghost' : 'btn-primary'}" data-action="toggle-close-thread" data-id="${th.root_id}">
+            ${th.thread_status === 'closed' ? '다시 열기' : '종료'}
+          </button>
+        </div>
+      </div>
+      <div class="detail-body">
+        <div class="detail-head">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <h2 style="font-size:18px;font-weight:600;">${th.subject}</h2>
+            <span class="mono muted">${th.root_id}</span>
+          </div>
+          ${violationsHtml ? `<div style="display:flex;gap:8px;flex-wrap:wrap;">${violationsHtml}</div>` : ''}
+          <nav class="tabs">
+            <button type="button" class="tab ${state.detailTab === 'messages' ? 'active' : ''}" data-action="select-tab" data-tab="messages">메시지 타래 (${th.messages.length})</button>
+            <button type="button" class="tab ${state.detailTab === 'board' ? 'active' : ''}" data-action="select-tab" data-tab="board">공유 보드</button>
+            <button type="button" class="tab ${state.detailTab === 'diff' ? 'active' : ''}" data-action="select-tab" data-tab="diff">Git Diff</button>
+          </nav>
+        </div>
+        ${tabContent}
+      </div>
+    `;
+  }
+
+  function renderSessionList() {
+    const sessions = activeSessions();
+    const bodyHtml = sessions.length === 0
+      ? `<div class="empty-box">
+          <strong>실행 중인 활성 세션이 없습니다</strong>
+          <p class="secondary">터미널에서 Guard 런처로 에이전트를 시작하면 이 화면과 좌측 사이드바에 실시간으로 표시됩니다.<br/>세션이 없어도 좌측 <strong>설정 &gt; 가드레일 정책</strong>에서 모드별 규칙을 확인할 수 있습니다.</p>
+          <pre class="code-block">guard run --mode dev -- agy</pre>
+        </div>`
+      : `<div class="session-grid">${sessions.map((s) => {
+          const hasDeny = s.violation_count > 0;
+          const dotCls = hasDeny ? 'blocked' : s.working ? 'active' : 'idle';
+          return `
+            <button type="button" class="session-card ${hasDeny ? 'is-blocked' : ''}" data-action="open-session" data-id="${s.id}">
+              <div class="card-top">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="dot ${dotCls}"></span>
+                  <strong class="mono" style="font-size:14px;">${s.mode.toUpperCase()} · ${s.id}</strong>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  ${hasDeny ? `<span class="badge blocked mono">DENY ${s.violation_count}</span>` : ''}
+                  <span class="badge ${s.working ? 'active' : 'idle'} mono">${s.working ? 'WORKING' : 'IDLE'}</span>
+                </div>
+              </div>
+              <div class="card-meta mono">
+                <span>PID: ${s.pid}</span>
+                <span>DENY: <strong style="color:${hasDeny ? 'var(--status-blocked)' : 'inherit'}">${s.violation_count}</strong></span>
+                <span>${s.working ? `${s.current_tool} · ${s.elapsed}` : `last ${s.elapsed}`}</span>
+              </div>
+              <div class="card-task">${s.active_task_summary}</div>
+            </button>
+          `;
+        }).join('')}</div>`;
+
+    document.getElementById('main').innerHTML = `
+      <div class="pane-header">
+        <div class="pane-title"><span>전체 활성 세션</span></div>
+        <span class="mono muted">${sessions.length}개 실행 중</span>
+      </div>
+      ${bodyHtml}
+    `;
+  }
+
+  function renderSessionDetail() {
+    const s = activeSessions().find((x) => x.id === state.selectedSessionId);
+    if (!s) {
+      document.getElementById('main').innerHTML = `
+        <div class="pane-header">
+          <button type="button" class="btn btn-ghost" data-action="open-session-list">← 전체 세션</button>
+        </div>
+        <div class="empty-box">
+          <strong>세션을 찾을 수 없습니다</strong>
+          <p class="secondary">조회 중인 세션이 종료되었거나 활성 세션이 없습니다.</p>
+        </div>`;
+      return;
+    }
+
+    const hasDeny = s.violation_count > 0;
+    const events = state.sessionEventFilter === 'DENY'
+      ? s.events.filter((e) => e.decision === 'DENY')
+      : s.events;
+
+    const eventsHtml = events.length === 0
+      ? `<div class="card muted">표시할 이벤트가 없습니다.</div>`
+      : events.map((ev) => {
+          const isDeny = ev.decision === 'DENY';
+          const ruleLinkHtml = isDeny && ev.rule_name
+            ? `<button type="button" class="rule-link" data-action="open-policy" data-mode="${s.mode}" data-rule="${ev.rule_name}" title="차단 원인 규칙을 가드레일 정책에서 확인">
+                [${ev.rule_name}] ↗
+              </button>`
+            : '';
+          return `
+            <div class="card">
+              <div class="card-header-row">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span class="badge ${isDeny ? 'blocked' : 'active'} mono">${ev.decision}</span>
+                  <strong class="mono">${ev.tool}</strong>
+                  ${ruleLinkHtml}
+                </div>
+                <span class="mono muted">${ev.timestamp}</span>
+              </div>
+              <div class="mono secondary">${ev.target}</div>
+              ${ev.reason ? `<div style="color:var(--status-blocked);font-size:12px;">${ev.reason}</div>` : ''}
+            </div>
+          `;
+        }).join('');
+
+    const scopeHtml = (s.allowed_write_paths || []).map((p) => `<span class="pattern-pill">${p}</span>`).join('');
+
+    document.getElementById('main').innerHTML = `
+      <div class="pane-header">
+        <button type="button" class="btn btn-ghost" data-action="open-session-list">← 전체 세션</button>
+        <button type="button" class="btn btn-danger" data-action="reset-violations" data-id="${s.id}" ${s.violation_count === 0 ? 'disabled' : ''}>
+          ↺ DENY 초기화 (${s.violation_count})
+        </button>
+      </div>
+      <div class="detail-body">
+        <div class="detail-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 class="mono" style="font-size:18px;font-weight:600;">${s.mode.toUpperCase()} · ${s.id}</h2>
+            ${hasDeny ? `<span class="badge blocked mono">DENY ${s.violation_count}</span>` : ''}
+            <span class="badge ${s.working ? 'active' : 'idle'} mono">${s.working ? 'WORKING' : 'IDLE'}</span>
+          </div>
+          <div class="card-meta mono">
+            <span>PID: ${s.pid}</span>
+            <span>DENY: ${s.violation_count}</span>
+            <span>${s.working ? `${s.current_tool} · ${s.elapsed}` : `last activity ${s.elapsed}`}</span>
+            ${s.active_handoff_id ? `<button type="button" class="link-pill" data-action="open-thread" data-id="${s.active_handoff_id}">Active: ${s.active_handoff_id} ↗</button>` : ''}
+          </div>
+          ${scopeHtml ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="muted" style="font-size:12px;">Scope Lock:</span>${scopeHtml}</div>` : ''}
+          <div class="mono muted">${s.workspace}</div>
+        </div>
+
+        <section style="display:flex;flex-direction:column;gap:10px;">
+          <div class="card-header-row">
+            <h3 style="font-size:14px;font-weight:600;">실시간 도구 호출 로그 (${events.length})</h3>
+            <div class="chip-group">
+              <button type="button" class="chip ${state.sessionEventFilter === 'ALL' ? 'active' : ''}" data-action="set-event-filter" data-filter="ALL">ALL</button>
+              <button type="button" class="chip ${state.sessionEventFilter === 'DENY' ? 'active' : ''}" data-action="set-event-filter" data-filter="DENY">DENY</button>
+            </div>
+          </div>
+          ${eventsHtml}
+        </section>
+      </div>
+    `;
+  }
+
+  function renderPolicyCatalog() {
+    const modeTabs = MODES.map((m) => {
+      const cnt = (workspacePolicies.modes[m] || []).length;
+      return `<button type="button" class="tab ${state.policyMode === m ? 'active' : ''}" data-action="select-policy-mode" data-mode="${m}">${m.toUpperCase()} (${cnt})</button>`;
+    }).join('');
+
+    const rules = workspacePolicies.modes[state.policyMode] || [];
+    const rulesHtml = rules.map((r) => {
+      const isHighlighted = state.highlightRuleName && state.highlightRuleName === r.name;
+      const isDeny = r.type.includes('deny');
+      return `
+        <article class="card ${isHighlighted ? 'highlight' : ''}">
+          <div class="card-header-row">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong class="mono" style="font-size:13px;">${r.name}</strong>
+              ${isHighlighted ? `<span class="badge wait mono">이벤트에서 이동됨</span>` : ''}
+            </div>
+            <span class="badge ${isDeny ? 'blocked' : 'active'} mono">${r.type}</span>
+          </div>
+          <div class="pattern-list">
+            ${r.patterns.map((p) => `<span class="pattern-pill">${p}</span>`).join('')}
+          </div>
+          ${r.exclude ? `<div class="mono muted">예외(exclude): ${r.exclude.join(', ')}</div>` : ''}
+          <div class="secondary" style="font-size:13px;">${r.message}</div>
+        </article>
+      `;
+    }).join('');
+
+    document.getElementById('main').innerHTML = `
+      <div class="pane-header">
+        <div class="pane-title">
+          <span>가드레일 정책</span>
+          <span class="badge idle mono">${workspacePolicies.source}</span>
+        </div>
+        <span class="mono muted">${state.policyMode.toUpperCase()} · ${rules.length}개 규칙</span>
+      </div>
+      <div class="detail-body">
+        <div class="detail-head">
+          <p class="secondary">워크스페이스에 정의된 정적 모드별 가드레일 규칙입니다. 활성 세션이 꺼져 있어도 언제든 확인할 수 있습니다.</p>
+          <nav class="tabs">${modeTabs}</nav>
+        </div>
+        ${rulesHtml}
+      </div>
+    `;
+  }
+
+  function renderOverlay() {
+    const root = document.getElementById('overlayRoot');
+    if (!state.drawer) { root.innerHTML = ''; return; }
+
+    if (state.drawer.type === 'file') {
+      root.innerHTML = `
+        <div class="overlay" data-action="close-overlay">
+          <div class="drawer" onclick="event.stopPropagation()">
+            <div class="drawer-head">
+              <strong class="mono">${state.drawer.path}</strong>
+              <button type="button" class="btn btn-ghost" data-action="close-overlay">닫기</button>
+            </div>
+            <div class="drawer-body">
+              <pre class="code-block" style="color:var(--fg-primary);">// FilePreviewDrawer 미리보기 (프로토타입)\n// 경로: ${state.drawer.path}\n\nexport type MainViewMode =\n  | 'thread_list'\n  | 'thread_detail'\n  | 'session_list'\n  | 'session_detail'\n  | 'policy_catalog';</pre>
+            </div>
+          </div>
+        </div>`;
+    } else if (state.drawer.type === 'log') {
+      root.innerHTML = `
+        <div class="overlay" data-action="close-overlay">
+          <div class="drawer" onclick="event.stopPropagation()">
+            <div class="drawer-head">
+              <strong>시스템 & 이벤트 로그 (${state.logs.length})</strong>
+              <button type="button" class="btn btn-ghost" data-action="close-overlay">닫기</button>
+            </div>
+            <div class="drawer-body">
+              ${state.logs.map((l) => `
+                <div class="card">
+                  <div class="card-header-row">
+                    <span class="badge ${l.level === 'error' ? 'blocked' : l.level === 'warning' ? 'wait' : 'info'} mono">${l.level.toUpperCase()}</span>
+                    <span class="mono muted">${l.time}</span>
+                  </div>
+                  <strong>${l.title}</strong>
+                  <span class="secondary" style="font-size:12px;">${l.detail}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>`;
+    }
+  }
+
+  function render() {
+    renderTopbar();
+    renderSidebar();
+    if (state.view === 'thread_list') renderThreadList();
+    else if (state.view === 'thread_detail') renderThreadDetail();
+    else if (state.view === 'session_list') renderSessionList();
+    else if (state.view === 'session_detail') renderSessionDetail();
+    else if (state.view === 'policy_catalog') renderPolicyCatalog();
+    renderOverlay();
+  }
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.dataset.action;
+
+    if (action === 'select-box') {
+      state.boxFilter = el.dataset.box;
+      state.view = 'thread_list';
+      state.selectedRootId = null;
+      render();
+    } else if (action === 'select-mode-filter') {
+      state.modeFilter = el.dataset.mode;
+      render();
+    } else if (action === 'open-thread') {
+      state.selectedRootId = el.dataset.id;
+      state.detailTab = 'messages';
+      state.view = 'thread_detail';
+      render();
+    } else if (action === 'back-thread-list') {
+      state.view = 'thread_list';
+      state.selectedRootId = null;
+      render();
+    } else if (action === 'open-session-list') {
+      state.view = 'session_list';
+      state.selectedSessionId = null;
+      render();
+    } else if (action === 'open-session') {
+      state.selectedSessionId = el.dataset.id;
+      state.sessionEventFilter = 'ALL';
+      state.view = 'session_detail';
+      render();
+    } else if (action === 'open-policy') {
+      state.policyMode = (el.dataset.mode || 'dev').toLowerCase();
+      state.highlightRuleName = el.dataset.rule || null;
+      state.view = 'policy_catalog';
+      render();
+    } else if (action === 'select-policy-mode') {
+      state.policyMode = el.dataset.mode;
+      state.highlightRuleName = null;
+      render();
+    } else if (action === 'select-tab') {
+      state.detailTab = el.dataset.tab;
+      render();
+    } else if (action === 'set-event-filter') {
+      state.sessionEventFilter = el.dataset.filter;
+      render();
+    } else if (action === 'approve-msg') {
+      const th = state.threads.find((t) => t.root_id === el.dataset.root);
+      const msg = th?.messages.find((m) => m.id === el.dataset.msg);
+      if (msg) {
+        msg.status = 'sent';
+        th.has_pending_approval = th.messages.some((m) => m.status === 'pending_approval');
+        addLog('info', '승인 및 실시간 Push 전달 완료', `${th.root_id} (${msg.id})`);
+        showToast('승인 완료 — 대상 세션으로 전달되었습니다.');
+        render();
+      }
+    } else if (action === 'reject-msg') {
+      const th = state.threads.find((t) => t.root_id === el.dataset.root);
+      const msg = th?.messages.find((m) => m.id === el.dataset.msg);
+      if (msg) {
+        msg.status = 'rejected';
+        th.has_pending_approval = th.messages.some((m) => m.status === 'pending_approval');
+        addLog('warning', '메시지 반려 처리', `${th.root_id} (${msg.id})`);
+        showToast('메시지를 반려했습니다.');
+        render();
+      }
+    } else if (action === 'toggle-close-thread') {
+      const th = state.threads.find((t) => t.root_id === el.dataset.id);
+      if (th) {
+        th.thread_status = th.thread_status === 'closed' ? 'open' : 'closed';
+        showToast(th.thread_status === 'closed' ? '스레드를 종료했습니다.' : '스레드를 다시 열었습니다.');
+        render();
+      }
+    } else if (action === 'reset-violations') {
+      const s = state.sessions.find((x) => x.id === el.dataset.id);
+      if (s) {
+        s.violation_count = 0;
+        s.state = 'IDLE';
+        state.threads.forEach((t) => { if (t.sender_violations[s.id]) t.sender_violations[s.id] = 0; });
+        addLog('info', '세션 DENY 초기화', s.id);
+        showToast(`${s.id} DENY 카운트를 초기화했습니다.`);
+        render();
+      }
+    } else if (action === 'open-file') {
+      state.drawer = { type: 'file', path: el.dataset.path };
+      renderOverlay();
+    } else if (action === 'close-overlay') {
+      state.drawer = null;
+      renderOverlay();
+    }
+  });
+
+  document.getElementById('topPendingBtn').addEventListener('click', () => {
+    state.boxFilter = 'pending_approval';
+    state.modeFilter = '';
+    state.view = 'thread_list';
+    render();
+  });
+
+  document.getElementById('topDenyBtn').addEventListener('click', () => {
+    state.view = 'session_list';
+    render();
+  });
+
+  document.getElementById('openLogBtn').addEventListener('click', () => {
+    state.drawer = { type: 'log' };
+    renderOverlay();
+  });
+
+  document.getElementById('toggleZeroSessions').addEventListener('click', () => {
+    state.simulateZeroSessions = !state.simulateZeroSessions;
+    render();
+  });
+
+  render();
+</script>
+</body>
+</html>

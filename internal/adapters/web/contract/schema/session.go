@@ -48,6 +48,7 @@ type SessionView struct {
 	PID               int                  `json:"pid"`
 	Workspace         string               `json:"workspace"`
 	ActiveHandoffID   string               `json:"active_handoff_id,omitempty"`
+	ActiveRootID      string               `json:"active_root_id,omitempty"`
 	ActiveTaskSummary string               `json:"active_task_summary,omitempty"`
 	AllowedWritePaths []string             `json:"allowed_write_paths,omitempty"`
 	ViolationCount    int                  `json:"violation_count"`
@@ -79,6 +80,14 @@ type SessionPolicyResponse struct {
 	Warnings          []string         `json:"warnings,omitempty"`
 	AllowedWritePaths []string         `json:"allowed_write_paths,omitempty"`
 	Rules             []PolicyRuleView `json:"rules"`
+}
+
+// WorkspacePoliciesResponse returns all loaded guardrail policy rules for the workspace.
+type WorkspacePoliciesResponse struct {
+	WorkspaceRoot string           `json:"workspace_root"`
+	PolicySource  string           `json:"policy_source"`
+	Warnings      []string         `json:"warnings,omitempty"`
+	Rules         []PolicyRuleView `json:"rules"`
 }
 
 // ResetViolationsResponse confirms a session's violation counter was reset.

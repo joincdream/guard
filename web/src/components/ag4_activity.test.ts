@@ -37,6 +37,11 @@ function createActivityApi(sessions: SessionView[]): { api: ApiClient; events: E
         rules: [],
       }),
     ),
+    getPolicies: vi.fn().mockResolvedValue({
+      workspace_root: '/workspace/guard-ag4',
+      policy_source: 'guard-policy.yaml',
+      rules: [],
+    }),
     resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-blocked', violation_count: 0 }),
     readFile: vi.fn(),
   };
@@ -48,20 +53,28 @@ function createActivityApi(sessions: SessionView[]): { api: ApiClient; events: E
   return { api, events };
 }
 
-function findSidebarLabelButton(wrapper: ReturnType<typeof mount>, label: string) {
-  const aside = wrapper.find('aside');
-  const pattern = new RegExp(`^\\s*${label}(\\s*\\d+)?\\s*$`);
-  return aside.findAll('button').find((btn) => pattern.test(btn.text()));
+function findSidebarSessionButton(wrapper: ReturnType<typeof mount>, sessionId: string) {
+  return wrapper
+    .find('aside')
+    .findAll('button')
+    .find((btn) => btn.text().includes(sessionId));
 }
 
-function findSessionChip(wrapper: ReturnType<typeof mount>, sessionId: string) {
+function findSidebarAllSessionsButton(wrapper: ReturnType<typeof mount>) {
+  return wrapper
+    .find('aside')
+    .findAll('button')
+    .find((btn) => btn.text().includes('전체 세션'));
+}
+
+function findSessionCard(wrapper: ReturnType<typeof mount>, sessionId: string) {
   return wrapper
     .find('main')
     .findAll('button')
     .find((btn) => btn.text().includes(sessionId));
 }
 
-describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPane, StatusBadge)', () => {
+describe('AG-4 & AG-6 Session Activity UI (SidebarPane, SessionListPane, SessionDetailPane, StatusBadge)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-05T10:00:30Z'));
@@ -73,7 +86,7 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
     vi.restoreAllMocks();
   });
 
-  it('renders 4-tier SidebarPane label indicators and ThreadListPane SessionStrip dots/labels', async () => {
+  it('renders 3-tier SidebarPane session indicators and SessionListPane cards with WORKING/IDLE/DENY', async () => {
     const sessions: SessionView[] = [
       {
         id: 'dev-w1',
@@ -116,19 +129,6 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
         updated_at: '2026-12-05T10:00:25Z',
         events: [],
       },
-      {
-        id: 'dev-wt1',
-        mode: 'DEV',
-        state: 'WAIT',
-        activity_state: 'idle',
-        last_activity_at: '2026-12-05T09:59:00Z',
-        pid: 1004,
-        workspace: '/workspace/guard-ag4',
-        violation_count: 0,
-        created_at: '2026-12-05T09:50:00Z',
-        updated_at: '2026-12-05T09:59:00Z',
-        events: [],
-      },
     ];
 
     const deps = createActivityApi(sessions);
@@ -137,58 +137,56 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    // 1. SidebarPane 4-tier dot priority:
-    // - REVIEW (no session) -> bg-fg-muted
-    // - PLAN (idle only) -> bg-status-idle (not pulsing)
-    // - DEV (working + wait, not blocked) -> bg-status-active + animate-pulse
-    // - TEST (blocked + working) -> bg-status-blocked (beats working)
-    const reviewLabel = findSidebarLabelButton(wrapper, 'REVIEW');
-    const planLabel = findSidebarLabelButton(wrapper, 'PLAN');
-    const devLabel = findSidebarLabelButton(wrapper, 'DEV');
-    const testLabel = findSidebarLabelButton(wrapper, 'TEST');
+    // 1. SidebarPane individual session indicators (AG-6 3.4):
+    // - violation_count > 0 -> bg-status-blocked + DENY N
+    // - WORKING -> bg-status-active + animate-pulse
+    // - IDLE -> bg-status-idle (not pulsing)
+    const devSessBtn = findSidebarSessionButton(wrapper, 'dev-w1');
+    const planSessBtn = findSidebarSessionButton(wrapper, 'plan-i1');
+    const testSessBtn = findSidebarSessionButton(wrapper, 'test-b1');
 
-    expect(reviewLabel?.find('.bg-fg-muted').exists()).toBe(true);
-    expect(planLabel?.find('.bg-status-idle').exists()).toBe(true);
-    expect(planLabel?.find('.animate-pulse').exists()).toBe(false);
-    expect(devLabel?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
-    expect(testLabel?.find('.bg-status-blocked').exists()).toBe(true);
+    expect(devSessBtn?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
+    expect(planSessBtn?.find('.bg-status-idle').exists()).toBe(true);
+    expect(planSessBtn?.find('.animate-pulse').exists()).toBe(false);
+    expect(testSessBtn?.find('.bg-status-blocked').exists()).toBe(true);
+    expect(testSessBtn?.text()).toContain('DENY 3');
 
-    // 2. ThreadListPane SessionStrip chips:
-    const devWorkChip = findSessionChip(wrapper, 'dev-w1');
-    expect(devWorkChip).toBeDefined();
-    expect(devWorkChip?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
-    expect(devWorkChip?.text()).toContain('WORKING');
-    expect(devWorkChip?.text()).toContain('edit_file');
-    expect(devWorkChip?.text()).toContain('12s');
+    // 2. Navigate to SessionListPane ("전체 세션")
+    const allSessionsBtn = findSidebarAllSessionsButton(wrapper);
+    expect(allSessionsBtn).toBeDefined();
+    await allSessionsBtn?.trigger('click');
+    await flushPromises();
 
-    const planIdleChip = findSessionChip(wrapper, 'plan-i1');
-    expect(planIdleChip).toBeDefined();
-    expect(planIdleChip?.find('.bg-status-idle').exists()).toBe(true);
-    expect(planIdleChip?.text()).toContain('IDLE');
+    const devWorkCard = findSessionCard(wrapper, 'dev-w1');
+    expect(devWorkCard).toBeDefined();
+    expect(devWorkCard?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
+    expect(devWorkCard?.text()).toContain('WORKING');
+    expect(devWorkCard?.text()).toContain('edit_file');
+    expect(devWorkCard?.text()).toContain('12s');
 
-    // BLOCKED chip preserves BLOCKED HOTL label alongside WORKING + tool
-    const testBlockedChip = findSessionChip(wrapper, 'test-b1');
-    expect(testBlockedChip).toBeDefined();
-    expect(testBlockedChip?.find('.bg-status-blocked').exists()).toBe(true);
-    expect(testBlockedChip?.text()).toContain('BLOCKED');
-    expect(testBlockedChip?.text()).toContain('WORKING');
-    expect(testBlockedChip?.text()).toContain('run_command');
+    const planIdleCard = findSessionCard(wrapper, 'plan-i1');
+    expect(planIdleCard).toBeDefined();
+    expect(planIdleCard?.find('.bg-status-idle').exists()).toBe(true);
+    expect(planIdleCard?.text()).toContain('IDLE');
 
-    // WAIT chip preserves WAIT HOTL label alongside IDLE
-    const devWaitChip = findSessionChip(wrapper, 'dev-wt1');
-    expect(devWaitChip).toBeDefined();
-    expect(devWaitChip?.text()).toContain('WAIT');
-    expect(devWaitChip?.text()).toContain('IDLE');
+    // AG-6 unified glossary: DENY 3 alongside WORKING + tool, no legacy BLOCKED
+    const testDenyCard = findSessionCard(wrapper, 'test-b1');
+    expect(testDenyCard).toBeDefined();
+    expect(testDenyCard?.find('.bg-status-blocked').exists()).toBe(true);
+    expect(testDenyCard?.text()).toContain('DENY 3');
+    expect(testDenyCard?.text()).toContain('WORKING');
+    expect(testDenyCard?.text()).toContain('run_command');
+    expect(testDenyCard?.text()).not.toContain('BLOCKED');
 
     // Advance timer by 3 seconds -> elapsed time updates reactively (12s -> 15s)
     vi.advanceTimersByTime(3000);
     await flushPromises();
-    expect(devWorkChip?.text()).toContain('15s');
+    expect(devWorkCard?.text()).toContain('15s');
 
     wrapper.unmount();
   });
 
-  it('renders SessionDetailPane badges without duplicate IDLE and keeps HOTL WAIT/BLOCKED alongside activity', async () => {
+  it('renders SessionDetailPane badges with unified WORKING/IDLE/DENY glossary and without WAIT/BLOCKED', async () => {
     const sessions: SessionView[] = [
       {
         id: 'plan-i1',
@@ -218,15 +216,15 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
         events: [],
       },
       {
-        id: 'test-wt1',
+        id: 'test-d1',
         mode: 'TEST',
-        state: 'WAIT',
+        state: 'BLOCKED',
         activity_state: 'working',
         current_tool: 'run_command',
         last_activity_at: '2026-12-05T10:00:25Z',
         pid: 2003,
         workspace: '/workspace/guard-ag4',
-        violation_count: 0,
+        violation_count: 2,
         created_at: '2026-12-05T09:50:00Z',
         updated_at: '2026-12-05T10:00:25Z',
         events: [],
@@ -237,10 +235,8 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    // 1. IDLE session: exactly one IDLE StatusBadge (no duplicate IDLE badge — Low-1 regression check)
-    const idleChip = findSessionChip(wrapper, 'plan-i1');
-    expect(idleChip).toBeDefined();
-    await idleChip?.trigger('click');
+    // 1. IDLE session: exactly one IDLE StatusBadge
+    await findSidebarSessionButton(wrapper, 'plan-i1')?.trigger('click');
     await flushPromises();
     const idleBadges = wrapper
       .find('main')
@@ -248,15 +244,8 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
       .filter((el) => el.text().trim() === 'IDLE' && el.classes().includes('border'));
     expect(idleBadges.length).toBe(1);
 
-    // Return to list
-    const backBtn1 = wrapper.find('main').findAll('button').find((b) => b.text().includes('받은 편지함'));
-    await backBtn1?.trigger('click');
-    await flushPromises();
-
-    // 2. WORKING (ACTIVE) session: StatusBadge 'WORKING' uses active tone + tool + elapsed time
-    const workChip = findSessionChip(wrapper, 'dev-w1');
-    expect(workChip).toBeDefined();
-    await workChip?.trigger('click');
+    // 2. WORKING session: StatusBadge 'WORKING' uses active tone + tool + elapsed time
+    await findSidebarSessionButton(wrapper, 'dev-w1')?.trigger('click');
     await flushPromises();
     const workingBadge = wrapper
       .find('main')
@@ -269,25 +258,20 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
     expect(wrapper.find('main').text()).toContain('wakeup');
     expect(wrapper.find('main').text()).toContain('10s');
 
-    // Return to list
-    const backBtn2 = wrapper.find('main').findAll('button').find((b) => b.text().includes('받은 편지함'));
-    await backBtn2?.trigger('click');
+    // 3. DENY + WORKING session: DENY 2 and WORKING badges shown, no WAIT/BLOCKED
+    await findSidebarSessionButton(wrapper, 'test-d1')?.trigger('click');
     await flushPromises();
-
-    // 3. WAIT + WORKING session: both WAIT and WORKING badges shown
-    const waitChip = findSessionChip(wrapper, 'test-wt1');
-    expect(waitChip).toBeDefined();
-    await waitChip?.trigger('click');
-    await flushPromises();
-    const waitMainText = wrapper.find('main').text();
-    expect(waitMainText).toContain('WAIT');
-    expect(waitMainText).toContain('WORKING');
-    expect(waitMainText).toContain('run_command');
+    const denyMainText = wrapper.find('main').text();
+    expect(denyMainText).toContain('DENY 2');
+    expect(denyMainText).toContain('WORKING');
+    expect(denyMainText).toContain('run_command');
+    expect(denyMainText).not.toContain('BLOCKED');
+    expect(denyMainText).not.toContain('WAIT');
 
     wrapper.unmount();
   });
 
-  it('clears elapsed-time intervals on unmount for both ThreadListPane and SessionDetailPane', async () => {
+  it('clears elapsed-time intervals on unmount for both SessionListPane and SessionDetailPane', async () => {
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
 
@@ -312,14 +296,16 @@ describe('AG-4 Session Activity UI (SidebarPane, ThreadListPane, SessionDetailPa
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    // ThreadListPane mounted -> at least 1 interval registered.
+    // Open SessionListPane -> at least 1 interval registered.
+    await findSidebarAllSessionsButton(wrapper)?.trigger('click');
+    await flushPromises();
     const intervalsAfterList = setIntervalSpy.mock.calls.length;
     expect(intervalsAfterList).toBeGreaterThanOrEqual(1);
 
-    // Switch to SessionDetailPane -> ThreadListPane unmounts (clears its interval) and SessionDetailPane registers its own.
-    const tmrChip = findSessionChip(wrapper, 'dev-tmr');
-    expect(tmrChip).toBeDefined();
-    await tmrChip?.trigger('click');
+    // Switch to SessionDetailPane -> SessionListPane unmounts (clears its interval) and SessionDetailPane registers its own.
+    const tmrCard = findSessionCard(wrapper, 'dev-tmr');
+    expect(tmrCard).toBeDefined();
+    await tmrCard?.trigger('click');
     await flushPromises();
 
     const totalSetIntervals = setIntervalSpy.mock.calls.length;

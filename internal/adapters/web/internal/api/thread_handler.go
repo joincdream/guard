@@ -51,6 +51,7 @@ func (h *threadHandler) handleListThreads(w http.ResponseWriter, r *http.Request
 	q := r.URL.Query()
 	filter := schema.ThreadFilter{
 		Box:       q.Get("box"),
+		Mode:      q.Get("mode"),
 		ToMode:    q.Get("to_mode"),
 		SessionID: q.Get("session_id"),
 	}

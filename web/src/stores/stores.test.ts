@@ -9,10 +9,12 @@ import type {
   SessionView,
   ThreadDetailResponse,
   ThreadSummary,
+  WorkspacePoliciesResponse,
 } from '../contract/schema';
 import { resetStoreDependencies, setStoreDependencies } from './registry';
 import { useEventSync } from './useEventSync';
 import { useFileStore } from './useFileStore';
+import { usePolicyStore } from './usePolicyStore';
 import { useSessionStore } from './useSessionStore';
 import { useThreadStore } from './useThreadStore';
 
@@ -107,6 +109,14 @@ function createMockDeps(): MockDeps {
     allowed_write_paths: ['web/src/**'],
     rules: [{ name: 'deny-contract', mode: 'DEV', type: 'write_deny', patterns: ['web/src/contract/**'] }],
   };
+  const workspacePolicies: WorkspacePoliciesResponse = {
+    workspace_root: '/ws',
+    policy_source: 'guard-policy.yaml',
+    rules: [
+      { name: 'deny-contract', mode: 'DEV', type: 'write', patterns: ['web/src/contract/**'] },
+      { name: 'plan-no-prod', mode: 'PLAN', type: 'write', patterns: ['internal/**'] },
+    ],
+  };
   const fileResp: FileContentResponse = {
     path: 'doc/a.md',
     size_bytes: 6,
@@ -127,6 +137,7 @@ function createMockDeps(): MockDeps {
     deleteMessage: vi.fn().mockResolvedValue({ deleted_id: 'msg-1', root_id: 'root-1' }),
     listSessions: vi.fn().mockResolvedValue({ sessions: [makeSession()] }),
     getSessionPolicy: vi.fn().mockResolvedValue(policy),
+    getPolicies: vi.fn().mockResolvedValue(workspacePolicies),
     resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-1', violation_count: 0 }),
     readFile: vi.fn().mockResolvedValue(fileResp),
   };
@@ -157,7 +168,7 @@ describe('Pinia Stores (Blackbox)', () => {
     vi.restoreAllMocks();
   });
 
-  it('TC-FE-STR-01: useThreadStore fetches overview/threads, enforces single-active filters, and manages selection', async () => {
+  it('TC-FE-STR-01: useThreadStore fetches overview/threads, combines box and bidirectional modeFilter, and manages selection', async () => {
     const store = useThreadStore();
 
     await store.fetchOverview();
@@ -169,31 +180,32 @@ describe('Pinia Stores (Blackbox)', () => {
     vi.mocked(deps.api.listThreads).mockClear();
     await store.setBoxFilter('pending_approval');
     expect(store.boxFilter).toBe('pending_approval');
-    expect(store.toModeFilter).toBe('');
+    expect(store.modeFilter).toBe('');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
       expect.objectContaining({ box: 'pending_approval' }),
     );
-    expect(vi.mocked(deps.api.listThreads).mock.calls[0]?.[0]?.to_mode).toBeUndefined();
+    expect(vi.mocked(deps.api.listThreads).mock.calls[0]?.[0]?.mode).toBeUndefined();
 
+    // AG-6: setModeFilter preserves current boxFilter ('pending_approval')
     vi.mocked(deps.api.listThreads).mockClear();
-    await store.setToModeFilter('dev');
-    expect(store.boxFilter).toBe('open');
-    expect(store.toModeFilter).toBe('dev');
+    await store.setModeFilter('dev');
+    expect(store.boxFilter).toBe('pending_approval');
+    expect(store.modeFilter).toBe('dev');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'open', to_mode: 'dev' }),
+      expect.objectContaining({ box: 'pending_approval', mode: 'dev' }),
     );
 
     vi.mocked(deps.api.listThreads).mockClear();
     await store.setBoxFilter('closed');
     expect(store.boxFilter).toBe('closed');
-    expect(store.toModeFilter).toBe('');
+    expect(store.modeFilter).toBe('');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
       expect.objectContaining({ box: 'closed' }),
     );
-    expect(vi.mocked(deps.api.listThreads).mock.calls[0]?.[0]?.to_mode).toBeUndefined();
+    expect(vi.mocked(deps.api.listThreads).mock.calls[0]?.[0]?.mode).toBeUndefined();
 
     await store.selectThread('root-1');
     expect(store.selectedRootId).toBe('root-1');
@@ -204,35 +216,35 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(store.selectedThread).toBeNull();
   });
 
-  it('TC-FE-STR-01b: useThreadStore handles consecutive label switches and empty label reset', async () => {
+  it('TC-FE-STR-01b: useThreadStore handles consecutive mode filter switches and empty reset', async () => {
     const store = useThreadStore();
 
     vi.mocked(deps.api.listThreads).mockClear();
-    await store.setToModeFilter('dev');
+    await store.setModeFilter('dev');
     expect(store.boxFilter).toBe('open');
-    expect(store.toModeFilter).toBe('dev');
+    expect(store.modeFilter).toBe('dev');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'open', to_mode: 'dev' }),
+      expect.objectContaining({ box: 'open', mode: 'dev' }),
     );
 
     vi.mocked(deps.api.listThreads).mockClear();
-    await store.setToModeFilter('review');
+    await store.setModeFilter('review');
     expect(store.boxFilter).toBe('open');
-    expect(store.toModeFilter).toBe('review');
+    expect(store.modeFilter).toBe('review');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     expect(deps.api.listThreads).toHaveBeenLastCalledWith(
-      expect.objectContaining({ box: 'open', to_mode: 'review' }),
+      expect.objectContaining({ box: 'open', mode: 'review' }),
     );
 
     vi.mocked(deps.api.listThreads).mockClear();
-    await store.setToModeFilter('');
+    await store.setModeFilter('');
     expect(store.boxFilter).toBe('open');
-    expect(store.toModeFilter).toBe('');
+    expect(store.modeFilter).toBe('');
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
     const resetArg = vi.mocked(deps.api.listThreads).mock.calls[0]?.[0];
     expect(resetArg?.box).toBe('open');
-    expect(resetArg?.to_mode).toBeUndefined();
+    expect(resetArg?.mode).toBeUndefined();
   });
 
   it('TC-FE-STR-01c: useThreadStore records error and resets loading when filter fetch fails', async () => {
@@ -242,23 +254,23 @@ describe('Pinia Stores (Blackbox)', () => {
     vi.mocked(deps.api.listThreads).mockRejectedValueOnce(
       makeApiError(500, 'INTERNAL_ERROR', 'server unavailable'),
     );
-    await expect(store.setToModeFilter('dev')).resolves.toBeUndefined();
+    await expect(store.setModeFilter('dev')).resolves.toBeUndefined();
 
-    expect(store.boxFilter).toBe('open');
-    expect(store.toModeFilter).toBe('dev');
+    expect(store.boxFilter).toBe('pending_approval');
+    expect(store.modeFilter).toBe('dev');
     expect(store.loading).toBe(false);
     expect(store.error).toContain('server unavailable');
 
     vi.mocked(deps.api.listThreads).mockClear();
     await store.setBoxFilter('pending_approval');
     expect(store.boxFilter).toBe('pending_approval');
-    expect(store.toModeFilter).toBe('');
+    expect(store.modeFilter).toBe('');
     expect(store.loading).toBe(false);
     expect(store.error).toBeNull();
     expect(deps.api.listThreads).toHaveBeenCalledTimes(1);
   });
 
-  it('TC-FE-STR-01d: selectThread and selectSession record errors and reset loading on API failure', async () => {
+  it('TC-FE-STR-01d: selectThread records error on API failure and selectSession does not call getSessionPolicy', async () => {
     const threadStore = useThreadStore();
     vi.mocked(deps.api.getThread).mockRejectedValueOnce(
       makeApiError(500, 'INTERNAL_ERROR', 'thread load failed'),
@@ -269,13 +281,11 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(threadStore.error).toContain('thread load failed');
 
     const sessionStore = useSessionStore();
-    vi.mocked(deps.api.getSessionPolicy).mockRejectedValueOnce(
-      makeApiError(500, 'INTERNAL_ERROR', 'policy load failed'),
-    );
     await expect(sessionStore.selectSession('dev-1')).resolves.toBeUndefined();
     expect(sessionStore.selectedSessionId).toBe('dev-1');
     expect(sessionStore.loading).toBe(false);
-    expect(sessionStore.error).toContain('policy load failed');
+    expect(sessionStore.error).toBeNull();
+    expect(deps.api.getSessionPolicy).not.toHaveBeenCalled();
   });
 
   it('TC-FE-STR-02: useThreadStore executes v3 message and thread actions and clears actionPendingId', async () => {
@@ -357,7 +367,7 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(deps.api.listThreads).toHaveBeenCalled();
   });
 
-  it('TC-FE-STR-04: useSessionStore fetches sessions, loads policy on selection, and resets violations', async () => {
+  it('TC-FE-STR-04: useSessionStore fetches sessions, selects without /policy fetch, and resets violations', async () => {
     const store = useSessionStore();
 
     await store.fetchSessions();
@@ -365,7 +375,7 @@ describe('Pinia Stores (Blackbox)', () => {
 
     await store.selectSession('dev-1');
     expect(store.selectedSessionId).toBe('dev-1');
-    expect(store.selectedPolicy?.session_id).toBe('dev-1');
+    expect(deps.api.getSessionPolicy).not.toHaveBeenCalled();
 
     const res = await store.resetViolations('dev-1');
     expect(res.violation_count).toBe(0);
@@ -374,7 +384,25 @@ describe('Pinia Stores (Blackbox)', () => {
 
     store.clearSelection();
     expect(store.selectedSessionId).toBeNull();
-    expect(store.selectedPolicy).toBeNull();
+  });
+
+  it('TC-FE-STR-AG6: usePolicyStore fetches workspace policies and records API errors', async () => {
+    const store = usePolicyStore();
+    expect(store.policies).toBeNull();
+
+    await store.fetchPolicies();
+    expect(deps.api.getPolicies).toHaveBeenCalledTimes(1);
+    expect(store.policies?.workspace_root).toBe('/ws');
+    expect(store.policies?.rules).toHaveLength(2);
+    expect(store.loading).toBe(false);
+    expect(store.error).toBeNull();
+
+    vi.mocked(deps.api.getPolicies).mockRejectedValueOnce(
+      makeApiError(500, 'INTERNAL_ERROR', 'policy catalog unavailable'),
+    );
+    await store.fetchPolicies();
+    expect(store.loading).toBe(false);
+    expect(store.error).toContain('policy catalog unavailable');
   });
 
   it('TC-FE-STR-05: useFileStore handles openFile success, error, and close', async () => {
@@ -431,10 +459,11 @@ describe('Pinia Stores (Blackbox)', () => {
     await Promise.resolve();
     expect(deps.api.getThread).toHaveBeenCalledWith('root-1');
 
-    // 4. sessions_updated -> refreshes sessions & overview
+    // 4. sessions_updated -> refreshes sessions & overview without calling /policy
     handlers?.onSessionsUpdated?.({ active_sessions: 1, blocked_session_ids: ['dev-1'], timestamp: '2026-12-02T10:03:00Z' });
     await Promise.resolve();
     expect(deps.api.listSessions).toHaveBeenCalled();
+    expect(deps.api.getSessionPolicy).not.toHaveBeenCalled();
 
     // 5. approval_required with Notification granted
     const notifSpy = vi.fn();

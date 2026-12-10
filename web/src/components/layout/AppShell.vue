@@ -28,14 +28,32 @@ const emit = defineEmits<AppShellEmits>();
       <div class="flex shrink-0 items-center gap-3">
         <div class="flex items-center gap-2">
           <StatusBadge :label="connectionState" />
-          <StatusBadge
-            :label="`Pending: ${overview?.pending_approval_count ?? 0}`"
-            :tone="(overview?.pending_approval_count ?? 0) > 0 ? 'wait' : 'idle'"
-          />
-          <StatusBadge
-            :label="`Blocked: ${overview?.blocked_sessions ?? 0}`"
-            :tone="(overview?.blocked_sessions ?? 0) > 0 ? 'blocked' : 'idle'"
-          />
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center rounded-badge border px-2 py-0.5 font-mono text-meta font-medium tracking-wide transition-opacity hover:opacity-85"
+            :class="
+              (overview?.pending_approval_count ?? 0) > 0
+                ? 'border-status-wait-border bg-status-wait-bg text-status-wait'
+                : 'border-status-idle-border bg-status-idle-bg text-status-idle'
+            "
+            title="승인 대기 핸드오프 목록으로 이동"
+            @click="emit('jumpPending')"
+          >
+            승인 대기: {{ overview?.pending_approval_count ?? 0 }}
+          </button>
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center rounded-badge border px-2 py-0.5 font-mono text-meta font-medium tracking-wide transition-opacity hover:opacity-85"
+            :class="
+              denySessionCount > 0
+                ? 'border-status-blocked-border bg-status-blocked-bg text-status-blocked'
+                : 'border-status-idle-border bg-status-idle-bg text-status-idle'
+            "
+            title="전체 세션 화면으로 이동"
+            @click="emit('jumpDenySessions')"
+          >
+            DENY 세션: {{ denySessionCount }}
+          </button>
         </div>
 
         <ActionButton

@@ -89,7 +89,8 @@ type OverviewResponse struct {
 // ThreadFilter narrows the mailbox thread listing.
 type ThreadFilter struct {
 	Box       string // "open" | "pending_approval" | "closed" (default: "open"; legacy "active"/"all" accepted)
-	ToMode    string
+	Mode      string // Bidirectional mode match (From.Mode or To.Mode)
+	ToMode    string // Legacy unidirectional receiver mode match (To.Mode)
 	SessionID string
 }
 

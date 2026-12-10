@@ -22,6 +22,7 @@ import type {
   ThreadFilter,
   ThreadListResponse,
   ThreadStateResponse,
+  WorkspacePoliciesResponse,
 } from './schema';
 
 export interface ApiErrorShape {
@@ -45,6 +46,7 @@ export interface ApiClient {
   deleteMessage(id: string): Promise<DeleteResponse>;
   listSessions(): Promise<SessionListResponse>;
   getSessionPolicy(id: string): Promise<SessionPolicyResponse>;
+  getPolicies(): Promise<WorkspacePoliciesResponse>;
   resetViolations(id: string): Promise<ResetViolationsResponse>;
   readFile(path: string): Promise<FileContentResponse>;
 }

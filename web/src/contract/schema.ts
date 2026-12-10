@@ -109,6 +109,7 @@ export type ThreadBoxFilter = 'open' | 'pending_approval' | 'closed';
 
 export interface ThreadFilter {
   box?: ThreadBoxFilter;
+  mode?: string;
   to_mode?: string;
   session_id?: string;
 }
@@ -264,6 +265,7 @@ export interface SessionView {
   pid: number;
   workspace: string;
   active_handoff_id?: string;
+  active_root_id?: string;
   active_task_summary?: string;
   allowed_write_paths?: string[];
   violation_count: number;
@@ -291,6 +293,13 @@ export interface SessionPolicyResponse {
   policy_source: string;
   warnings?: string[];
   allowed_write_paths?: string[];
+  rules: PolicyRuleView[];
+}
+
+export interface WorkspacePoliciesResponse {
+  workspace_root: string;
+  policy_source: string;
+  warnings?: string[];
   rules: PolicyRuleView[];
 }
 

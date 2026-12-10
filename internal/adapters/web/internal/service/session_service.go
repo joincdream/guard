@@ -68,8 +68,10 @@ func (s *sessionService) ListSessions(ctx context.Context) (schema.SessionListRe
 	}
 
 	msgSummaryByID := make(map[string]string, len(msgs))
+	msgRootByID := make(map[string]string, len(msgs))
 	for _, msg := range msgs {
 		msgSummaryByID[msg.ID] = msg.Summary
+		msgRootByID[msg.ID] = effectiveRootID(msg)
 	}
 
 	now := time.Now()
@@ -81,6 +83,7 @@ func (s *sessionService) ListSessions(ctx context.Context) (schema.SessionListRe
 		sess.State = deriveSessionState(sess, msgs, now)
 		if sess.ActiveHandoffID != "" {
 			sess.ActiveTaskSummary = msgSummaryByID[sess.ActiveHandoffID]
+			sess.ActiveRootID = msgRootByID[sess.ActiveHandoffID]
 		}
 		if sess.Events == nil {
 			sess.Events = []schema.SessionEvent{}
@@ -126,6 +129,26 @@ func (s *sessionService) GetSessionPolicy(ctx context.Context, sessionID string)
 		Warnings:          snap.Warnings,
 		AllowedWritePaths: sess.AllowedWritePaths,
 		Rules:             rules,
+	}, nil
+}
+
+func (s *sessionService) GetWorkspacePolicies(ctx context.Context) (schema.WorkspacePoliciesResponse, error) {
+	if s.policies == nil {
+		return schema.WorkspacePoliciesResponse{}, fmt.Errorf("%w: policy repository is nil", contract.ErrInvalidInput)
+	}
+
+	ws := strings.TrimSpace(s.workspaceRoot)
+	snap := s.policies.LoadForWorkspace(ws)
+	s.emitPolicyWarningsIfChanged(ctx, ws, "", snap.Warnings)
+
+	rules := make([]schema.PolicyRuleView, 0, len(snap.Rules))
+	rules = append(rules, snap.Rules...)
+
+	return schema.WorkspacePoliciesResponse{
+		WorkspaceRoot: ws,
+		PolicySource:  snap.Source,
+		Warnings:      snap.Warnings,
+		Rules:         rules,
 	}, nil
 }
 

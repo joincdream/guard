@@ -41,6 +41,19 @@ const isPending = computed(() => props.actionPendingId === props.message.id);
 const normalizedStatus = computed(() => normalizeMessageStatus(props.message.status));
 const canApproveOrReject = computed(() => normalizedStatus.value === 'pending_approval');
 
+const statusBadge = computed<{ label: string; tone: 'wait' | 'active' | 'blocked' | 'idle' }>(() => {
+  switch (normalizedStatus.value) {
+    case 'pending_approval':
+      return { label: '승인 대기', tone: 'wait' };
+    case 'sent':
+      return { label: '전달 완료', tone: 'active' };
+    case 'rejected':
+      return { label: '반려됨', tone: 'blocked' };
+    default:
+      return { label: normalizedStatus.value, tone: 'idle' };
+  }
+});
+
 const payloadHtml = computed<string>(() => {
   const raw = props.message.payload?.trim() ?? '';
   if (raw === '') {
@@ -67,7 +80,10 @@ const isLongLegacySummary = computed<boolean>(() => {
   <article class="flex flex-col gap-3 rounded-panel border border-border-subtle bg-surface p-4">
     <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
       <div class="flex flex-wrap items-center gap-2">
-        <StatusBadge :label="normalizedStatus" />
+        <StatusBadge
+          :label="statusBadge.label"
+          :tone="statusBadge.tone"
+        />
         <StatusBadge :label="message.type" />
         <span class="flex items-center gap-1 font-mono text-code font-semibold text-fg-primary">
           <span :title="formatNodeTooltip(message.from)">

@@ -16,10 +16,12 @@ const resolvedTone = computed<BadgeTone>(() => {
   switch (key) {
     case 'wait':
     case 'pending_approval':
+    case '승인 대기':
     case 'reconnecting':
       return 'wait';
     case 'blocked':
     case 'rejected':
+    case '반려됨':
     case 'cancelled':
     case 'disconnected':
     case 'deny':
@@ -27,11 +29,13 @@ const resolvedTone = computed<BadgeTone>(() => {
     case 'active':
     case 'working':
     case 'sent':
+    case '전달 완료':
     case 'resolved':
     case 'connected':
     case 'allow':
       return 'active';
     case 'open':
+    case '진행 중':
     case 'queued':
     case 'delivered':
     case 'in_progress':
@@ -40,6 +44,7 @@ const resolvedTone = computed<BadgeTone>(() => {
     case 'verify':
       return 'info';
     case 'closed':
+    case '종료됨':
       return 'idle';
     case 'waiting_response':
     case 'review':

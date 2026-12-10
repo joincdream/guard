@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Archive, Inbox, MailWarning, Plus } from 'lucide-vue-next';
-import { DEFAULT_LABEL_MODES } from '../../contract/components';
+import {
+  Activity,
+  Archive,
+  Inbox,
+  MailWarning,
+  ShieldCheck,
+} from 'lucide-vue-next';
 import type {
   SidebarBoxItem,
   SidebarPaneEmits,
   SidebarPaneProps,
 } from '../../contract/components';
-import ActionButton from '../ui/ActionButton.vue';
+import type { SessionView } from '../../contract/schema';
 import { isSessionWorking } from '../../utils/format';
 
 const props = defineProps<SidebarPaneProps>();
@@ -15,46 +20,31 @@ const props = defineProps<SidebarPaneProps>();
 const emit = defineEmits<SidebarPaneEmits>();
 
 const boxes: SidebarBoxItem[] = [
-  { id: 'open', label: '받은 편지함 (Open)' },
   { id: 'pending_approval', label: '승인 대기' },
-  { id: 'closed', label: '종료됨 (Closed)' },
+  { id: 'open', label: '진행 중' },
+  { id: 'closed', label: '종료됨' },
 ];
 
-const resolvedLabelModes = computed(() => props.labelModes ?? DEFAULT_LABEL_MODES);
-
-const labelItems = computed(() =>
-  resolvedLabelModes.value.map((mode) => {
-    const target = mode.toLowerCase();
-    const matched = props.sessions.filter((sess) => sess.mode.toLowerCase() === target);
-    const hasBlocked = matched.some(
-      (sess) => sess.violation_count > 0 || sess.state.toUpperCase() === 'BLOCKED',
-    );
-    const hasWorking = matched.some((sess) => isSessionWorking(sess));
-    return {
-      mode,
-      upperMode: mode.toUpperCase(),
-      count: matched.length,
-      hasBlocked,
-      hasWorking,
-    };
-  }),
+const isHandoffView = computed(
+  () => props.activeView === 'thread_list' || props.activeView === 'thread_detail',
 );
+
+function sessionDotClass(sess: SessionView): string {
+  if (sess.violation_count > 0) {
+    return 'bg-status-blocked';
+  }
+  if (isSessionWorking(sess)) {
+    return 'bg-status-active animate-pulse';
+  }
+  return 'bg-status-idle';
+}
 </script>
 
 <template>
   <div class="flex flex-col gap-5 p-3">
-    <ActionButton
-      variant="primary"
-      class="w-full"
-      @click="emit('compose')"
-    >
-      <Plus class="h-4 w-4" />
-      <span>새 메시지</span>
-    </ActionButton>
-
     <section class="flex flex-col gap-1">
       <h2 class="px-2 text-meta font-semibold uppercase tracking-wider text-fg-muted">
-        메일함
+        핸드오프
       </h2>
       <button
         v-for="item in boxes"
@@ -62,7 +52,7 @@ const labelItems = computed(() =>
         type="button"
         class="flex items-center justify-between rounded-control px-2.5 py-2 text-body transition-colors"
         :class="
-          boxFilter === item.id && toModeFilter === ''
+          isHandoffView && boxFilter === item.id
             ? 'bg-surface-active text-fg-primary font-medium'
             : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
         "
@@ -86,7 +76,7 @@ const labelItems = computed(() =>
         <span
           v-if="item.id === 'pending_approval' && overview"
           class="font-mono text-meta"
-          :class="overview.pending_approval_count > 0 ? 'text-status-wait' : 'text-fg-secondary'"
+          :class="overview.pending_approval_count > 0 ? 'font-semibold text-status-wait' : 'text-fg-secondary'"
         >
           {{ overview.pending_approval_count }}
         </span>
@@ -105,47 +95,105 @@ const labelItems = computed(() =>
       </button>
     </section>
 
-    <section class="flex flex-col gap-0.5">
-      <h2 class="px-2 pb-0.5 text-meta font-semibold uppercase tracking-wider text-fg-muted">
-        라벨
+    <section class="flex flex-col gap-1">
+      <h2 class="px-2 text-meta font-semibold uppercase tracking-wider text-fg-muted">
+        활성 세션
       </h2>
       <button
-        v-for="item in labelItems"
-        :key="item.mode"
         type="button"
-        class="flex items-center justify-between rounded-control px-2.5 py-1.5 text-body transition-colors"
+        class="flex items-center justify-between rounded-control px-2.5 py-2 text-body transition-colors"
         :class="
-          toModeFilter.toLowerCase() === item.mode.toLowerCase()
+          activeView === 'session_list'
             ? 'bg-surface-active text-fg-primary font-medium'
             : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
         "
-        @click="emit('selectLabel', item.mode)"
+        @click="emit('selectSessionOverview')"
       >
         <span class="flex items-center gap-2">
+          <Activity class="h-4 w-4 text-status-active" />
+          <span>전체 세션</span>
+        </span>
+        <span class="font-mono text-meta text-fg-secondary">
+          {{ sessions.length }}
+        </span>
+      </button>
+
+      <div
+        v-if="sessions.length > 0"
+        class="flex flex-col gap-0.5 pl-1"
+      >
+        <button
+          v-for="sess in sessions"
+          :key="sess.id"
+          type="button"
+          class="flex items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-body transition-colors"
+          :class="
+            activeView === 'session_detail' && selectedSessionId === sess.id
+              ? 'bg-surface-active text-fg-primary font-medium'
+              : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
+          "
+          @click="emit('selectSession', sess.id)"
+        >
+          <span class="flex min-w-0 items-center gap-2">
+            <span
+              class="h-2 w-2 shrink-0 rounded-badge"
+              :class="sessionDotClass(sess)"
+            />
+            <span class="truncate font-mono text-code">
+              {{ sess.mode.toUpperCase() }} · {{ sess.id.slice(0, 8) }}
+            </span>
+          </span>
           <span
-            class="h-2 w-2 shrink-0 rounded-badge"
-            :class="
-              item.count === 0
-                ? 'bg-fg-muted'
-                : item.hasBlocked
-                  ? 'bg-status-blocked'
-                  : item.hasWorking
-                    ? 'bg-status-active animate-pulse'
-                    : 'bg-status-idle'
-            "
-          />
-          <span class="font-mono text-code">{{ item.upperMode }}</span>
+            v-if="sess.violation_count > 0"
+            class="shrink-0 font-mono text-code font-semibold text-status-blocked"
+          >
+            DENY {{ sess.violation_count }}
+          </span>
+          <span
+            v-else-if="isSessionWorking(sess)"
+            class="shrink-0 font-mono text-code text-status-active"
+          >
+            WORKING
+          </span>
+          <span
+            v-else
+            class="shrink-0 font-mono text-code text-status-idle"
+          >
+            IDLE
+          </span>
+        </button>
+      </div>
+      <p
+        v-else
+        class="px-2.5 py-1 text-meta text-fg-muted"
+      >
+        실행 중인 세션 없음
+      </p>
+    </section>
+
+    <section class="flex flex-col gap-1">
+      <h2 class="px-2 text-meta font-semibold uppercase tracking-wider text-fg-muted">
+        설정
+      </h2>
+      <button
+        type="button"
+        class="flex items-center justify-between rounded-control px-2.5 py-2 text-body transition-colors"
+        :class="
+          activeView === 'policy_catalog'
+            ? 'bg-surface-active text-fg-primary font-medium'
+            : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
+        "
+        @click="emit('selectPolicies')"
+      >
+        <span class="flex items-center gap-2">
+          <ShieldCheck class="h-4 w-4 text-status-info" />
+          <span>가드레일 정책</span>
         </span>
         <span
-          v-if="item.count > 0"
-          class="font-mono text-meta"
-          :class="
-            item.hasBlocked
-              ? 'font-semibold text-status-blocked'
-              : 'text-fg-secondary'
-          "
+          v-if="policyRuleCount !== undefined"
+          class="font-mono text-meta text-fg-secondary"
         >
-          {{ item.count }}
+          {{ policyRuleCount }}
         </span>
       </button>
     </section>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ArrowLeft, RotateCcw } from 'lucide-vue-next';
+import { ArrowLeft, ExternalLink, Lock, RotateCcw } from 'lucide-vue-next';
 import type {
   SessionDetailPaneEmits,
   SessionDetailPaneProps,
@@ -9,7 +9,6 @@ import { formatElapsed, isSessionWorking } from '../../utils/format';
 import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
-import PolicyRuleList from './PolicyRuleList.vue';
 
 const props = defineProps<SessionDetailPaneProps>();
 
@@ -33,14 +32,6 @@ onBeforeUnmount(() => {
 });
 
 const isWorking = computed(() => (props.session ? isSessionWorking(props.session) : false));
-
-const hasHotlAttentionState = computed(() => {
-  if (!props.session) {
-    return false;
-  }
-  const st = props.session.state.toUpperCase();
-  return st === 'WAIT' || st === 'BLOCKED';
-});
 
 const workingElapsed = computed(() => {
   if (!props.session) {
@@ -67,6 +58,10 @@ const filteredEvents = computed(() => {
   return reversed;
 });
 
+function isDenyDecision(decision: string): boolean {
+  return decision.trim().toLowerCase() === 'deny';
+}
+
 function handleReset(): void {
   if (!props.session || props.resetting) {
     return;
@@ -84,7 +79,7 @@ function handleReset(): void {
         @click="emit('back')"
       >
         <ArrowLeft class="h-4 w-4" />
-        <span>{{ backLabel ?? '목록으로' }}</span>
+        <span>{{ backLabel ?? '전체 세션' }}</span>
       </button>
     </div>
 
@@ -105,7 +100,7 @@ function handleReset(): void {
     <EmptyState
       v-else-if="!session && !error"
       title="세션을 찾을 수 없습니다"
-      description="조회 중인 세션이 종료되었거나 존재하지 않습니다. 목록으로 돌아가 다른 세션을 확인하세요."
+      description="조회 중인 세션이 종료되었거나 존재하지 않습니다. 전체 세션 목록으로 돌아가 다른 세션을 확인하세요."
     />
 
     <div
@@ -116,18 +111,25 @@ function handleReset(): void {
         <div class="flex flex-col gap-1.5">
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="font-mono text-page-title font-semibold text-fg-primary">
-              {{ session.mode }} · {{ session.id }}
+              {{ session.mode.toUpperCase() }} · {{ session.id }}
             </h2>
             <StatusBadge
-              v-if="hasHotlAttentionState"
-              :label="session.state"
+              v-if="session.violation_count > 0"
+              :label="`DENY ${session.violation_count}`"
+              tone="blocked"
             />
             <StatusBadge :label="isWorking ? 'WORKING' : 'IDLE'" />
           </div>
           <div class="flex flex-wrap items-center gap-2 font-mono text-code">
             <span
               class="h-2 w-2 shrink-0 rounded-badge"
-              :class="isWorking ? 'bg-status-active animate-pulse' : 'bg-status-idle'"
+              :class="
+                session.violation_count > 0
+                  ? 'bg-status-blocked'
+                  : isWorking
+                    ? 'bg-status-active animate-pulse'
+                    : 'bg-status-idle'
+              "
             />
             <template v-if="isWorking">
               <span class="font-medium text-status-active">WORKING</span>
@@ -156,12 +158,39 @@ function handleReset(): void {
           </div>
           <div class="flex flex-wrap items-center gap-3 font-mono text-code text-fg-secondary">
             <span>PID: {{ session.pid }}</span>
-            <span>Violations: {{ session.violation_count }}</span>
-            <span v-if="session.active_handoff_id">Active: {{ session.active_handoff_id }}</span>
+            <span>DENY: {{ session.violation_count }}</span>
+            <button
+              v-if="session.active_handoff_id && session.active_root_id"
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1 text-status-info hover:underline"
+              @click="emit('openThread', session.active_root_id)"
+            >
+              <span>Active: {{ session.active_handoff_id }}</span>
+              <ExternalLink class="h-3 w-3" />
+            </button>
+            <span v-else-if="session.active_handoff_id">
+              Active: {{ session.active_handoff_id }}
+            </span>
           </div>
           <p class="font-mono text-code text-fg-muted">
             {{ session.workspace }}
           </p>
+          <div
+            v-if="session.allowed_write_paths && session.allowed_write_paths.length > 0"
+            class="mt-1 flex flex-wrap items-center gap-1.5"
+          >
+            <span class="inline-flex items-center gap-1 text-meta font-medium text-fg-secondary">
+              <Lock class="h-3.5 w-3.5 text-status-wait" />
+              <span>Scope Lock:</span>
+            </span>
+            <span
+              v-for="path in session.allowed_write_paths"
+              :key="path"
+              class="rounded-control border border-status-info-border bg-status-info-bg px-2 py-0.5 font-mono text-code text-status-info"
+            >
+              {{ path }}
+            </span>
+          </div>
         </div>
 
         <ActionButton
@@ -171,14 +200,14 @@ function handleReset(): void {
           @click="handleReset"
         >
           <RotateCcw class="h-4 w-4" />
-          <span>위반 초기화</span>
+          <span>DENY 초기화</span>
         </ActionButton>
       </header>
 
       <section class="flex flex-col gap-3">
         <div class="flex items-center justify-between">
           <h3 class="text-section-title font-semibold text-fg-primary">
-            최근 이벤트 ({{ filteredEvents.length }})
+            실시간 도구 호출 로그 ({{ filteredEvents.length }})
           </h3>
           <div class="flex items-center gap-1 rounded-control border border-border-subtle bg-surface p-0.5">
             <button
@@ -225,17 +254,21 @@ function handleReset(): void {
             class="rounded-panel border border-border-subtle bg-surface p-3"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <StatusBadge :label="ev.decision" />
                 <span class="font-mono text-code font-semibold text-fg-primary">
                   {{ ev.tool }}
                 </span>
-                <span
-                  v-if="ev.rule_name"
-                  class="font-mono text-code text-fg-muted"
+                <button
+                  v-if="isDenyDecision(ev.decision) && ev.rule_name"
+                  type="button"
+                  class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code text-status-blocked transition-opacity hover:opacity-85"
+                  :title="`정책 규칙 ${ev.rule_name} 보기`"
+                  @click="emit('openPolicyRule', session.mode, ev.rule_name)"
                 >
-                  [{{ ev.rule_name }}]
-                </span>
+                  <span>[{{ ev.rule_name }}]</span>
+                  <ExternalLink class="h-3 w-3" />
+                </button>
               </div>
               <span class="font-mono text-code text-fg-muted">
                 {{ ev.timestamp }}
@@ -252,10 +285,6 @@ function handleReset(): void {
             </p>
           </article>
         </div>
-      </section>
-
-      <section>
-        <PolicyRuleList :policy="policy" />
       </section>
     </div>
   </div>

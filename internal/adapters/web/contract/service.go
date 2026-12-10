@@ -29,6 +29,7 @@ type ThreadService interface {
 type SessionService interface {
 	ListSessions(ctx context.Context) (schema.SessionListResponse, error)
 	GetSessionPolicy(ctx context.Context, sessionID string) (schema.SessionPolicyResponse, error)
+	GetWorkspacePolicies(ctx context.Context) (schema.WorkspacePoliciesResponse, error)
 	ResetViolations(ctx context.Context, sessionID string) (schema.ResetViolationsResponse, error)
 }
 

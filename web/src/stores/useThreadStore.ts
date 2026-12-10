@@ -26,7 +26,7 @@ export const useThreadStore = defineStore('thread', () => {
   const selectedRootId = ref<string | null>(null);
   const selectedThread = ref<ThreadDetailResponse | null>(null);
   const boxFilter = ref<ThreadBoxFilter>('open');
-  const toModeFilter = ref<string>('');
+  const modeFilter = ref<string>('');
   const loading = ref<boolean>(false);
   const actionPendingId = ref<string | null>(null);
   const error = ref<string | null>(null);
@@ -46,9 +46,9 @@ export const useThreadStore = defineStore('thread', () => {
     error.value = null;
     try {
       const filter: ThreadFilter = { box: boxFilter.value };
-      const mode = toModeFilter.value.trim();
+      const mode = modeFilter.value.trim();
       if (mode !== '') {
-        filter.to_mode = mode;
+        filter.mode = mode;
       }
       const res = await api.listThreads(filter);
       threads.value = res.threads;
@@ -87,13 +87,12 @@ export const useThreadStore = defineStore('thread', () => {
 
   async function setBoxFilter(box: ThreadBoxFilter): Promise<void> {
     boxFilter.value = box;
-    toModeFilter.value = '';
+    modeFilter.value = '';
     await fetchThreads();
   }
 
-  async function setToModeFilter(mode: string): Promise<void> {
-    toModeFilter.value = mode;
-    boxFilter.value = 'open';
+  async function setModeFilter(mode: string): Promise<void> {
+    modeFilter.value = mode;
     await fetchThreads();
   }
 
@@ -210,7 +209,7 @@ export const useThreadStore = defineStore('thread', () => {
     selectedRootId,
     selectedThread,
     boxFilter,
-    toModeFilter,
+    modeFilter,
     loading,
     actionPendingId,
     error,
@@ -219,7 +218,7 @@ export const useThreadStore = defineStore('thread', () => {
     selectThread,
     clearSelection,
     setBoxFilter,
-    setToModeFilter,
+    setModeFilter,
     sendMessage,
     approveMessage,
     rejectMessage,

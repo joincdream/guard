@@ -1237,3 +1237,128 @@ func TestSessionService_GetSessionPolicy_WarningDedupeAndReset(t *testing.T) {
 		t.Errorf("unexpected warning log level/category: %+v", logs[2])
 	}
 }
+
+// AG-6: Bidirectional ThreadFilter.Mode matches either From.Mode or To.Mode across all boxes.
+func TestThreadService_AG6_BidirectionalModeFilter(t *testing.T) {
+	now := time.Now().UTC()
+	hRepo := &mockHandoffRepo{
+		messages: []schema.Message{
+			{
+				ID: "r-plan-to-dev", RootID: "r-plan-to-dev", Type: "task", Status: "pending_approval",
+				From: schema.NodeRef{Mode: "plan", SessionID: "plan-1"}, To: schema.NodeRef{Mode: "dev"},
+				Summary: "Plan to Dev pending", CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-10 * time.Minute),
+			},
+			{
+				ID: "r-dev-to-test", RootID: "r-dev-to-test", Type: "verify", Status: "sent",
+				From: schema.NodeRef{Mode: "dev", SessionID: "dev-1"}, To: schema.NodeRef{Mode: "test"},
+				Summary: "Dev to Test open", CreatedAt: now.Add(-5 * time.Minute), UpdatedAt: now.Add(-5 * time.Minute),
+			},
+			{
+				ID: "r-test-to-review", RootID: "r-test-to-review", Type: "review", Status: "sent",
+				From: schema.NodeRef{Mode: "test"}, To: schema.NodeRef{Mode: "review"},
+				Summary: "Test to Review open", CreatedAt: now.Add(-2 * time.Minute), UpdatedAt: now.Add(-2 * time.Minute),
+			},
+		},
+	}
+	svc := service.NewThreadService("/ws", hRepo, &mockSessionRepo{}, &mockFileReader{}, &mockGitInspector{}, &spyEventBroker{})
+
+	// Bidirectional mode=plan matches r-plan-to-dev even in pending_approval box (From.Mode == plan).
+	assertThreadCount(t, svc, "pending_approval&mode=plan", schema.ThreadFilter{Box: "pending_approval", Mode: "plan"}, 1, "r-plan-to-dev")
+	// Case-insensitive mode=DEV matches both r-plan-to-dev (To.Mode) and r-dev-to-test (From.Mode).
+	assertThreadCount(t, svc, "open&mode=DEV", schema.ThreadFilter{Box: "open", Mode: "DEV"}, 2, "")
+	// Bidirectional mode=test matches r-dev-to-test (To.Mode) and r-test-to-review (From.Mode).
+	assertThreadCount(t, svc, "open&mode=test", schema.ThreadFilter{Box: "open", Mode: "test"}, 2, "")
+	// Legacy unidirectional to_mode=plan does not match r-plan-to-dev (From.Mode=plan, To.Mode=dev).
+	assertThreadCount(t, svc, "pending_approval&to_mode=plan", schema.ThreadFilter{Box: "pending_approval", ToMode: "plan"}, 0, "")
+}
+
+// AG-6: GetWorkspacePolicies returns all rules without session/mode filtering, guarantees non-nil slice, and emits deduped warnings.
+func TestSessionService_AG6_GetWorkspacePolicies(t *testing.T) {
+	ctx := context.Background()
+	broker := &spyEventBroker{}
+	pRepo := &mockPolicyRepo{
+		snap: contract.PolicySnapshot{
+			Source:   "/ws/guard-policy.yaml",
+			Warnings: []string{"warn-1"},
+			Rules: []schema.PolicyRuleView{
+				{Name: "dev-rule", Mode: "DEV", Type: "write_deny"},
+				{Name: "plan-rule", Mode: "PLAN", Type: "write_deny"},
+				{Name: "global-rule", Mode: "ALL", Type: "exec_deny"},
+			},
+		},
+	}
+	// Works even with 0 active sessions.
+	svc := service.NewSessionService("/ws", &mockSessionRepo{}, &mockHandoffRepo{}, pRepo, broker)
+
+	got, err := svc.GetWorkspacePolicies(ctx)
+	if err != nil {
+		t.Fatalf("GetWorkspacePolicies failed: %v", err)
+	}
+	if got.WorkspaceRoot != "/ws" || got.PolicySource != "/ws/guard-policy.yaml" || len(got.Rules) != 3 {
+		t.Fatalf("unexpected WorkspacePoliciesResponse: %+v", got)
+	}
+	if len(broker.SystemLogs()) != 1 {
+		t.Errorf("expected 1 policy warning system log, got %d", len(broker.SystemLogs()))
+	}
+	// Duplicate call does not re-emit identical warning.
+	if _, err := svc.GetWorkspacePolicies(ctx); err != nil {
+		t.Fatalf("second GetWorkspacePolicies failed: %v", err)
+	}
+	if len(broker.SystemLogs()) != 1 {
+		t.Errorf("expected deduped 1 warning log, got %d", len(broker.SystemLogs()))
+	}
+
+	// Empty rules must still be non-nil slice (so JSON serializes as []).
+	emptySvc := service.NewSessionService("/ws", &mockSessionRepo{}, &mockHandoffRepo{}, &mockPolicyRepo{}, &spyEventBroker{})
+	emptyResp, err := emptySvc.GetWorkspacePolicies(ctx)
+	if err != nil {
+		t.Fatalf("GetWorkspacePolicies empty failed: %v", err)
+	}
+	if emptyResp.Rules == nil || len(emptyResp.Rules) != 0 {
+		t.Errorf("expected non-nil empty Rules slice, got %#v", emptyResp.Rules)
+	}
+}
+
+// AG-6: ListSessions resolves ActiveRootID from child ActiveHandoffID to its thread RootID.
+func TestSessionService_AG6_ActiveRootIDMapping(t *testing.T) {
+	now := time.Now().UTC()
+	hRepo := &mockHandoffRepo{
+		messages: []schema.Message{
+			{
+				ID: "root-100", RootID: "root-100", Status: "sent",
+				From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"},
+				Summary: "Root task",
+			},
+			{
+				ID: "child-101", RootID: "root-100", ParentID: "root-100", Status: "sent",
+				From: schema.NodeRef{Mode: "dev"}, To: schema.NodeRef{Mode: "test"},
+				Summary: "Child verify task",
+			},
+		},
+	}
+	sRepo := &mockSessionRepo{
+		sessions: []schema.SessionView{
+			{ID: "s-child", Mode: "TEST", UpdatedAt: now, ActiveHandoffID: "child-101"},
+			{ID: "s-missing", Mode: "DEV", UpdatedAt: now, ActiveHandoffID: "no-such-msg"},
+			{ID: "s-none", Mode: "PLAN", UpdatedAt: now},
+		},
+	}
+	svc := service.NewSessionService("/ws", sRepo, hRepo, &mockPolicyRepo{}, &spyEventBroker{})
+	resp, err := svc.ListSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ListSessions failed: %v", err)
+	}
+	byID := make(map[string]schema.SessionView, len(resp.Sessions))
+	for _, s := range resp.Sessions {
+		byID[s.ID] = s
+	}
+	if byID["s-child"].ActiveRootID != "root-100" || byID["s-child"].ActiveTaskSummary != "Child verify task" {
+		t.Errorf("s-child unexpected mapping: root=%q summary=%q", byID["s-child"].ActiveRootID, byID["s-child"].ActiveTaskSummary)
+	}
+	if byID["s-missing"].ActiveRootID != "" {
+		t.Errorf("s-missing expected empty ActiveRootID, got %q", byID["s-missing"].ActiveRootID)
+	}
+	if byID["s-none"].ActiveRootID != "" {
+		t.Errorf("s-none expected empty ActiveRootID, got %q", byID["s-none"].ActiveRootID)
+	}
+}

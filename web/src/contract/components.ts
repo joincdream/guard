@@ -10,17 +10,22 @@ import type { LogCategoryFilter, LogEntry, LogLevelFilter } from './logging';
 import type {
   Message,
   OverviewResponse,
-  SessionPolicyResponse,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
   ThreadSummary,
+  WorkspacePoliciesResponse,
 } from './schema';
 import type { ToastItem } from './store';
 
 export type LabelMode = 'plan' | 'dev' | 'test' | 'review';
 
-export type MainViewMode = 'list' | 'thread' | 'session';
+export type MainViewMode =
+  | 'thread_list'
+  | 'thread_detail'
+  | 'session_list'
+  | 'session_detail'
+  | 'policy_catalog';
 
 export const DEFAULT_LABEL_MODES: readonly LabelMode[] = [
   'plan',
@@ -36,29 +41,32 @@ export interface SidebarBoxItem {
 
 export interface SidebarPaneProps {
   overview: OverviewResponse | null;
+  activeView: MainViewMode;
   boxFilter: ThreadBoxFilter;
-  toModeFilter: string;
+  selectedSessionId: string | null;
   sessions: SessionView[];
-  labelModes?: readonly string[];
+  policyRuleCount?: number;
 }
 
 export interface SidebarPaneEmits {
-  compose: [];
   selectBox: [box: ThreadBoxFilter];
-  selectLabel: [mode: string];
+  selectSessionOverview: [];
+  selectSession: [sessionId: string];
+  selectPolicies: [];
 }
 
 export interface ThreadListPaneProps {
   viewTitle: string;
   threads: ThreadSummary[];
   loading: boolean;
+  modeFilter: string;
+  labelModes?: readonly string[];
   selectedRootId?: string | null;
-  activeSessions?: SessionView[];
 }
 
 export interface ThreadListPaneEmits {
   selectThread: [rootId: string];
-  selectSession: [sessionId: string];
+  selectModeFilter: [mode: string];
 }
 
 export interface ThreadDetailPaneProps {
@@ -81,11 +89,20 @@ export interface ThreadDetailPaneEmits {
   deleteThread: [rootId: string];
   deleteMessage: [message: Message];
   openFile: [path: string];
+  openSession: [sessionId: string];
+}
+
+export interface SessionListPaneProps {
+  sessions: SessionView[];
+  loading: boolean;
+}
+
+export interface SessionListPaneEmits {
+  selectSession: [sessionId: string];
 }
 
 export interface SessionDetailPaneProps {
   session: SessionView | null;
-  policy: SessionPolicyResponse | null;
   loading: boolean;
   resetting?: boolean;
   error: string | null;
@@ -95,10 +112,26 @@ export interface SessionDetailPaneProps {
 export interface SessionDetailPaneEmits {
   back: [];
   resetViolations: [sessionId: string];
+  openThread: [rootId: string];
+  openPolicyRule: [mode: string, ruleName: string];
+}
+
+export interface PolicyCatalogPaneProps {
+  policies: WorkspacePoliciesResponse | null;
+  activeMode: string;
+  highlightRuleName?: string | null;
+  loading: boolean;
+  error: string | null;
+  labelModes?: readonly string[];
+}
+
+export interface PolicyCatalogPaneEmits {
+  selectMode: [mode: string];
 }
 
 export interface AppShellProps {
   overview: OverviewResponse | null;
+  denySessionCount: number;
   connectionState: SSEConnectionState;
   notificationPermission: string;
   logCount?: number;
@@ -108,6 +141,8 @@ export interface AppShellProps {
 export interface AppShellEmits {
   requestNotification: [];
   toggleLogDrawer: [];
+  jumpPending: [];
+  jumpDenySessions: [];
 }
 
 export interface ToastContainerProps {

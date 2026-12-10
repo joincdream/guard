@@ -139,7 +139,7 @@ func (s *threadService) ListThreads(ctx context.Context, filter schema.ThreadFil
 			st = &tsCopy
 		}
 		summary := buildThreadSummary(rootID, group, st)
-		if !matchesThreadFilter(group, summary, box, filter.ToMode, filter.SessionID) {
+		if !matchesThreadFilter(group, summary, box, filter.Mode, filter.ToMode, filter.SessionID) {
 			continue
 		}
 		threads = append(threads, summary)
@@ -502,6 +502,7 @@ func matchesThreadFilter(
 	group []schema.Message,
 	summary schema.ThreadSummary,
 	box string,
+	modeFilter string,
 	toMode string,
 	sessionID string,
 ) bool {
@@ -519,6 +520,9 @@ func matchesThreadFilter(
 			return false
 		}
 	}
+	if mode := strings.TrimSpace(modeFilter); mode != "" && !groupHasMode(group, mode) {
+		return false
+	}
 	if mode := strings.TrimSpace(toMode); mode != "" && !groupHasToMode(group, mode) {
 		return false
 	}
@@ -526,6 +530,15 @@ func matchesThreadFilter(
 		return false
 	}
 	return true
+}
+
+func groupHasMode(group []schema.Message, mode string) bool {
+	for _, msg := range group {
+		if strings.EqualFold(msg.From.Mode, mode) || strings.EqualFold(msg.To.Mode, mode) {
+			return true
+		}
+	}
+	return false
 }
 
 func groupHasToMode(group []schema.Message, mode string) bool {
