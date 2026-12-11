@@ -45,10 +45,6 @@ const resettingSession = ref(false);
 
 const notificationPermission = ref<string>(readNotificationPermission());
 
-const denySessionCount = computed(
-  () => sessionStore.sessions.filter((sess) => sess.violation_count > 0).length,
-);
-
 const availableModes = computed<string[]>(() => {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -209,10 +205,6 @@ async function handleSelectPolicies(): Promise<void> {
 
 async function handleJumpPending(): Promise<void> {
   await handleSelectBox('pending_approval');
-}
-
-function handleJumpDenySessions(): void {
-  handleSelectSessionOverview();
 }
 
 async function handleOpenPolicyRule(mode: string, ruleName: string): Promise<void> {
@@ -398,7 +390,6 @@ onBeforeUnmount(() => {
 <template>
   <AppShell
     :overview="threadStore.overview"
-    :deny-session-count="denySessionCount"
     :connection-state="eventSync.connectionState"
     :notification-permission="notificationPermission"
     :log-count="logStore.logs.length"
@@ -406,7 +397,6 @@ onBeforeUnmount(() => {
     @request-notification="handleRequestNotification"
     @toggle-log-drawer="logStore.toggleDrawer"
     @jump-pending="handleJumpPending"
-    @jump-deny-sessions="handleJumpDenySessions"
   >
     <template #sidebar>
       <SidebarPane

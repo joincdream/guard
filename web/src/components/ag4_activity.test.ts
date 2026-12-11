@@ -129,6 +129,19 @@ describe('AG-4 & AG-6 Session Activity UI (SidebarPane, SessionListPane, Session
         updated_at: '2026-12-05T10:00:25Z',
         events: [],
       },
+      {
+        id: 'rev-i2',
+        mode: 'REVIEW',
+        state: 'BLOCKED',
+        activity_state: 'idle',
+        last_activity_at: '2026-12-05T09:59:00Z',
+        pid: 1004,
+        workspace: '/workspace/guard-ag4',
+        violation_count: 2,
+        created_at: '2026-12-05T09:50:00Z',
+        updated_at: '2026-12-05T09:59:00Z',
+        events: [],
+      },
     ];
 
     const deps = createActivityApi(sessions);
@@ -137,19 +150,26 @@ describe('AG-4 & AG-6 Session Activity UI (SidebarPane, SessionListPane, Session
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    // 1. SidebarPane individual session indicators (AG-6 3.4):
-    // - violation_count > 0 -> bg-status-blocked + DENY N
-    // - WORKING -> bg-status-active + animate-pulse
-    // - IDLE -> bg-status-idle (not pulsing)
+    // 1. SidebarPane individual session indicators (AG-8):
+    // - Status dot always reflects real-time WORKING (bg-status-active + animate-pulse) / IDLE (bg-status-idle)
+    // - violation_count > 0 keeps the real-time WORKING/IDLE dot and shows DENY N as a separate auxiliary badge
     const devSessBtn = findSidebarSessionButton(wrapper, 'dev-w1');
     const planSessBtn = findSidebarSessionButton(wrapper, 'plan-i1');
     const testSessBtn = findSidebarSessionButton(wrapper, 'test-b1');
+    const reviewSessBtn = findSidebarSessionButton(wrapper, 'rev-i2');
 
     expect(devSessBtn?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
     expect(planSessBtn?.find('.bg-status-idle').exists()).toBe(true);
     expect(planSessBtn?.find('.animate-pulse').exists()).toBe(false);
-    expect(testSessBtn?.find('.bg-status-blocked').exists()).toBe(true);
+    expect(testSessBtn?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
+    expect(testSessBtn?.find('.bg-status-blocked').exists()).toBe(false);
+    expect(testSessBtn?.text()).toContain('WORKING');
     expect(testSessBtn?.text()).toContain('DENY 3');
+    expect(reviewSessBtn?.find('.bg-status-idle').exists()).toBe(true);
+    expect(reviewSessBtn?.find('.animate-pulse').exists()).toBe(false);
+    expect(reviewSessBtn?.find('.bg-status-blocked').exists()).toBe(false);
+    expect(reviewSessBtn?.text()).toContain('IDLE');
+    expect(reviewSessBtn?.text()).toContain('DENY 2');
 
     // 2. Navigate to SessionListPane ("전체 세션")
     const allSessionsBtn = findSidebarAllSessionsButton(wrapper);

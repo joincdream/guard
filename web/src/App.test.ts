@@ -613,9 +613,12 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(closedBtn?.classes()).not.toContain('bg-surface-active');
 
     // Individual active sessions appear in sidebar under 활성 세션
+    // AG-8: status dot always reflects real-time WORKING/IDLE; DENY N is a separate auxiliary badge
     const devSess = findSidebarSession(wrapper, 'dev-01');
     const testSess = findSidebarSession(wrapper, 'test-01');
-    expect(devSess?.find('.bg-status-blocked').exists()).toBe(true);
+    expect(devSess?.find('.bg-status-idle').exists()).toBe(true);
+    expect(devSess?.find('.bg-status-blocked').exists()).toBe(false);
+    expect(devSess?.text()).toContain('IDLE');
     expect(devSess?.text()).toContain('DENY 3');
     expect(testSess?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
 

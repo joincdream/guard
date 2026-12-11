@@ -46,7 +46,7 @@ function createAg6Api(options: {
   const overview: OverviewResponse = {
     workspace_root: '/workspace/guard-ag6',
     active_sessions: sessions.length,
-    blocked_sessions: 0, // intentionally 0 to verify denySessionCount uses violation_count > 0
+    blocked_sessions: 0,
     pending_approval_count: 2,
     active_threads_count: 1,
     closed_threads_count: 0,
@@ -186,12 +186,12 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
     w2.unmount();
   });
 
-  it('Topbar DENY 세션 count uses violation_count > 0 (not overview.blocked_sessions) and quick jumps work', async () => {
+  it('Topbar omits DENY 세션 button (AG-8) while keeping 승인 대기 quick jump', async () => {
     const sessions: SessionView[] = [
       {
         id: 'dev-01',
         mode: 'DEV',
-        state: 'ACTIVE', // backend state is ACTIVE, but violation_count === 1
+        state: 'ACTIVE',
         activity_state: 'idle',
         pid: 1001,
         workspace: '/workspace/guard-ag6',
@@ -201,22 +201,18 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
         events: [],
       },
     ];
-    const { api, events } = createAg6Api({ sessions, overview: { blocked_sessions: 0, pending_approval_count: 2 } });
+    const { api, events } = createAg6Api({ sessions, overview: { blocked_sessions: 1, pending_approval_count: 2 } });
     setStoreDependencies({ api, events });
 
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
     const header = wrapper.find('header');
-    const denyBtn = header.findAll('button').find((b) => /DENY 세션.*1/.test(b.text()));
+    const denyBtn = header.findAll('button').find((b) => /DENY 세션/.test(b.text()));
     const pendingBtn = header.findAll('button').find((b) => /승인 대기.*2/.test(b.text()));
-    expect(denyBtn).toBeDefined();
+    expect(denyBtn).toBeUndefined();
+    expect(header.text()).not.toContain('DENY 세션');
     expect(pendingBtn).toBeDefined();
-
-    // Click DENY 세션: 1 -> jumps to SessionListPane
-    await denyBtn?.trigger('click');
-    await flushPromises();
-    expect(wrapper.find('main').text()).toContain('dev-01');
 
     // Click 승인 대기: 2 -> jumps to ThreadListPane (box=pending_approval)
     vi.mocked(api.listThreads).mockClear();

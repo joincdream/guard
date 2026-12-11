@@ -131,7 +131,6 @@ export interface PolicyCatalogPaneEmits {
 
 export interface AppShellProps {
   overview: OverviewResponse | null;
-  denySessionCount: number;
   connectionState: SSEConnectionState;
   notificationPermission: string;
   logCount?: number;
@@ -142,7 +141,6 @@ export interface AppShellEmits {
   requestNotification: [];
   toggleLogDrawer: [];
   jumpPending: [];
-  jumpDenySessions: [];
 }
 
 export interface ToastContainerProps {
