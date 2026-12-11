@@ -153,7 +153,7 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 	}
 
 	if c.shouldAutoApprove(created) {
-		res, err := c.Approve(ctx, created.ID, "system(auto-approve)")
+		res, err := c.Approve(ctx, created.ID, "", "system(auto-approve)")
 		if err != nil {
 			return created, nil
 		}
@@ -162,9 +162,13 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 	return created, nil
 }
 
-func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveResult, error) {
+func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (ApproveResult, error) {
 	if !ValidSafeID(id) {
 		return ApproveResult{}, fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
+	}
+	cleanComment := strings.TrimSpace(comment)
+	if len([]rune(cleanComment)) > 2000 {
+		return ApproveResult{}, fmt.Errorf("%w: approve_comment must be at most 2000 characters", ErrInvalidItem)
 	}
 	it, err := c.store.Get(ctx, id)
 	if err != nil {
@@ -208,6 +212,9 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 	if targetSessionID != "" {
 		note = fmt.Sprintf("approved and sent to %s", targetSessionID)
 	}
+	if cleanComment != "" {
+		note = fmt.Sprintf("%s — %s", note, cleanComment)
+	}
 
 	updated, err := c.store.Transition(ctx, id, StatusSent, StatusTransition{
 		From:      it.Status,
@@ -216,6 +223,7 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 		Note:      note,
 		Timestamp: now,
 	}, func(cur *HandoffItem) error {
+		cur.ApproveComment = cleanComment
 		if targetSessionID != "" {
 			cur.To.SessionID = targetSessionID
 		}
@@ -226,6 +234,17 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 	})
 	if err != nil {
 		return ApproveResult{}, err
+	}
+
+	if cleanComment != "" {
+		if _, err := c.board.Append(BoardEntry{
+			Ticket:     *updated,
+			EventLabel: "APPROVED",
+			Note:       "",
+			Timestamp:  now,
+		}); err != nil {
+			return ApproveResult{}, err
+		}
 	}
 
 	scopeLocked := ShouldApplyScopeLock(*updated, targetMode, nil)

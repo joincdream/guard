@@ -1,11 +1,14 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type {
+  ApproveMessageRequest,
   ApproveMessageResponse,
+  ApprovePreset,
   DeleteResponse,
   Message,
   OverviewResponse,
   RejectMessageRequest,
+  SaveApprovePresetRequest,
   SendMessageRequest,
   ThreadBoxFilter,
   ThreadDetailResponse,
@@ -27,6 +30,7 @@ export const useThreadStore = defineStore('thread', () => {
   const selectedThread = ref<ThreadDetailResponse | null>(null);
   const boxFilter = ref<ThreadBoxFilter>('open');
   const modeFilter = ref<string>('');
+  const approvePresets = ref<ApprovePreset[]>([]);
   const loading = ref<boolean>(false);
   const actionPendingId = ref<string | null>(null);
   const error = ref<string | null>(null);
@@ -134,14 +138,54 @@ export const useThreadStore = defineStore('thread', () => {
     return runAction('send', () => api.sendMessage(req), (msg) => msg.root_id || msg.id);
   }
 
-  function approveMessage(id: string): Promise<ApproveMessageResponse> {
+  function approveMessage(
+    id: string,
+    req?: ApproveMessageRequest,
+  ): Promise<ApproveMessageResponse> {
     const { api } = getStoreDependencies();
-    return runAction(id, () => api.approveMessage(id), (res) => res.message.root_id);
+    return runAction(id, () => api.approveMessage(id, req), (res) => res.message.root_id);
   }
 
   function rejectMessage(id: string, req: RejectMessageRequest): Promise<Message> {
     const { api } = getStoreDependencies();
     return runAction(id, () => api.rejectMessage(id, req), (msg) => msg.root_id);
+  }
+
+  async function fetchApprovePresets(): Promise<void> {
+    const { api } = getStoreDependencies();
+    try {
+      const res = await api.listApprovePresets();
+      approvePresets.value = res.presets;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to load approve presets');
+    }
+  }
+
+  async function saveApprovePreset(req: SaveApprovePresetRequest): Promise<ApprovePreset> {
+    const { api } = getStoreDependencies();
+    error.value = null;
+    try {
+      const saved = await api.saveApprovePreset(req);
+      const next = approvePresets.value.filter((p) => p.id !== saved.id);
+      approvePresets.value = [saved, ...next];
+      return saved;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to save approve preset');
+      throw err;
+    }
+  }
+
+  async function deleteApprovePreset(id: string): Promise<DeleteResponse> {
+    const { api } = getStoreDependencies();
+    error.value = null;
+    try {
+      const res = await api.deleteApprovePreset(id);
+      approvePresets.value = approvePresets.value.filter((p) => p.id !== id);
+      return res;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to delete approve preset');
+      throw err;
+    }
   }
 
   function closeThread(rootId: string): Promise<ThreadStateResponse> {
@@ -210,6 +254,7 @@ export const useThreadStore = defineStore('thread', () => {
     selectedThread,
     boxFilter,
     modeFilter,
+    approvePresets,
     loading,
     actionPendingId,
     error,
@@ -222,6 +267,9 @@ export const useThreadStore = defineStore('thread', () => {
     sendMessage,
     approveMessage,
     rejectMessage,
+    fetchApprovePresets,
+    saveApprovePreset,
+    deleteApprovePreset,
     closeThread,
     reopenThread,
     deleteThread,

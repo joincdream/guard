@@ -259,7 +259,7 @@ func TestControlTower_V2NoModalForNonPendingTickets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if _, err := coord.Approve(ctx, item.ID, "user"); err != nil {
+	if _, err := coord.Approve(ctx, item.ID, "", "user"); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
 

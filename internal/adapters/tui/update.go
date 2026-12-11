@@ -188,7 +188,7 @@ func (m *controlTower) approveActiveHandoff() {
 	)
 	switch {
 	case m.coord != nil:
-		res, err = m.coord.Approve(context.Background(), id, "user")
+		res, err = m.coord.Approve(context.Background(), id, "", "user")
 	case m.handoffMgr != nil:
 		res, err = handoff.ApproveAndRoute(m.handoffMgr, m.sessMgr, m.workspaceRoot, id)
 	default:

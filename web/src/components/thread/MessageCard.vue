@@ -7,6 +7,7 @@ import {
   Check,
   FileText,
   Lock,
+  MessageSquarePlus,
   Trash2,
   XCircle,
 } from 'lucide-vue-next';
@@ -32,6 +33,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   approve: [id: string];
+  approveWithComment: [message: Message];
   reject: [message: Message];
   deleteMessage: [message: Message];
   openFile: [path: string];
@@ -211,6 +213,14 @@ const isLongLegacySummary = computed<boolean>(() => {
     </div>
 
     <div
+      v-if="message.approve_comment"
+      class="rounded-control border border-status-active-border bg-status-active-bg px-3 py-2 text-meta text-status-active"
+    >
+      <span class="font-semibold">승인 코멘트:</span>
+      <span class="whitespace-pre-wrap break-words">{{ message.approve_comment }}</span>
+    </div>
+
+    <div
       v-if="message.reject_reason"
       class="rounded-control border border-status-blocked-border bg-status-blocked-bg px-3 py-2 text-meta text-status-blocked"
     >
@@ -260,6 +270,14 @@ const isLongLegacySummary = computed<boolean>(() => {
       >
         <Check class="h-4 w-4" />
         <span>승인</span>
+      </ActionButton>
+      <ActionButton
+        variant="ghost"
+        :disabled="isPending"
+        @click="emit('approveWithComment', message)"
+      >
+        <MessageSquarePlus class="h-4 w-4" />
+        <span>코멘트 승인</span>
       </ActionButton>
       <ActionButton
         variant="danger"

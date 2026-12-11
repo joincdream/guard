@@ -22,7 +22,7 @@ type mockHandoffRepo struct {
 	listErr           error
 	getThreadStateErr error
 	sendFn            func(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
-	apprFn            func(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
+	apprFn            func(ctx context.Context, id, comment, actor string) (schema.ApproveMessageResponse, error)
 	rejectFn          func(ctx context.Context, id, reason, actor string) (schema.Message, error)
 	closeFn           func(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)
 	reopenFn          func(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)
@@ -87,11 +87,11 @@ func (m *mockHandoffRepo) Send(ctx context.Context, req schema.SendMessageReques
 	return schema.Message{ID: "hnd-new", RootID: "hnd-new", Type: req.Type, Summary: req.Summary, Status: "pending_approval"}, nil
 }
 
-func (m *mockHandoffRepo) Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error) {
+func (m *mockHandoffRepo) Approve(ctx context.Context, id, comment, actor string) (schema.ApproveMessageResponse, error) {
 	if m.apprFn != nil {
-		return m.apprFn(ctx, id, actor)
+		return m.apprFn(ctx, id, comment, actor)
 	}
-	return schema.ApproveMessageResponse{Message: schema.Message{ID: id, Status: "sent"}}, nil
+	return schema.ApproveMessageResponse{Message: schema.Message{ID: id, Status: "sent", ApproveComment: comment}}, nil
 }
 
 func (m *mockHandoffRepo) Reject(ctx context.Context, id, reason, actor string) (schema.Message, error) {
@@ -487,7 +487,7 @@ func TestThreadService_MutationsValidationAndNotify(t *testing.T) {
 	if _, err := svc.SendMessage(ctx, schema.SendMessageRequest{Type: "task", To: schema.NodeRef{Mode: "dev"}, Summary: "go"}); err != nil {
 		t.Fatalf("SendMessage failed: %v", err)
 	}
-	if _, err := svc.ApproveMessage(ctx, "m1"); err != nil {
+	if _, err := svc.ApproveMessage(ctx, "m1", schema.ApproveMessageRequest{}); err != nil {
 		t.Fatalf("ApproveMessage failed: %v", err)
 	}
 	if _, err := svc.RejectMessage(ctx, "m1", schema.RejectMessageRequest{Reason: "bad scope"}); err != nil {
@@ -1048,14 +1048,14 @@ func TestThreadService_ApproveMessage_SystemLogOnFallback(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			hRepo := &mockHandoffRepo{
-				apprFn: func(_ context.Context, _, _ string) (schema.ApproveMessageResponse, error) {
+				apprFn: func(_ context.Context, _, _, _ string) (schema.ApproveMessageResponse, error) {
 					return tc.resp, nil
 				},
 			}
 			broker := &spyEventBroker{}
 			svc := service.NewThreadService("/ws", hRepo, &mockSessionRepo{}, &mockFileReader{}, &mockGitInspector{}, broker)
 
-			got, err := svc.ApproveMessage(context.Background(), tc.resp.Message.ID)
+			got, err := svc.ApproveMessage(context.Background(), tc.resp.Message.ID, schema.ApproveMessageRequest{})
 			if err != nil {
 				t.Fatalf("ApproveMessage failed: %v", err)
 			}

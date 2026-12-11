@@ -858,7 +858,7 @@ func TestV2Coord03_ApproveActiveVsQueued(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send t1: %v", err)
 	}
-	res1, err := env.coord.Approve(ctx, t1.ID, "user")
+	res1, err := env.coord.Approve(ctx, t1.ID, "", "user")
 	if err != nil {
 		t.Fatalf("Approve t1: %v", err)
 	}
@@ -885,7 +885,7 @@ func TestV2Coord03_ApproveActiveVsQueued(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send t2: %v", err)
 	}
-	res2, err := env.coord.Approve(ctx, t2.ID, "user")
+	res2, err := env.coord.Approve(ctx, t2.ID, "", "user")
 	if err != nil {
 		t.Fatalf("Approve t2: %v", err)
 	}
@@ -898,17 +898,17 @@ func TestV2Coord04_ApproveInvalidTransitionAndNotFound(t *testing.T) {
 	env := newV2Env(t, nil, handoff.TrustPolicy{})
 	ctx := context.Background()
 
-	if _, err := env.coord.Approve(ctx, "hnd-20261129-99999999", "user"); !errors.Is(err, handoff.ErrNotFound) {
+	if _, err := env.coord.Approve(ctx, "hnd-20261129-99999999", "", "user"); !errors.Is(err, handoff.ErrNotFound) {
 		t.Errorf("Approve non-existent: want ErrNotFound, got %v", err)
 	}
 
 	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "dup approve",
 	})
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); err != nil {
+	if _, err := env.coord.Approve(ctx, t1.ID, "", "user"); err != nil {
 		t.Fatalf("first Approve: %v", err)
 	}
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); !errors.Is(err, handoff.ErrInvalidTransition) {
+	if _, err := env.coord.Approve(ctx, t1.ID, "", "user"); !errors.Is(err, handoff.ErrInvalidTransition) {
 		t.Errorf("second Approve on queued: want ErrInvalidTransition, got %v", err)
 	}
 }
@@ -931,7 +931,7 @@ func TestV2Coord14_RejectSuccessAndInvalidTransitions(t *testing.T) {
 	t2, _ := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "r2",
 	})
-	if _, err := env.coord.Approve(ctx, t2.ID, "user"); err != nil {
+	if _, err := env.coord.Approve(ctx, t2.ID, "", "user"); err != nil {
 		t.Fatalf("Approve r2: %v", err)
 	}
 	if _, err := env.coord.Reject(ctx, t2.ID, "no", "user"); !errors.Is(err, handoff.ErrInvalidTransition) {
@@ -1089,7 +1089,7 @@ func TestV2Hook01_SessionStartAndPreInvocationInject(t *testing.T) {
 		Type: handoff.TypeTask, From: handoff.HandoffNode{Mode: "plan"},
 		To: handoff.HandoffNode{Mode: "dev"}, Summary: "훅 자동 주입 테스트",
 	})
-	if _, err := env.coord.Approve(ctx, t1.ID, "user"); err != nil {
+	if _, err := env.coord.Approve(ctx, t1.ID, "", "user"); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
 
@@ -1133,7 +1133,7 @@ func TestV2Hook02_PreInvocationNoDuplicateInject(t *testing.T) {
 	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "once only",
 	})
-	_, _ = env.coord.Approve(ctx, t1.ID, "user")
+	_, _ = env.coord.Approve(ctx, t1.ID, "", "user")
 
 	var out1, err1 bytes.Buffer
 	h1 := hook.NewHandler(env.sessMgr, env.ws, &out1, &err1)
@@ -1174,7 +1174,7 @@ func TestV2Hook03_HookIgnoresUnapprovedAndForeignTickets(t *testing.T) {
 	tForeign, _ := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeTask, To: handoff.HandoffNode{SessionID: "sess-dev-other"}, Summary: "foreign",
 	})
-	_, _ = env.coord.Approve(ctx, tForeign.ID, "user")
+	_, _ = env.coord.Approve(ctx, tForeign.ID, "", "user")
 
 	var stdout, stderr bytes.Buffer
 	h := hook.NewHandler(env.sessMgr, env.ws, &stdout, &stderr)
@@ -1242,7 +1242,7 @@ func TestV2Watch01_ImmediateDeliveredTicket(t *testing.T) {
 	t1, _ := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "immediate watch",
 	})
-	_, _ = env.coord.Approve(ctx, t1.ID, "user")
+	_, _ = env.coord.Approve(ctx, t1.ID, "", "user")
 
 	w, err := handoff.NewWatcher(env.coord, env.dbPath)
 	if err != nil {
@@ -1281,7 +1281,7 @@ func TestV2Watch02_AsyncApproveWakeup(t *testing.T) {
 
 	go func() {
 		time.Sleep(80 * time.Millisecond)
-		_, _ = env.coord.Approve(context.Background(), t1.ID, "user")
+		_, _ = env.coord.Approve(context.Background(), t1.ID, "", "user")
 	}()
 
 	item, envelope, err := w.Watch(ctx, handoff.WatchOptions{
@@ -1312,7 +1312,7 @@ func TestV2Watch03_IgnoresNonDeliveredAndTimesOut(t *testing.T) {
 	tOther, _ := env.coord.Send(ctx, handoff.SendRequest{
 		Type: handoff.TypeTask, To: handoff.HandoffNode{SessionID: "sess-watch-other"}, Summary: "foreign",
 	})
-	_, _ = env.coord.Approve(ctx, tOther.ID, "user")
+	_, _ = env.coord.Approve(ctx, tOther.ID, "", "user")
 
 	w, err := handoff.NewWatcher(env.coord, env.dbPath)
 	if err != nil {

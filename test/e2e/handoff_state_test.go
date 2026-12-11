@@ -75,7 +75,7 @@ func TestHandoffState01_LifecycleAndIDTimestamp(t *testing.T) {
 		t.Fatalf("expected non-zero CreatedAt")
 	}
 
-	appr, err := coord.Approve(ctx, sent.ID, "human")
+	appr, err := coord.Approve(ctx, sent.ID, "", "human")
 	if err != nil {
 		t.Fatalf("Approve failed: %v", err)
 	}
@@ -96,10 +96,10 @@ func TestHandoffState03_InvalidTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send m1: %v", err)
 	}
-	if _, err := coord.Approve(ctx, m1.ID, "human"); err != nil {
+	if _, err := coord.Approve(ctx, m1.ID, "", "human"); err != nil {
 		t.Fatalf("Approve m1: %v", err)
 	}
-	if _, err := coord.Approve(ctx, m1.ID, "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
+	if _, err := coord.Approve(ctx, m1.ID, "", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
 		t.Errorf("re-approve sent: want ErrInvalidTransition, got %v", err)
 	}
 	if _, err := coord.Reject(ctx, m1.ID, "late", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
@@ -113,7 +113,7 @@ func TestHandoffState03_InvalidTransitions(t *testing.T) {
 	if _, err := coord.Reject(ctx, m2.ID, "nope", "human"); err != nil {
 		t.Fatalf("Reject m2: %v", err)
 	}
-	if _, err := coord.Approve(ctx, m2.ID, "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
+	if _, err := coord.Approve(ctx, m2.ID, "", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
 		t.Errorf("approve rejected: want ErrInvalidTransition, got %v", err)
 	}
 }
@@ -141,7 +141,7 @@ func TestHandoffState05_ConcurrencyApprove(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-startCh
-			if _, err := coord.Approve(ctx, m.ID, fmt.Sprintf("human-%d", idx)); err == nil {
+			if _, err := coord.Approve(ctx, m.ID, "", fmt.Sprintf("human-%d", idx)); err == nil {
 				mu.Lock()
 				successCount++
 				mu.Unlock()
@@ -174,7 +174,7 @@ func TestHandoffState06_ThreadDeletionIntegrity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send %d: %v", i, err)
 		}
-		if _, err := coord.Approve(ctx, it.ID, "human"); err != nil {
+		if _, err := coord.Approve(ctx, it.ID, "", "human"); err != nil {
 			t.Fatalf("Approve %d: %v", i, err)
 		}
 		ids = append(ids, it.ID)

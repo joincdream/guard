@@ -30,12 +30,14 @@ var (
 	_ contract.NewPolicyRepoFunc   = storage.NewPolicyRepo
 	_ contract.NewFileReaderFunc   = storage.NewFileReader
 	_ contract.NewGitInspectorFunc = storage.NewGitInspector
+	_ contract.NewPresetRepoFunc   = storage.NewPresetRepo
 
 	// Service constructors
 	_ contract.NewThreadServiceFunc  = service.NewThreadService
 	_ contract.NewSessionServiceFunc = service.NewSessionService
 	_ contract.NewFileServiceFunc    = service.NewFileService
 	_ contract.NewEventBrokerFunc    = service.NewEventBroker
+	_ contract.NewPresetServiceFunc  = service.NewPresetService
 
 	// Middleware constructor
 	_ contract.NewMiddlewareSetFunc = middleware.NewMiddlewareSet
@@ -60,12 +62,14 @@ func TestWebInternalContractSurface(t *testing.T) {
 			"NewPolicyRepo":   true,
 			"NewFileReader":   true,
 			"NewGitInspector": true,
+			"NewPresetRepo":   true,
 		},
 		"service": {
 			"NewThreadService":  true,
 			"NewSessionService": true,
 			"NewFileService":    true,
 			"NewEventBroker":    true,
+			"NewPresetService":  true,
 		},
 		"middleware": {
 			"NewMiddlewareSet": true,

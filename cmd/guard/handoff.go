@@ -560,6 +560,9 @@ func (a *cliApp) runHandoffShow(args []string) int {
 	if it.Resolution != nil {
 		fmt.Fprintf(a.stdout, "Outcome: %s (%s)\n", it.Resolution.Outcome, it.Resolution.Summary)
 	}
+	if it.ApproveComment != "" {
+		fmt.Fprintf(a.stdout, "Approve: %s\n", it.ApproveComment)
+	}
 	if len(it.History) > 0 {
 		fmt.Fprintln(a.stdout, "History:")
 		for _, h := range it.History {
@@ -620,17 +623,30 @@ func (a *cliApp) runHandoffWatch(args []string) int {
 }
 
 func (a *cliApp) runHandoffApprove(args []string) int {
-	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-		fmt.Fprintln(a.stderr, "usage: guard handoff approve <id>")
+	fs := flag.NewFlagSet("handoff approve", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var comment string
+	fs.StringVar(&comment, "m", "", "Optional operator comment/directive attached to approval")
+	fs.StringVar(&comment, "comment", "", "Optional operator comment/directive attached to approval")
+
+	if err := fs.Parse(reorderPositionalFirst(args)); err != nil {
 		return 1
 	}
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff approve <id> [-m \"<comment>\" | --comment \"<comment>\"]")
+		return 1
+	}
+
+	id := strings.TrimSpace(fs.Arg(0))
+	cleanComment := strings.TrimSpace(comment)
 
 	var (
 		res handoff.ApproveResult
 		err error
 	)
 	if a.handoffMgr != nil {
-		res, err = handoff.ApproveAndRoute(a.handoffMgr, a.sessMgr, a.workspaceRoot, strings.TrimSpace(args[0]))
+		res, err = handoff.ApproveAndRoute(a.handoffMgr, a.sessMgr, a.workspaceRoot, id)
 	} else {
 		coord, cleanup, cErr := a.openHandoffCoordinator()
 		if cErr != nil {
@@ -638,16 +654,21 @@ func (a *cliApp) runHandoffApprove(args []string) int {
 			return 1
 		}
 		defer cleanup()
-		res, err = coord.Approve(context.Background(), strings.TrimSpace(args[0]), "user")
+		res, err = coord.Approve(context.Background(), id, cleanComment, "user")
 	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "error: approve handoff: %v\n", err)
 		return 1
 	}
 
+	commentNote := ""
+	if cleanComment != "" {
+		commentNote = " [Comment attached]"
+	}
+
 	if res.Buffered {
-		fmt.Fprintf(a.stdout, "Handoff approved (buffered): %s -> mode %s (will deliver on next session start)\n",
-			res.Item.ID, strings.ToUpper(res.Item.To.Mode))
+		fmt.Fprintf(a.stdout, "Handoff approved (buffered): %s -> mode %s (will deliver on next session start)%s\n",
+			res.Item.ID, strings.ToUpper(res.Item.To.Mode), commentNote)
 		return 0
 	}
 
@@ -659,8 +680,8 @@ func (a *cliApp) runHandoffApprove(args []string) int {
 	if res.Pushed {
 		pushNote = " [Pushed]"
 	}
-	fmt.Fprintf(a.stdout, "Handoff approved and delivered: %s -> session %s (%s)%s%s\n",
-		res.Item.ID, session.ShortID(res.SessionID), res.InboxPath, scopeNote, pushNote)
+	fmt.Fprintf(a.stdout, "Handoff approved and delivered: %s -> session %s (%s)%s%s%s\n",
+		res.Item.ID, session.ShortID(res.SessionID), res.InboxPath, scopeNote, pushNote, commentNote)
 	return 0
 }
 
@@ -1108,7 +1129,7 @@ func (a *cliApp) printHandoffHelp() {
 Subcommands:
   send      --to <mode|sessionId> [--type <task|verify|fix|review>] -m "<summary>"
             [--thread <root-id>] [--parent <msg-id>] [--ref <file>...] [--targets <glob>...] [--targets-from-git]
-  approve   <id>
+  approve   <id> [-m "<comment>" | --comment "<comment>"]
   reject    <id> [-m "<reason>"]
   close     <root-id>
   reopen    <root-id>

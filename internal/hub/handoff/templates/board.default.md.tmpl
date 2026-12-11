@@ -23,6 +23,9 @@
 {{- if .Item.Targets }}
 - **대상**: {{ range $i, $t := .Item.Targets }}{{ if $i }}, {{ end }}`{{ trim $t }}`{{ end }}
 {{- end }}
+{{- if trim .Item.ApproveComment }}
+- **승인 코멘트**: {{ trim .Item.ApproveComment }}
+{{- end }}
 {{- if trim .Item.RejectReason }}
 - **사유**: {{ trim .Item.RejectReason }}
 {{- end }}

@@ -246,7 +246,7 @@ func (s *threadService) SendMessage(ctx context.Context, req schema.SendMessageR
 	return msg, nil
 }
 
-func (s *threadService) ApproveMessage(ctx context.Context, id string) (schema.ApproveMessageResponse, error) {
+func (s *threadService) ApproveMessage(ctx context.Context, id string, req schema.ApproveMessageRequest) (schema.ApproveMessageResponse, error) {
 	if s.handoffs == nil {
 		return schema.ApproveMessageResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
 	}
@@ -254,7 +254,10 @@ func (s *threadService) ApproveMessage(ctx context.Context, id string) (schema.A
 	if trimmedID == "" {
 		return schema.ApproveMessageResponse{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
 	}
-	res, err := s.handoffs.Approve(ctx, trimmedID, defaultWebActor)
+	if err := req.Validate(); err != nil {
+		return schema.ApproveMessageResponse{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
+	}
+	res, err := s.handoffs.Approve(ctx, trimmedID, strings.TrimSpace(req.Comment), defaultWebActor)
 	if err != nil {
 		return schema.ApproveMessageResponse{}, err
 	}

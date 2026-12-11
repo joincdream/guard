@@ -133,7 +133,7 @@ func TestApprove_PushSuccessAndControlCharSanitizing(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 
-	res, err := env.coord.Approve(ctx, item.ID, "human")
+	res, err := env.coord.Approve(ctx, item.ID, "", "human")
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send: %v", err)
 		}
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		if err != nil {
 			t.Fatalf("Approve should not fail: %v", err)
 		}
@@ -222,7 +222,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send: %v", err)
 		}
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		if err != nil {
 			t.Fatalf("Approve should not fail: %v", err)
 		}
@@ -266,7 +266,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send: %v", err)
 		}
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		if err != nil {
 			t.Fatalf("Approve should not fail: %v", err)
 		}
@@ -303,7 +303,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send: %v", err)
 		}
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		if err != nil {
 			t.Fatalf("Approve should not fail: %v", err)
 		}
@@ -352,7 +352,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send: %v", err)
 		}
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		if err != nil {
 			t.Fatalf("Approve should not fail: %v", err)
 		}
@@ -399,7 +399,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send: %v", err)
 		}
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		if err != nil {
 			t.Fatalf("Approve should not fail: %v", err)
 		}
@@ -447,7 +447,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		defer cancel()
 
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		elapsed := time.Since(start)
 		if err != nil {
 			t.Fatalf("Approve should not fail on push timeout: %v", err)
@@ -489,7 +489,7 @@ func TestApprove_PushNonBlockingFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send: %v", err)
 		}
-		res, err := env.coord.Approve(ctx, item.ID, "human")
+		res, err := env.coord.Approve(ctx, item.ID, "", "human")
 		if err != nil {
 			t.Fatalf("Approve should not fail on nack: %v", err)
 		}

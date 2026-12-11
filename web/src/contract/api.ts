@@ -2,7 +2,10 @@
 // DEV/TEST read-only.
 
 import type {
+  ApproveMessageRequest,
   ApproveMessageResponse,
+  ApprovePreset,
+  ApprovePresetListResponse,
   ApprovalRequiredEventData,
   DeleteResponse,
   ErrorCode,
@@ -12,6 +15,7 @@ import type {
   OverviewResponse,
   RejectMessageRequest,
   ResetViolationsResponse,
+  SaveApprovePresetRequest,
   SendMessageRequest,
   SessionListResponse,
   SessionPolicyResponse,
@@ -38,8 +42,11 @@ export interface ApiClient {
   listThreads(filter?: ThreadFilter): Promise<ThreadListResponse>;
   getThread(rootId: string): Promise<ThreadDetailResponse>;
   sendMessage(req: SendMessageRequest): Promise<Message>;
-  approveMessage(id: string): Promise<ApproveMessageResponse>;
+  approveMessage(id: string, req?: ApproveMessageRequest): Promise<ApproveMessageResponse>;
   rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
+  listApprovePresets(): Promise<ApprovePresetListResponse>;
+  saveApprovePreset(req: SaveApprovePresetRequest): Promise<ApprovePreset>;
+  deleteApprovePreset(id: string): Promise<DeleteResponse>;
   closeThread(rootId: string): Promise<ThreadStateResponse>;
   reopenThread(rootId: string): Promise<ThreadStateResponse>;
   deleteThread(rootId: string): Promise<DeleteResponse>;

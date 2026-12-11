@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"text/template"
@@ -397,7 +398,37 @@ func templateFuncMap() template.FuncMap {
 			}
 			return "@" + trimmed
 		},
+		"escapeDirectiveBody":     escapeDirectiveBody,
+		"sanitizeDirectiveInline": sanitizeDirectiveInline,
+		"truncate":                truncateRunes,
 	}
+}
+
+var (
+	operatorDirectiveCloseRe = regexp.MustCompile(`(?i)</\s*operator_directive\b[^>]*>`)
+	envelopeMarkerRe         = regexp.MustCompile(`(?i)GUARD_HANDOFF_ENVELOPE:`)
+)
+
+func escapeDirectiveBody(s string) string {
+	escaped := operatorDirectiveCloseRe.ReplaceAllString(s, "&lt;/operator_directive&gt;")
+	escaped = envelopeMarkerRe.ReplaceAllString(escaped, "[GUARD_HANDOFF_ENVELOPE]:")
+	return escaped
+}
+
+func sanitizeDirectiveInline(s string) string {
+	sanitized := sanitizeTerminalPrompt(s)
+	return strings.ReplaceAll(sanitized, `"`, `'`)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "…"
 }
 
 func buildEnvelopeTemplateData(item HandoffItem, scopeLocked bool) EnvelopeTemplateData {
@@ -540,7 +571,8 @@ func dummyHandoffItem() HandoffItem {
 			ResolvedBy:            "dev",
 			ResolvedAt:            now,
 		},
-		RejectReason: "none",
+		ApproveComment: "sample operator directive",
+		RejectReason:   "none",
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}

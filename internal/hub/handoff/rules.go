@@ -184,6 +184,9 @@ func (item HandoffItem) ValidateWithModes(knownModes []string) error {
 	if strings.TrimSpace(item.Summary) == "" {
 		return fmt.Errorf("%w: summary is required", ErrInvalidItem)
 	}
+	if len([]rune(strings.TrimSpace(item.ApproveComment))) > 2000 {
+		return fmt.Errorf("%w: approve_comment must be at most 2000 characters", ErrInvalidItem)
+	}
 	for i, ref := range item.References {
 		if strings.TrimSpace(ref) == "" {
 			return fmt.Errorf("%w: references[%d] must not be empty", ErrInvalidItem, i)

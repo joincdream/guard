@@ -15,9 +15,10 @@ type ServerConfig struct {
 	Addr           string              // Default: "127.0.0.1:8787"
 	SessionManager *session.Manager    // Required
 	Coordinator    handoff.Coordinator // Required
-	WorkspaceRoot  string              // Required (base path for file reads and git diff)
-	PollInterval   time.Duration       // Default: 500ms
-	Logger         *slog.Logger        // Optional; defaults to slog.Default()
+	WorkspaceRoot      string              // Required (base path for file reads and git diff)
+	ApprovePresetsPath string              // Optional; defaults to <home>/.guard/approve-presets.json
+	PollInterval       time.Duration       // Default: 500ms
+	Logger             *slog.Logger        // Optional; defaults to slog.Default()
 }
 
 // Server defines the lifecycle and HTTP handler contract for guard-web.

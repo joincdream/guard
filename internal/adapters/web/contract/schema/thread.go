@@ -67,10 +67,11 @@ type Message struct {
 	References   []string           `json:"references,omitempty"`
 	Targets      []string           `json:"targets,omitempty"`
 	Payload      string             `json:"payload,omitempty"`
-	Status       string             `json:"status"`
-	Resolution   *MessageResolution `json:"resolution,omitempty"`
-	RejectReason string             `json:"reject_reason,omitempty"`
-	History      []StatusTransition `json:"history,omitempty"`
+	Status         string             `json:"status"`
+	Resolution     *MessageResolution `json:"resolution,omitempty"`
+	ApproveComment string             `json:"approve_comment,omitempty"`
+	RejectReason   string             `json:"reject_reason,omitempty"`
+	History        []StatusTransition `json:"history,omitempty"`
 	CreatedAt    time.Time          `json:"created_at"`
 	UpdatedAt    time.Time          `json:"updated_at"`
 }
@@ -249,6 +250,19 @@ type ResolveMessageRequest struct {
 type ResolveMessageResponse struct {
 	Resolved    Message  `json:"resolved"`
 	WokenParent *Message `json:"woken_parent,omitempty"`
+}
+
+// ApproveMessageRequest is the optional payload for POST /api/messages/{id}/approve.
+type ApproveMessageRequest struct {
+	Comment string `json:"comment,omitempty"`
+}
+
+// Validate checks optional comment constraints on ApproveMessageRequest.
+func (r ApproveMessageRequest) Validate() error {
+	if len([]rune(strings.TrimSpace(r.Comment))) > 2000 {
+		return errors.New("comment must be at most 2000 characters")
+	}
+	return nil
 }
 
 // ApproveMessageResponse is the response for POST /api/messages/{id}/approve.

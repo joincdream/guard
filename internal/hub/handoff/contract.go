@@ -36,7 +36,7 @@ type BoardWriter interface {
 // Concrete implementations must remain unexported.
 type Coordinator interface {
 	Send(ctx context.Context, req SendRequest) (HandoffItem, error)
-	Approve(ctx context.Context, id, actor string) (ApproveResult, error)
+	Approve(ctx context.Context, id, comment, actor string) (ApproveResult, error)
 	Reject(ctx context.Context, id, reason, actor string) (HandoffItem, error)
 	Inbox(ctx context.Context, mode, sessionID string) ([]HandoffItem, error)
 	SyncSessionScope(ctx context.Context, mode, sessionID string) error

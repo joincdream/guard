@@ -162,6 +162,9 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
         sendMessage: vi.fn(),
         approveMessage: vi.fn().mockResolvedValue(tc.resp),
         rejectMessage: vi.fn(),
+        listApprovePresets: vi.fn().mockResolvedValue({ presets: [] }),
+        saveApprovePreset: vi.fn(),
+        deleteApprovePreset: vi.fn(),
         closeThread: vi.fn(),
         reopenThread: vi.fn(),
         deleteThread: vi.fn(),
@@ -211,6 +214,9 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       if (url.endsWith('/api/sessions')) return jsonResponse({ sessions: [] });
       if (url.endsWith('/api/policies')) {
         return jsonResponse({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] });
+      }
+      if (url.endsWith('/api/approve-presets')) {
+        return jsonResponse({ presets: [] });
       }
       if (url.endsWith(`/api/messages/${threadSummary.latest_message_id}/approve`)) {
         return jsonResponse(
@@ -267,6 +273,9 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       sendMessage: vi.fn(),
       approveMessage: vi.fn(),
       rejectMessage: vi.fn(),
+      listApprovePresets: vi.fn().mockResolvedValue({ presets: [] }),
+      saveApprovePreset: vi.fn(),
+      deleteApprovePreset: vi.fn(),
       closeThread: vi.fn(),
       reopenThread: vi.fn(),
       deleteThread: vi.fn(),
@@ -323,6 +332,9 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       sendMessage: vi.fn(),
       approveMessage: vi.fn(),
       rejectMessage: vi.fn(),
+      listApprovePresets: vi.fn().mockResolvedValue({ presets: [] }),
+      saveApprovePreset: vi.fn(),
+      deleteApprovePreset: vi.fn(),
       closeThread: vi.fn(),
       reopenThread: vi.fn(),
       deleteThread: vi.fn(),

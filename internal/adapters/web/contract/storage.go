@@ -20,7 +20,7 @@ type HandoffRepo interface {
 	List(ctx context.Context, rootID string) ([]schema.Message, error)
 	Get(ctx context.Context, id string) (*schema.Message, error)
 	Send(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
-	Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error)
+	Approve(ctx context.Context, id, comment, actor string) (schema.ApproveMessageResponse, error)
 	Reject(ctx context.Context, id, reason, actor string) (schema.Message, error)
 	ListThreadStates(ctx context.Context) (map[string]schema.ThreadStateResponse, error)
 	GetThreadState(ctx context.Context, rootID string) (*schema.ThreadStateResponse, error)
@@ -52,6 +52,13 @@ type GitInspector interface {
 	DiffStat(ctx context.Context) schema.GitDiffStat
 }
 
+// PresetRepo persists reusable route-scoped approve comment presets on local disk.
+type PresetRepo interface {
+	List(ctx context.Context) ([]schema.ApprovePreset, error)
+	Save(ctx context.Context, req schema.SaveApprovePresetRequest) (schema.ApprovePreset, error)
+	Delete(ctx context.Context, id string) (schema.DeleteResponse, error)
+}
+
 // NewHandoffRepoFunc is the constructor contract for storage.NewHandoffRepo.
 type NewHandoffRepoFunc func(coord handoff.Coordinator) HandoffRepo
 
@@ -66,3 +73,6 @@ type NewFileReaderFunc func(workspaceRoot string) FileReader
 
 // NewGitInspectorFunc is the constructor contract for storage.NewGitInspector.
 type NewGitInspectorFunc func(workspaceRoot string) GitInspector
+
+// NewPresetRepoFunc is the constructor contract for storage.NewPresetRepo.
+type NewPresetRepoFunc func(filePath string) PresetRepo

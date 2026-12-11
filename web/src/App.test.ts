@@ -129,6 +129,15 @@ function createUiFixtures() {
       buffered: false,
     }),
     rejectMessage: vi.fn().mockResolvedValue({ ...pendingMsg, status: 'rejected', reject_reason: 'needs work' }),
+    listApprovePresets: vi.fn().mockResolvedValue({ presets: [] }),
+    saveApprovePreset: vi.fn().mockResolvedValue({
+      id: 'preset-1',
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: 'saved',
+      updated_at: '2026-12-11T00:00:00Z',
+    }),
+    deleteApprovePreset: vi.fn().mockResolvedValue({ deleted_id: 'preset-1' }),
     closeThread: vi.fn().mockResolvedValue({
       root_id: 'hnd-root-1',
       status: 'closed',
@@ -254,7 +263,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(approveBtn).toBeDefined();
     await approveBtn?.trigger('click');
     await flushPromises();
-    expect(api.approveMessage).toHaveBeenCalledWith('hnd-msg-1');
+    expect(api.approveMessage).toHaveBeenCalledWith('hnd-msg-1', undefined);
 
     // Open Reject modal & submit reason (modal may teleport to document.body)
     const rejectBtn = findButtonByText(wrapper, /^\s*(반려|Reject)\s*$/i);

@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -63,22 +65,34 @@ func NewServer(cfg contract.ServerConfig) (contract.Server, error) {
 		logger = slog.Default()
 	}
 
+	presetsPath := strings.TrimSpace(cfg.ApprovePresetsPath)
+	if presetsPath == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || strings.TrimSpace(home) == "" {
+			return nil, fmt.Errorf("resolve home dir for approve presets: %w", err)
+		}
+		presetsPath = filepath.Join(home, ".guard", "approve-presets.json")
+	}
+
 	handoffRepo := storage.NewHandoffRepo(cfg.Coordinator)
 	sessionRepo := storage.NewSessionRepo(cfg.SessionManager)
 	policyRepo := storage.NewPolicyRepo()
 	fileReader := storage.NewFileReader(wsRoot)
 	gitInspector := storage.NewGitInspector(wsRoot)
+	presetRepo := storage.NewPresetRepo(presetsPath)
 
 	broker := service.NewEventBroker(handoffRepo, sessionRepo, pollInterval, logger)
 	threadSvc := service.NewThreadService(wsRoot, handoffRepo, sessionRepo, fileReader, gitInspector, broker)
 	sessionSvc := service.NewSessionService(wsRoot, sessionRepo, handoffRepo, policyRepo, broker)
 	fileSvc := service.NewFileService(fileReader)
+	presetSvc := service.NewPresetService(presetRepo)
 
 	mws := middleware.NewMiddlewareSet(logger)
 	handler := api.NewRouter(contract.RouterConfig{
 		Threads:       threadSvc,
 		Sessions:      sessionSvc,
 		Files:         fileSvc,
+		Presets:       presetSvc,
 		Events:        broker,
 		Middlewares:   mws,
 		StaticHandler: newStaticHandler(),

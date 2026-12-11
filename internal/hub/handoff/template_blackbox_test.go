@@ -389,7 +389,7 @@ func TestTmplWrap04_CoordinatorWithRendererIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	res, err := coord.Approve(ctx, item.ID, "user")
+	res, err := coord.Approve(ctx, item.ID, "", "user")
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}

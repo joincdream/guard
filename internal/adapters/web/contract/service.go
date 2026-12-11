@@ -17,7 +17,7 @@ type ThreadService interface {
 	ListThreads(ctx context.Context, filter schema.ThreadFilter) (schema.ThreadListResponse, error)
 	GetThread(ctx context.Context, rootID string) (schema.ThreadDetailResponse, error)
 	SendMessage(ctx context.Context, req schema.SendMessageRequest) (schema.Message, error)
-	ApproveMessage(ctx context.Context, id string) (schema.ApproveMessageResponse, error)
+	ApproveMessage(ctx context.Context, id string, req schema.ApproveMessageRequest) (schema.ApproveMessageResponse, error)
 	RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.Message, error)
 	CloseThread(ctx context.Context, rootID string) (schema.ThreadStateResponse, error)
 	ReopenThread(ctx context.Context, rootID string) (schema.ThreadStateResponse, error)
@@ -36,6 +36,13 @@ type SessionService interface {
 // FileService exposes safe read-only access to workspace reference files.
 type FileService interface {
 	ReadFile(ctx context.Context, relPath string) (schema.FileContentResponse, error)
+}
+
+// PresetService manages route-scoped reusable approve comment presets.
+type PresetService interface {
+	ListPresets(ctx context.Context) (schema.ApprovePresetListResponse, error)
+	SavePreset(ctx context.Context, req schema.SaveApprovePresetRequest) (schema.ApprovePreset, error)
+	DeletePreset(ctx context.Context, id string) (schema.DeleteResponse, error)
 }
 
 // EventBroker manages SSE subscriptions and broadcasts workspace state updates.
@@ -61,3 +68,6 @@ type NewFileServiceFunc func(files FileReader) FileService
 
 // NewEventBrokerFunc is the constructor contract for service.NewEventBroker.
 type NewEventBrokerFunc func(handoffs HandoffRepo, sessions SessionRepo, pollInterval time.Duration, logger *slog.Logger) EventBroker
+
+// NewPresetServiceFunc is the constructor contract for service.NewPresetService.
+type NewPresetServiceFunc func(presets PresetRepo) PresetService

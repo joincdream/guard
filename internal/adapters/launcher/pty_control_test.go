@@ -313,7 +313,7 @@ func TestLauncher_BootstrapInboxCreatesSessionDir0700(t *testing.T) {
 		_ = store.Close()
 		t.Fatalf("Send: %v", err)
 	}
-	if _, err := coord.Approve(ctx, msg.ID, "human"); err != nil {
+	if _, err := coord.Approve(ctx, msg.ID, "", "human"); err != nil {
 		_ = store.Close()
 		t.Fatalf("Approve: %v", err)
 	}

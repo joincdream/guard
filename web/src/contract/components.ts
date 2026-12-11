@@ -8,8 +8,10 @@
 import type { SSEConnectionState } from './api';
 import type { LogCategoryFilter, LogEntry, LogLevelFilter } from './logging';
 import type {
+  ApprovePreset,
   Message,
   OverviewResponse,
+  SaveApprovePresetRequest,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
@@ -83,6 +85,7 @@ export interface ThreadDetailPaneEmits {
   back: [];
   navigate: [rootId: string];
   approve: [id: string];
+  approveWithComment: [message: Message];
   reject: [message: Message];
   closeThread: [rootId: string];
   reopenThread: [rootId: string];
@@ -90,6 +93,21 @@ export interface ThreadDetailPaneEmits {
   deleteMessage: [message: Message];
   openFile: [path: string];
   openSession: [sessionId: string];
+}
+
+export interface ApproveModalProps {
+  open: boolean;
+  targetMessage: Message | null;
+  sessions: SessionView[];
+  presets: ApprovePreset[];
+  submitting: boolean;
+  submitError?: string | null;
+}
+
+export interface ApproveModalEmits {
+  close: [];
+  submitApprove: [id: string, comment?: string, savePreset?: SaveApprovePresetRequest];
+  deletePreset: [id: string];
 }
 
 export interface SessionListPaneProps {

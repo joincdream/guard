@@ -23,6 +23,9 @@ func NewRouter(cfg contract.RouterConfig) http.Handler {
 	files := &fileHandler{svc: cfg.Files}
 	files.register(mux)
 
+	presets := &presetHandler{svc: cfg.Presets}
+	presets.register(mux)
+
 	events := &eventHandler{broker: cfg.Events}
 	events.register(mux)
 

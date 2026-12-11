@@ -225,6 +225,7 @@ const violationEntries = computed(() => {
           :message="msg"
           :action-pending-id="actionPendingId"
           @approve="emit('approve', $event)"
+          @approve-with-comment="emit('approveWithComment', $event)"
           @reject="emit('reject', $event)"
           @delete-message="emit('deleteMessage', $event)"
           @open-file="emit('openFile', $event)"

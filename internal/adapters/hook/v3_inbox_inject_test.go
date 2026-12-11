@@ -56,7 +56,7 @@ func TestV3Hook01_InboxLatestSentInjectDedupeAndClosedIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send mOpen: %v", err)
 	}
-	if _, err := coord.Approve(ctx, mOpen.ID, "human"); err != nil {
+	if _, err := coord.Approve(ctx, mOpen.ID, "", "human"); err != nil {
 		t.Fatalf("Approve mOpen: %v", err)
 	}
 
@@ -68,7 +68,7 @@ func TestV3Hook01_InboxLatestSentInjectDedupeAndClosedIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send mClosed: %v", err)
 	}
-	if _, err := coord.Approve(ctx, mClosed.ID, "human"); err != nil {
+	if _, err := coord.Approve(ctx, mClosed.ID, "", "human"); err != nil {
 		t.Fatalf("Approve mClosed: %v", err)
 	}
 	if _, err := coord.CloseThread(ctx, mClosed.RootID, "human"); err != nil {

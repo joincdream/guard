@@ -293,14 +293,14 @@ func TestHandoffRepo_ApproveAndDuplicateConflict(t *testing.T) {
 		t.Fatalf("Send failed: %v", err)
 	}
 
-	appr, err := repo.Approve(ctx, msg.ID, "human")
+	appr, err := repo.Approve(ctx, msg.ID, "", "human")
 	if err != nil {
 		t.Fatalf("Approve failed: %v", err)
 	}
 	if appr.Message.Status != string(handoff.StatusSent) {
 		t.Errorf("expected sent after Approve, got %q", appr.Message.Status)
 	}
-	if _, err := repo.Approve(ctx, msg.ID, "human"); !errors.Is(err, contract.ErrInvalidTransition) {
+	if _, err := repo.Approve(ctx, msg.ID, "", "human"); !errors.Is(err, contract.ErrInvalidTransition) {
 		t.Errorf("expected contract.ErrInvalidTransition on duplicate Approve, got %v", err)
 	}
 }
@@ -458,7 +458,7 @@ type stubApproveCoordinator struct {
 	err error
 }
 
-func (s *stubApproveCoordinator) Approve(_ context.Context, _, _ string) (handoff.ApproveResult, error) {
+func (s *stubApproveCoordinator) Approve(_ context.Context, _, _, _ string) (handoff.ApproveResult, error) {
 	return s.res, s.err
 }
 
@@ -524,7 +524,7 @@ func TestHandoffRepo_Approve_DerivePushReason(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := storage.NewHandoffRepo(&stubApproveCoordinator{res: tc.approveResult})
-			got, err := repo.Approve(context.Background(), tc.approveResult.Item.ID, "human")
+			got, err := repo.Approve(context.Background(), tc.approveResult.Item.ID, "", "human")
 			if err != nil {
 				t.Fatalf("Approve failed: %v", err)
 			}

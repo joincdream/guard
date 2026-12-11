@@ -51,7 +51,7 @@ func TestV3Launcher01_BootstrapSyncSessionScopeAndInbox(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if _, err := coord.Approve(ctx, msg.ID, "human"); err != nil {
+	if _, err := coord.Approve(ctx, msg.ID, "", "human"); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
 	_ = store.Close()

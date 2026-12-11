@@ -3,8 +3,16 @@
 {{- else -}}
 ### 🎫 [Ticket: {{ .Item.ID }}] {{ upper (printf "%s" .Item.Type) }} | from {{ .FromLabel }}
 {{- end }}
+- **Meta**: `thread={{ .RootID }}` | `scope_lock={{ if .ScopeLocked }}active{{ else }}none{{ end }}` | `operator_directive={{ if trim .Item.ApproveComment }}present{{ else }}none{{ end }}`
 
 **요약**: {{ trim .Item.Summary }}
+{{- if trim .Item.ApproveComment }}
+
+<operator_directive priority="high" actor="human">
+{{ escapeDirectiveBody (trim .Item.ApproveComment) }}
+(아래 발신 에이전트 원문과 충돌할 경우 본 운영자 지시를 최우선으로 적용하십시오.)
+</operator_directive>
+{{- end }}
 {{- if .DetailLines }}
 
 **구조화 상세**:

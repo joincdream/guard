@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { DEFAULT_LABEL_MODES, type MainViewMode } from './contract/components';
-import type { Message, ThreadBoxFilter } from './contract/schema';
+import type { Message, SaveApprovePresetRequest, ThreadBoxFilter } from './contract/schema';
 import FilePreviewDrawer from './components/file/FilePreviewDrawer.vue';
 import AppShell from './components/layout/AppShell.vue';
 import SidebarPane from './components/layout/SidebarPane.vue';
 import PolicyCatalogPane from './components/policy/PolicyCatalogPane.vue';
 import SessionDetailPane from './components/session/SessionDetailPane.vue';
 import SessionListPane from './components/session/SessionListPane.vue';
+import ApproveModal from './components/thread/ApproveModal.vue';
 import ConfirmDeleteModal from './components/thread/ConfirmDeleteModal.vue';
 import RejectModal from './components/thread/RejectModal.vue';
 import ThreadDetailPane from './components/thread/ThreadDetailPane.vue';
@@ -34,6 +35,8 @@ const activeView = ref<MainViewMode>('thread_list');
 const policyActiveMode = ref<string>('dev');
 const highlightRuleName = ref<string | null>(null);
 
+const approveOpen = ref(false);
+const submittingApprove = ref(false);
 const rejectOpen = ref(false);
 const activeTargetMessage = ref<Message | null>(null);
 const deleteConfirmOpen = ref(false);
@@ -221,10 +224,11 @@ function handleSelectPolicyMode(mode: string): void {
   highlightRuleName.value = null;
 }
 
-async function handleApprove(id: string): Promise<void> {
+async function handleApprove(id: string, comment?: string): Promise<boolean> {
   const logger = getOptionalLogger();
   try {
-    const res = await threadStore.approveMessage(id);
+    const req = comment && comment.trim() !== '' ? { comment: comment.trim() } : undefined;
+    const res = await threadStore.approveMessage(id, req);
     if (res.pushed) {
       logger?.success('action', '승인 및 실시간 Push 전달 완료', {
         detail: res.session_id
@@ -251,8 +255,57 @@ async function handleApprove(id: string): Promise<void> {
         toast: true,
       });
     }
+    return true;
   } catch (err: unknown) {
     logActionError(err, '승인 처리에 실패했습니다');
+    return false;
+  }
+}
+
+function openApproveModal(msg: Message): void {
+  modalError.value = null;
+  activeTargetMessage.value = msg;
+  approveOpen.value = true;
+  void threadStore.fetchApprovePresets();
+}
+
+async function handleSubmitApprove(
+  id: string,
+  comment?: string,
+  savePreset?: SaveApprovePresetRequest,
+): Promise<void> {
+  if (submittingApprove.value) {
+    return;
+  }
+  modalError.value = null;
+  submittingApprove.value = true;
+  try {
+    if (savePreset) {
+      try {
+        await threadStore.saveApprovePreset(savePreset);
+      } catch (err: unknown) {
+        modalError.value = threadStore.error ?? '프리셋 저장에 실패했습니다.';
+        logActionError(err, '프리셋 저장에 실패했습니다');
+        return;
+      }
+    }
+    const ok = await handleApprove(id, comment);
+    if (ok) {
+      approveOpen.value = false;
+    } else {
+      modalError.value = threadStore.error ?? '승인 처리에 실패했습니다.';
+    }
+  } finally {
+    submittingApprove.value = false;
+  }
+}
+
+async function handleDeletePreset(id: string): Promise<void> {
+  try {
+    await threadStore.deleteApprovePreset(id);
+  } catch (err: unknown) {
+    modalError.value = threadStore.error ?? '프리셋 삭제에 실패했습니다.';
+    logActionError(err, '프리셋 삭제에 실패했습니다');
   }
 }
 
@@ -376,6 +429,7 @@ onMounted(() => {
   void Promise.all([
     threadStore.fetchOverview(),
     threadStore.fetchThreads(),
+    threadStore.fetchApprovePresets(),
     sessionStore.fetchSessions(),
     policyStore.fetchPolicies(),
   ]);
@@ -454,6 +508,7 @@ onBeforeUnmount(() => {
         @back="handleBackFromThread"
         @navigate="handleSelectThread"
         @approve="handleApprove"
+        @approve-with-comment="openApproveModal"
         @reject="openRejectModal"
         @close-thread="handleCloseThread"
         @reopen-thread="handleReopenThread"
@@ -475,6 +530,21 @@ onBeforeUnmount(() => {
       />
     </template>
   </AppShell>
+
+  <ApproveModal
+    :open="approveOpen"
+    :target-message="activeTargetMessage"
+    :sessions="sessionStore.sessions"
+    :presets="threadStore.approvePresets"
+    :submitting="
+      submittingApprove ||
+        (activeTargetMessage !== null && threadStore.actionPendingId === activeTargetMessage.id)
+    "
+    :submit-error="modalError"
+    @close="approveOpen = false"
+    @submit-approve="handleSubmitApprove"
+    @delete-preset="handleDeletePreset"
+  />
 
   <RejectModal
     :open="rejectOpen"

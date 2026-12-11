@@ -1,12 +1,16 @@
 import type { ApiClient } from '../contract/api';
 import type {
+  ApproveMessageRequest,
   ApproveMessageResponse,
+  ApprovePreset,
+  ApprovePresetListResponse,
   DeleteResponse,
   FileContentResponse,
   Message,
   OverviewResponse,
   RejectMessageRequest,
   ResetViolationsResponse,
+  SaveApprovePresetRequest,
   SendMessageRequest,
   SessionListResponse,
   SessionPolicyResponse,
@@ -53,12 +57,31 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
       return http.post<Message>('/api/messages', req);
     },
 
-    approveMessage(id: string): Promise<ApproveMessageResponse> {
+    approveMessage(id: string, req?: ApproveMessageRequest): Promise<ApproveMessageResponse> {
+      const comment = req?.comment?.trim();
+      if (comment) {
+        return http.post<ApproveMessageResponse>(
+          `/api/messages/${encodeURIComponent(id)}/approve`,
+          { comment },
+        );
+      }
       return http.post<ApproveMessageResponse>(`/api/messages/${encodeURIComponent(id)}/approve`);
     },
 
     rejectMessage(id: string, req: RejectMessageRequest): Promise<Message> {
       return http.post<Message>(`/api/messages/${encodeURIComponent(id)}/reject`, req);
+    },
+
+    listApprovePresets(): Promise<ApprovePresetListResponse> {
+      return http.get<ApprovePresetListResponse>('/api/approve-presets');
+    },
+
+    saveApprovePreset(req: SaveApprovePresetRequest): Promise<ApprovePreset> {
+      return http.post<ApprovePreset>('/api/approve-presets', req);
+    },
+
+    deleteApprovePreset(id: string): Promise<DeleteResponse> {
+      return http.del<DeleteResponse>(`/api/approve-presets/${encodeURIComponent(id)}`);
     },
 
     closeThread(rootId: string): Promise<ThreadStateResponse> {

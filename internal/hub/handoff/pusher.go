@@ -213,9 +213,14 @@ func buildWakeupPrompt(item HandoffItem) string {
 	toLabel := formatNodeLabel(item.To)
 	summary := sanitizeTerminalPrompt(item.Summary)
 
+	directive := ""
+	if comment := strings.TrimSpace(item.ApproveComment); comment != "" {
+		directive = fmt.Sprintf(` [OPERATOR DIRECTIVE: "%s"]`, truncateRunes(sanitizeDirectiveInline(comment), 200))
+	}
+
 	raw := fmt.Sprintf(
-		"[GUARD HANDOFF %s | Thread: %s] %s -> %s: %s. `guard handoff show %s`와 인박스를 확인하고 즉시 작업을 진행하세요.",
-		item.ID, rootID, fromLabel, toLabel, summary, item.ID,
+		"[GUARD HANDOFF %s | Thread: %s] %s -> %s: %s.%s `guard handoff show %s`와 인박스를 확인하고 즉시 작업을 진행하세요.",
+		item.ID, rootID, fromLabel, toLabel, summary, directive, item.ID,
 	)
 	return sanitizeTerminalPrompt(raw)
 }

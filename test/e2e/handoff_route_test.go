@@ -34,7 +34,7 @@ func TestHandoffRoute01_ActiveSessionImmediateDelivery(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 
-	res, err := coord.Approve(ctx, item.ID, "human")
+	res, err := coord.Approve(ctx, item.ID, "", "human")
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestHandoffRoute02_OfflineApproveAndBootstrapSyncScope(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 
-	res, err := coord.Approve(ctx, item.ID, "human")
+	res, err := coord.Approve(ctx, item.ID, "", "human")
 	if err != nil {
 		t.Fatalf("Approve offline: %v", err)
 	}

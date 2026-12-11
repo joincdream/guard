@@ -151,7 +151,7 @@ func TestHandoffScope01To07_Matrix(t *testing.T) {
 			}
 
 			// v3 Coordinator.Approve 실행
-			res, err := coord.Approve(ctx, item.ID, "human")
+			res, err := coord.Approve(ctx, item.ID, "", "human")
 			if err != nil {
 				t.Fatalf("Approve failed: %v", err)
 			}

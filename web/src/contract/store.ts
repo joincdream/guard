@@ -11,13 +11,16 @@ import type {
   LogLevelFilter,
 } from './logging';
 import type {
+  ApproveMessageRequest,
   ApproveMessageResponse,
+  ApprovePreset,
   DeleteResponse,
   FileContentResponse,
   Message,
   OverviewResponse,
   RejectMessageRequest,
   ResetViolationsResponse,
+  SaveApprovePresetRequest,
   SendMessageRequest,
   SessionView,
   ThreadBoxFilter,
@@ -40,6 +43,7 @@ export interface ThreadStoreContract {
   selectedThread: ThreadDetailResponse | null;
   boxFilter: ThreadBoxFilter;
   modeFilter: string;
+  approvePresets: ApprovePreset[];
   loading: boolean;
   actionPendingId: string | null;
   error: string | null;
@@ -51,8 +55,11 @@ export interface ThreadStoreContract {
   setBoxFilter(box: ThreadBoxFilter): Promise<void>;
   setModeFilter(mode: string): Promise<void>;
   sendMessage(req: SendMessageRequest): Promise<Message>;
-  approveMessage(id: string): Promise<ApproveMessageResponse>;
+  approveMessage(id: string, req?: ApproveMessageRequest): Promise<ApproveMessageResponse>;
   rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
+  fetchApprovePresets(): Promise<void>;
+  saveApprovePreset(req: SaveApprovePresetRequest): Promise<ApprovePreset>;
+  deleteApprovePreset(id: string): Promise<DeleteResponse>;
   closeThread(rootId: string): Promise<ThreadStateResponse>;
   reopenThread(rootId: string): Promise<ThreadStateResponse>;
   deleteThread(rootId: string): Promise<DeleteResponse>;

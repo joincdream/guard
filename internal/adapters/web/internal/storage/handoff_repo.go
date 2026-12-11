@@ -75,11 +75,11 @@ func (r *handoffRepo) Send(ctx context.Context, req schema.SendMessageRequest, a
 	return toSchemaMessage(item), nil
 }
 
-func (r *handoffRepo) Approve(ctx context.Context, id, actor string) (schema.ApproveMessageResponse, error) {
+func (r *handoffRepo) Approve(ctx context.Context, id, comment, actor string) (schema.ApproveMessageResponse, error) {
 	if r.coord == nil {
 		return schema.ApproveMessageResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
 	}
-	res, err := r.coord.Approve(ctx, id, actor)
+	res, err := r.coord.Approve(ctx, id, comment, actor)
 	if err != nil {
 		return schema.ApproveMessageResponse{}, mapHandoffErr(err)
 	}
@@ -318,9 +318,10 @@ func toSchemaMessage(item handoff.HandoffItem) schema.Message {
 		References:   cloneStrings(item.References),
 		Targets:      cloneStrings(item.Targets),
 		Payload:      item.Payload,
-		Status:       string(item.Status),
-		Resolution:   toSchemaResolution(item.Resolution),
-		RejectReason: item.RejectReason,
+		Status:         string(item.Status),
+		Resolution:     toSchemaResolution(item.Resolution),
+		ApproveComment: item.ApproveComment,
+		RejectReason:   item.RejectReason,
 		History:      toSchemaHistory(item.History),
 		CreatedAt:    item.CreatedAt,
 		UpdatedAt:    item.UpdatedAt,

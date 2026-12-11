@@ -89,6 +89,7 @@ export interface Message {
   payload?: string;
   status: string;
   resolution?: MessageResolution;
+  approve_comment?: string;
   reject_reason?: string;
   history?: StatusTransition[];
   created_at: string;
@@ -224,6 +225,10 @@ export interface ResolveMessageResponse {
   woken_parent?: Message;
 }
 
+export interface ApproveMessageRequest {
+  comment?: string;
+}
+
 export interface ApproveMessageResponse {
   message: Message;
   session_id?: string;
@@ -231,6 +236,24 @@ export interface ApproveMessageResponse {
   buffered: boolean;
   pushed: boolean;
   push_reason?: string;
+}
+
+export interface ApprovePreset {
+  id: string;
+  from_mode: string;
+  to_mode: string;
+  comment: string;
+  updated_at: string;
+}
+
+export interface ApprovePresetListResponse {
+  presets: ApprovePreset[];
+}
+
+export interface SaveApprovePresetRequest {
+  from_mode?: string;
+  to_mode?: string;
+  comment: string;
 }
 
 export interface RejectMessageRequest {

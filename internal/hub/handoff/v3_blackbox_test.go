@@ -46,7 +46,7 @@ func TestV3Hub01_ThreeStateAndThreadAttribution(t *testing.T) {
 	}
 
 	// HUB-ST-01 & HUB-ST-03: 오프라인 승인 즉시 sent
-	res, err := env.coord.Approve(ctx, root.ID, "human")
+	res, err := env.coord.Approve(ctx, root.ID, "", "human")
 	if err != nil {
 		t.Fatalf("Approve(root) failed: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestV3Hub01_ThreeStateAndThreadAttribution(t *testing.T) {
 	}
 
 	// HUB-ST-02: sent 재승인/반려 거부
-	if _, err := env.coord.Approve(ctx, root.ID, "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
+	if _, err := env.coord.Approve(ctx, root.ID, "", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
 		t.Errorf("re-approve sent: want ErrInvalidTransition, got %v", err)
 	}
 	if _, err := env.coord.Reject(ctx, root.ID, "late", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
@@ -123,7 +123,7 @@ func TestV3Hub01_ThreeStateAndThreadAttribution(t *testing.T) {
 	if err != nil || rej.Status != handoff.StatusRejected {
 		t.Fatalf("Reject otherRoot failed: err=%v item=%+v", err, rej)
 	}
-	if _, err := env.coord.Approve(ctx, otherRoot.ID, "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
+	if _, err := env.coord.Approve(ctx, otherRoot.ID, "", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
 		t.Errorf("approve rejected: want ErrInvalidTransition, got %v", err)
 	}
 	if _, err := env.coord.Reject(ctx, otherRoot.ID, "again", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
@@ -147,7 +147,7 @@ func TestV3Hub02_InboxLatestSentFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send m1: %v", err)
 	}
-	if _, err := env.coord.Approve(ctx, m1.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, m1.ID, "", "human"); err != nil {
 		t.Fatalf("Approve m1: %v", err)
 	}
 
@@ -188,7 +188,7 @@ func TestV3Hub02_InboxLatestSentFiltering(t *testing.T) {
 	}
 
 	// HUB-IB-01: m2Pending 승인 -> DEV 인박스 자동 정리, TEST 인박스에만 노출
-	if _, err := env.coord.Approve(ctx, m2Pending.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, m2Pending.ID, "", "human"); err != nil {
 		t.Fatalf("Approve m2Pending: %v", err)
 	}
 	devInbox, _ = env.coord.Inbox(ctx, "dev", "")
@@ -217,7 +217,7 @@ func TestV3Hub02_InboxLatestSentFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send mAll: %v", err)
 	}
-	if _, err := env.coord.Approve(ctx, mAll.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, mAll.ID, "", "human"); err != nil {
 		t.Fatalf("Approve mAll: %v", err)
 	}
 	for _, mode := range []string{"dev", "test", "plan"} {
@@ -248,10 +248,10 @@ func TestV3Hub03_ScopeLockBootstrapReconcileAndMultiThread(t *testing.T) {
 		Type: handoff.TypeFix, From: handoff.HandoffNode{Mode: "test"},
 		To: handoff.HandoffNode{Mode: "dev"}, Summary: "fix B", Targets: []string{"b.go"},
 	})
-	if _, err := env.coord.Approve(ctx, mA.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, mA.ID, "", "human"); err != nil {
 		t.Fatalf("Approve mA: %v", err)
 	}
-	if _, err := env.coord.Approve(ctx, mB.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, mB.ID, "", "human"); err != nil {
 		t.Fatalf("Approve mB: %v", err)
 	}
 
@@ -283,7 +283,7 @@ func TestV3Hub03_ScopeLockBootstrapReconcileAndMultiThread(t *testing.T) {
 	}
 
 	// HUB-SC-04 & HUB-SC-07: mAFwd 승인 -> A만 해제되고 스레드 B의 b.go Lock은 유지
-	if _, err := env.coord.Approve(ctx, mAFwd.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, mAFwd.ID, "", "human"); err != nil {
 		t.Fatalf("Approve mAFwd: %v", err)
 	}
 	sess, _ = env.sessMgr.Get("sess-dev-boot")
@@ -323,7 +323,7 @@ func TestV3Hub04_ManualCloseReopenAndDeleteInvariants(t *testing.T) {
 		Type: handoff.TypeTask, From: handoff.HandoffNode{Mode: "plan"},
 		To: handoff.HandoffNode{Mode: "dev"}, Summary: "thread 1 msg 1", Targets: []string{"x.go"},
 	})
-	if _, err := env.coord.Approve(ctx, m1.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, m1.ID, "", "human"); err != nil {
 		t.Fatalf("Approve m1: %v", err)
 	}
 	m2Pending, _ := env.coord.Send(ctx, handoff.SendRequest{
@@ -403,7 +403,7 @@ func TestV3Hub04_ManualCloseReopenAndDeleteInvariants(t *testing.T) {
 		Type: handoff.TypeFix, From: handoff.HandoffNode{Mode: "test"},
 		To: handoff.HandoffNode{Mode: "dev"}, Summary: "single msg", Targets: []string{"y.go"},
 	})
-	if _, err := env.coord.Approve(ctx, mSingle.ID, "human"); err != nil {
+	if _, err := env.coord.Approve(ctx, mSingle.ID, "", "human"); err != nil {
 		t.Fatalf("Approve mSingle: %v", err)
 	}
 	bpSingle, _ := env.board.BoardPath(mSingle.RootID)
@@ -551,7 +551,7 @@ func TestV3Hub06_WatcherSentDetectionDedupeAndClosedIgnored(t *testing.T) {
 		Type: handoff.TypeTask, From: handoff.HandoffNode{Mode: "plan"},
 		To: handoff.HandoffNode{Mode: "dev"}, Summary: "closed msg",
 	})
-	_, _ = env.coord.Approve(ctx, mClosed.ID, "human")
+	_, _ = env.coord.Approve(ctx, mClosed.ID, "", "human")
 	_, _ = env.coord.CloseThread(ctx, mClosed.RootID, "human")
 
 	_, _ = env.coord.Send(ctx, handoff.SendRequest{
@@ -577,7 +577,7 @@ func TestV3Hub06_WatcherSentDetectionDedupeAndClosedIgnored(t *testing.T) {
 		References: []string{"doc/spec.md"}, Targets: []string{"pkg/a.go"},
 		Payload: "상세 페이로드 M1",
 	})
-	_, _ = env.coord.Approve(ctx, m1.ID, "human")
+	_, _ = env.coord.Approve(ctx, m1.ID, "", "human")
 
 	got1, env1, err := w.Watch(ctx, handoff.WatchOptions{
 		SessionID: "sess-watch-v3", Mode: "dev",
@@ -609,7 +609,7 @@ func TestV3Hub06_WatcherSentDetectionDedupeAndClosedIgnored(t *testing.T) {
 	})
 	go func() {
 		time.Sleep(60 * time.Millisecond)
-		_, _ = env.coord.Approve(context.Background(), m2.ID, "human")
+		_, _ = env.coord.Approve(context.Background(), m2.ID, "", "human")
 	}()
 	got2, _, err := w.Watch(ctx, handoff.WatchOptions{
 		SessionID: "sess-watch-v3", Mode: "dev",

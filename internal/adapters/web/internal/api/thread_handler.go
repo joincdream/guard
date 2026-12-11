@@ -105,10 +105,15 @@ func (h *threadHandler) handleApproveMessage(w http.ResponseWriter, r *http.Requ
 		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "thread service unavailable")
 		return
 	}
+	var req schema.ApproveMessageRequest
+	if err := decodeJSONBody(w, r, &req, true); err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
 	ctx, cancel := withRequestTimeout(r)
 	defer cancel()
 
-	resp, err := h.svc.ApproveMessage(ctx, r.PathValue("id"))
+	resp, err := h.svc.ApproveMessage(ctx, r.PathValue("id"), req)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return

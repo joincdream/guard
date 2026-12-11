@@ -1,1 +1,1 @@
-[GUARD HANDOFF {{ .Item.ID }} | Thread: {{ .RootID }}] {{ .FromLabel }} -> {{ .ToLabel }}: {{ trim .Item.Summary }}. `guard handoff show {{ .Item.ID }}`와 인박스를 확인하고 즉시 작업을 진행하세요.
+[GUARD HANDOFF {{ .Item.ID }} | Thread: {{ .RootID }}] {{ .FromLabel }} -> {{ .ToLabel }}: {{ trim .Item.Summary }}.{{ if trim .Item.ApproveComment }} [OPERATOR DIRECTIVE: "{{ truncate (sanitizeDirectiveInline .Item.ApproveComment) 200 }}"]{{ end }} `guard handoff show {{ .Item.ID }}`와 인박스를 확인하고 즉시 작업을 진행하세요.

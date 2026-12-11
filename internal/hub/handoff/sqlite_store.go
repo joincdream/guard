@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS handoff_tickets (
     targets_json    TEXT,
     payload         TEXT,
     resolution_json TEXT,
+    approve_comment TEXT,
     reject_reason   TEXT,
     board_path      TEXT NOT NULL,
     created_at      DATETIME NOT NULL,
@@ -104,8 +105,48 @@ func NewSQLiteStore(dbPath string) (Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize sqlite schema: %w", err)
 	}
+	if err := ensureApproveCommentColumn(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	return &sqliteStore{db: db}, nil
+}
+
+func ensureApproveCommentColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(handoff_tickets);`)
+	if err != nil {
+		return fmt.Errorf("inspect handoff_tickets columns: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	hasColumn := false
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			colType    string
+			notNull    int
+			defaultVal sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &defaultVal, &pk); err != nil {
+			return fmt.Errorf("scan handoff_tickets column info: %w", err)
+		}
+		if strings.EqualFold(name, "approve_comment") {
+			hasColumn = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate handoff_tickets column info: %w", err)
+	}
+	if hasColumn {
+		return nil
+	}
+	if _, err := db.Exec(`ALTER TABLE handoff_tickets ADD COLUMN approve_comment TEXT;`); err != nil {
+		return fmt.Errorf("migrate handoff_tickets add approve_comment: %w", err)
+	}
+	return nil
 }
 
 func (s *sqliteStore) Close() error {
@@ -710,7 +751,7 @@ const ticketSelectColumns = `SELECT
 	id, root_id, parent_id, waiting_for_id, type, status,
 	from_mode, from_session_id, to_mode, to_session_id,
 	summary, details_json, references_json, targets_json, payload,
-	resolution_json, reject_reason, board_path, created_at, updated_at`
+	resolution_json, approve_comment, reject_reason, board_path, created_at, updated_at`
 
 type sqlQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -735,6 +776,7 @@ func scanTicket(sc rowScanner) (HandoffItem, error) {
 		targetsJSON    sql.NullString
 		payload        sql.NullString
 		resolutionJSON sql.NullString
+		approveComment sql.NullString
 		rejectReason   sql.NullString
 		typeStr        string
 		statusStr      string
@@ -746,7 +788,7 @@ func scanTicket(sc rowScanner) (HandoffItem, error) {
 		&it.ID, &it.RootID, &parentID, &waitingForID, &typeStr, &statusStr,
 		&fromMode, &fromSessionID, &toMode, &toSessionID,
 		&it.Summary, &detailsJSON, &referencesJSON, &targetsJSON, &payload,
-		&resolutionJSON, &rejectReason, &it.BoardPath, &createdAt, &updatedAt,
+		&resolutionJSON, &approveComment, &rejectReason, &it.BoardPath, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return HandoffItem{}, err
@@ -759,6 +801,7 @@ func scanTicket(sc rowScanner) (HandoffItem, error) {
 	it.To = HandoffNode{Mode: toMode.String, SessionID: toSessionID.String}
 	it.Status = NormalizeLegacyStatus(HandoffStatus(statusStr), it.To.SessionID != "")
 	it.Payload = payload.String
+	it.ApproveComment = approveComment.String
 	it.RejectReason = rejectReason.String
 	it.CreatedAt = createdAt.UTC()
 	it.UpdatedAt = updatedAt.UTC()
@@ -825,14 +868,14 @@ INSERT INTO handoff_tickets (
 	id, root_id, parent_id, waiting_for_id, type, status,
 	from_mode, from_session_id, to_mode, to_session_id,
 	summary, details_json, references_json, targets_json, payload,
-	resolution_json, reject_reason, board_path, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	resolution_json, approve_comment, reject_reason, board_path, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID, item.RootID, nullString(item.ParentID), nullString(item.WaitingForID),
 		string(item.Type), string(item.Status),
 		nullString(item.From.Mode), nullString(item.From.SessionID),
 		nullString(item.To.Mode), nullString(item.To.SessionID),
 		item.Summary, detailsJSON, refsJSON, targetsJSON, nullString(item.Payload),
-		resJSON, nullString(item.RejectReason), item.BoardPath,
+		resJSON, nullString(item.ApproveComment), nullString(item.RejectReason), item.BoardPath,
 		item.CreatedAt.UTC(), item.UpdatedAt.UTC(),
 	)
 	if err != nil {
@@ -864,14 +907,14 @@ UPDATE handoff_tickets SET
 	root_id = ?, parent_id = ?, waiting_for_id = ?, type = ?, status = ?,
 	from_mode = ?, from_session_id = ?, to_mode = ?, to_session_id = ?,
 	summary = ?, details_json = ?, references_json = ?, targets_json = ?, payload = ?,
-	resolution_json = ?, reject_reason = ?, board_path = ?, updated_at = ?
+	resolution_json = ?, approve_comment = ?, reject_reason = ?, board_path = ?, updated_at = ?
 WHERE id = ?`,
 		item.RootID, nullString(item.ParentID), nullString(item.WaitingForID),
 		string(item.Type), string(item.Status),
 		nullString(item.From.Mode), nullString(item.From.SessionID),
 		nullString(item.To.Mode), nullString(item.To.SessionID),
 		item.Summary, detailsJSON, refsJSON, targetsJSON, nullString(item.Payload),
-		resJSON, nullString(item.RejectReason), item.BoardPath,
+		resJSON, nullString(item.ApproveComment), nullString(item.RejectReason), item.BoardPath,
 		item.UpdatedAt.UTC(), item.ID,
 	)
 	if err != nil {

@@ -137,10 +137,11 @@ type HandoffItem struct {
 	References   []string           `json:"references,omitempty"`
 	Targets      []string           `json:"targets,omitempty"`
 	Payload      string             `json:"payload,omitempty"`
-	Status       HandoffStatus      `json:"status"`
-	Resolution   *HandoffResolution `json:"resolution,omitempty"`
-	RejectReason string             `json:"reject_reason,omitempty"`
-	History      []StatusTransition `json:"history,omitempty"`
+	Status         HandoffStatus      `json:"status"`
+	Resolution     *HandoffResolution `json:"resolution,omitempty"`
+	ApproveComment string             `json:"approve_comment,omitempty"`
+	RejectReason   string             `json:"reject_reason,omitempty"`
+	History        []StatusTransition `json:"history,omitempty"`
 	CreatedAt    time.Time          `json:"created_at"`
 	UpdatedAt    time.Time          `json:"updated_at"`
 }

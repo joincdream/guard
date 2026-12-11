@@ -7,6 +7,7 @@ type RouterConfig struct {
 	Threads       ThreadService
 	Sessions      SessionService
 	Files         FileService
+	Presets       PresetService
 	Events        EventBroker
 	Middlewares   MiddlewareSet
 	StaticHandler http.Handler
