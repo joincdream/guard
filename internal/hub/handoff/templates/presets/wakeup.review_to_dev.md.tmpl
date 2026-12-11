@@ -1,0 +1,1 @@
+[GUARD HANDOFF {{ .Item.ID }} | Thread: {{ .RootID }}] {{ .FromLabel }} -> {{ .ToLabel }} ({{ upper (printf "%s" .Item.Type) }}): {{ trim .Item.Summary }}. `guard handoff show {{ .Item.ID }}`로 리뷰 지적 사항을 확인하고 보완 수정 및 품질 게이트 통과 후 `guard handoff send --thread {{ .RootID }}`로 회신하세요.

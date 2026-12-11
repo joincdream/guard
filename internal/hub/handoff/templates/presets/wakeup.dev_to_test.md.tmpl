@@ -1,0 +1,1 @@
+[GUARD HANDOFF {{ .Item.ID }} | Thread: {{ .RootID }}] {{ .FromLabel }} -> {{ .ToLabel }} ({{ upper (printf "%s" .Item.Type) }}): {{ trim .Item.Summary }}. `guard handoff show {{ .Item.ID }}`로 변경 내용과 검증 포인트를 확인하고 테스트 작성 및 검증을 수행한 뒤 결과를 `guard handoff send --thread {{ .RootID }}`로 회신하세요.

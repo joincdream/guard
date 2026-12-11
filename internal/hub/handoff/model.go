@@ -260,11 +260,33 @@ type TrustPolicy struct {
 // EnvelopeTemplateData is the canonical read-only context passed to envelope templates.
 type EnvelopeTemplateData struct {
 	Item        HandoffItem
+	RootID      string
 	ScopeLocked bool
 	FromLabel   string
 	ToLabel     string
 	BoardRef    string
 	DetailLines []string
+}
+
+// WakeupTemplateData is the canonical read-only context passed to PTY wakeup prompt templates.
+type WakeupTemplateData struct {
+	Item        HandoffItem
+	RootID      string
+	ScopeLocked bool
+	FromMode    string // normalized lowercase mode (e.g. "dev")
+	ToMode      string // normalized lowercase mode (e.g. "review")
+	FromLabel   string // e.g. "DEV(0413fbff)"
+	ToLabel     string // e.g. "REVIEW(a1b2c3d4)"
+	BoardRef    string // "@.guard/board/<root-id>.md" when BoardPath is set
+}
+
+// TemplateResolution describes which template source was selected for a given kind and item.
+type TemplateResolution struct {
+	Kind       string // "wakeup" | "envelope" | "board"
+	Path       string // filesystem path, or embedded template name when Embedded is true
+	Pattern    string // matched filename (e.g. "wakeup.dev_to_review.md.tmpl")
+	Embedded   bool   // true when built-in embedded fallback was selected
+	Candidates []string
 }
 
 // BoardTemplateData is the canonical read-only context passed to board entry templates.

@@ -53,6 +53,5 @@
 {{- end }}
 
 > **다음 액션**:
-> - 작업 착수: `guard handoff start {{ .Item.ID }}` *(훅 자동 주입 시 생략)*
-> - 질의 필요 시: `guard handoff ask {{ .Item.ID }} --to plan -m "<질의>"`
-> - 완료 및 회신: `guard handoff reply {{ .Item.ID }} --outcome completed -m "<요약>"` (또는 `guard handoff resolve {{ .Item.ID }}`)
+> - 상세 확인: `guard handoff show {{ .Item.ID }}`
+> - 완료·회신 또는 다음 모드 위임: `guard handoff send --to <plan|dev|test|review> --type <task|verify|fix|review> --thread {{ .RootID }} -m "<1줄 핵심 요약>" --payload "<상세 마크다운>"`

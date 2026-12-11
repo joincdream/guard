@@ -16,23 +16,37 @@ import (
 //go:embed templates/*.md.tmpl
 var embeddedTemplatesFS embed.FS
 
+//go:embed templates/presets/*.md.tmpl
+var embeddedPresetTemplatesFS embed.FS
+
 const (
 	defaultEnvelopeTemplateName = "envelope.default.md.tmpl"
 	defaultBoardTemplateName    = "board.default.md.tmpl"
+	defaultWakeupTemplateName   = "wakeup.default.md.tmpl"
 )
 
 type templateRenderer struct {
 	searchDirs      []string
 	defaultEnvelope *template.Template
 	defaultBoard    *template.Template
+	defaultWakeup   *template.Template
 }
 
 var _ TemplateRenderer = (*templateRenderer)(nil)
 
 // DefaultTemplateFiles returns a map of embedded default template filenames to their raw content.
 func DefaultTemplateFiles() map[string]string {
+	return readEmbeddedTemplates(embeddedTemplatesFS, "templates")
+}
+
+// PresetTemplateFiles returns a map of embedded mode-transition preset filenames to their raw content.
+func PresetTemplateFiles() map[string]string {
+	return readEmbeddedTemplates(embeddedPresetTemplatesFS, "templates/presets")
+}
+
+func readEmbeddedTemplates(fsys embed.FS, dir string) map[string]string {
 	out := make(map[string]string)
-	entries, err := fs.ReadDir(embeddedTemplatesFS, "templates")
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return out
 	}
@@ -40,11 +54,50 @@ func DefaultTemplateFiles() map[string]string {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md.tmpl") {
 			continue
 		}
-		if data, readErr := embeddedTemplatesFS.ReadFile("templates/" + entry.Name()); readErr == nil {
+		if data, readErr := fsys.ReadFile(dir + "/" + entry.Name()); readErr == nil {
 			out[entry.Name()] = string(data)
 		}
 	}
 	return out
+}
+
+// DefaultTemplateSearchDirs resolves the ordered, deduplicated template search directories:
+// 1. overrideDir (CLI --dir), 2. policyTemplateDir (guard-policy.yaml),
+// 3. <workspaceRoot>/.agents/templates/handoff, 4. ~/.guard/templates/handoff.
+func DefaultTemplateSearchDirs(workspaceRoot, policyTemplateDir, overrideDir string) []string {
+	var dirs []string
+	seen := make(map[string]bool)
+	ws := strings.TrimSpace(workspaceRoot)
+
+	addDir := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		resolved := trimmed
+		if !filepath.IsAbs(resolved) && ws != "" {
+			resolved = filepath.Join(ws, resolved)
+		}
+		cleaned := filepath.Clean(resolved)
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			dirs = append(dirs, cleaned)
+		}
+	}
+
+	if strings.TrimSpace(overrideDir) != "" {
+		addDir(overrideDir)
+	}
+	if strings.TrimSpace(policyTemplateDir) != "" {
+		addDir(policyTemplateDir)
+	}
+	if ws != "" {
+		addDir(filepath.Join(ws, ".agents", "templates", "handoff"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		addDir(filepath.Join(home, ".guard", "templates", "handoff"))
+	}
+	return dirs
 }
 
 // NewTemplateRenderer constructs a TemplateRenderer that resolves templates in searchDirs
@@ -80,10 +133,20 @@ func NewTemplateRenderer(searchDirs []string) (TemplateRenderer, error) {
 		return nil, fmt.Errorf("parse embedded board template: %w", err)
 	}
 
+	wakeupRaw, err := embeddedTemplatesFS.ReadFile("templates/" + defaultWakeupTemplateName)
+	if err != nil {
+		return nil, fmt.Errorf("load embedded wakeup template: %w", err)
+	}
+	wakeupTmpl, err := parseHandoffTemplate(defaultWakeupTemplateName, string(wakeupRaw))
+	if err != nil {
+		return nil, fmt.Errorf("parse embedded wakeup template: %w", err)
+	}
+
 	return &templateRenderer{
 		searchDirs:      cleaned,
 		defaultEnvelope: envTmpl,
 		defaultBoard:    boardTmpl,
+		defaultWakeup:   wakeupTmpl,
 	}, nil
 }
 
@@ -99,7 +162,7 @@ func (r *templateRenderer) RenderEnvelope(item HandoffItem, scopeLocked bool) (s
 	}
 
 	data := buildEnvelopeTemplateData(item, scopeLocked)
-	body, err := r.renderWithFallback("envelope", string(item.Type), r.defaultEnvelope, data)
+	body, err := r.renderWithFallback("envelope", item, r.defaultEnvelope, data)
 	if err != nil {
 		return "", err
 	}
@@ -109,7 +172,7 @@ func (r *templateRenderer) RenderEnvelope(item HandoffItem, scopeLocked bool) (s
 
 func (r *templateRenderer) RenderBoardEntry(entry BoardEntry) (string, error) {
 	data := buildBoardTemplateData(entry)
-	body, err := r.renderWithFallback("board", string(entry.Ticket.Type), r.defaultBoard, data)
+	body, err := r.renderWithFallback("board", entry.Ticket, r.defaultBoard, data)
 	if err != nil {
 		return "", err
 	}
@@ -121,11 +184,75 @@ func (r *templateRenderer) RenderBoardEntry(entry BoardEntry) (string, error) {
 	return trimmed + "\n", nil
 }
 
+func (r *templateRenderer) RenderWakeupPrompt(item HandoffItem, scopeLocked bool) (string, error) {
+	if strings.TrimSpace(item.ID) == "" {
+		return "", fmt.Errorf("%w: wakeup prompt requires non-empty id", ErrInvalidItem)
+	}
+	if strings.TrimSpace(item.Summary) == "" {
+		return "", fmt.Errorf("%w: wakeup prompt requires non-empty summary", ErrInvalidItem)
+	}
+
+	data := buildWakeupTemplateData(item, scopeLocked)
+	res := r.ResolveTemplate("wakeup", item)
+	if !res.Embedded {
+		if raw, err := os.ReadFile(res.Path); err == nil {
+			if tmpl, parseErr := parseHandoffTemplate(filepath.Base(res.Path), string(raw)); parseErr == nil {
+				var buf bytes.Buffer
+				if execErr := tmpl.Execute(&buf, data); execErr == nil {
+					if sanitized := sanitizeTerminalPrompt(buf.String()); sanitized != "" {
+						return sanitized, nil
+					}
+					fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] empty wakeup output (%s), falling back to built-in\n", res.Path)
+				} else {
+					fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] execute failed (%s), falling back to built-in: %v\n", res.Path, execErr)
+				}
+			} else {
+				fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] parse failed (%s), falling back to built-in: %v\n", res.Path, parseErr)
+			}
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := r.defaultWakeup.Execute(&buf, data); err != nil {
+		return "", fmt.Errorf("execute built-in wakeup template: %w", err)
+	}
+	return sanitizeTerminalPrompt(buf.String()), nil
+}
+
+func (r *templateRenderer) ResolveTemplate(kind string, item HandoffItem) TemplateResolution {
+	normKind := strings.ToLower(strings.TrimSpace(kind))
+	candidates := buildTemplateCandidates(normKind, item)
+	for _, dir := range r.searchDirs {
+		for _, name := range candidates {
+			p := filepath.Join(dir, name)
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				return TemplateResolution{
+					Kind:       normKind,
+					Path:       p,
+					Pattern:    name,
+					Embedded:   false,
+					Candidates: candidates,
+				}
+			}
+		}
+	}
+	defaultName := fmt.Sprintf("%s.default.md.tmpl", normKind)
+	return TemplateResolution{
+		Kind:       normKind,
+		Path:       defaultName,
+		Pattern:    defaultName,
+		Embedded:   true,
+		Candidates: candidates,
+	}
+}
+
 func (r *templateRenderer) Validate() []TemplateIssue {
 	var issues []TemplateIssue
-	envDummy := buildEnvelopeTemplateData(dummyHandoffItem(), true)
+	sampleItem := dummyHandoffItem()
+	envDummy := buildEnvelopeTemplateData(sampleItem, true)
+	wakeupDummy := buildWakeupTemplateData(sampleItem, true)
 	boardDummy := buildBoardTemplateData(BoardEntry{
-		Ticket:     dummyHandoffItem(),
+		Ticket:     sampleItem,
 		EventLabel: "TASK",
 		Note:       "validation check",
 		Timestamp:  time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC),
@@ -144,51 +271,75 @@ func (r *templateRenderer) Validate() []TemplateIssue {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			fullPath := filepath.Join(dir, name)
-			raw, readErr := os.ReadFile(fullPath)
-			if readErr != nil {
-				issues = append(issues, TemplateIssue{
-					Path:    fullPath,
-					Message: fmt.Sprintf("read error: %v", readErr),
-				})
-				continue
-			}
-			tmpl, parseErr := parseHandoffTemplate(name, string(raw))
-			if parseErr != nil {
-				issues = append(issues, TemplateIssue{
-					Path:    fullPath,
-					Message: fmt.Sprintf("parse error: %v", parseErr),
-				})
-				continue
-			}
-			var data any = envDummy
-			if strings.HasPrefix(name, "board.") {
-				data = boardDummy
-			}
-			var buf bytes.Buffer
-			if execErr := tmpl.Execute(&buf, data); execErr != nil {
-				issues = append(issues, TemplateIssue{
-					Path:    fullPath,
-					Message: fmt.Sprintf("execute error: %v", execErr),
-				})
+			if issue := validateTemplateFile(filepath.Join(dir, name), name, wakeupDummy, envDummy, boardDummy); issue != nil {
+				issues = append(issues, *issue)
 			}
 		}
 	}
 	return issues
 }
 
-func (r *templateRenderer) renderWithFallback(kind, handoffType string, fallback *template.Template, data any) (string, error) {
-	if tmplPath := r.findTemplatePath(kind, handoffType); tmplPath != "" {
-		if raw, err := os.ReadFile(tmplPath); err == nil {
-			if tmpl, parseErr := parseHandoffTemplate(filepath.Base(tmplPath), string(raw)); parseErr == nil {
-				var buf bytes.Buffer
-				if execErr := tmpl.Execute(&buf, data); execErr == nil {
-					return buf.String(), nil
-				} else {
-					fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] execute failed (%s), falling back to built-in: %v\n", tmplPath, execErr)
-				}
+func validateTemplateFile(
+	fullPath, name string,
+	wakeupDummy WakeupTemplateData,
+	envDummy EnvelopeTemplateData,
+	boardDummy BoardTemplateData,
+) *TemplateIssue {
+	var (
+		kind string
+		data any
+	)
+	switch {
+	case strings.HasPrefix(name, "wakeup."):
+		kind = "wakeup"
+		data = wakeupDummy
+	case strings.HasPrefix(name, "board."):
+		kind = "board"
+		data = boardDummy
+	case strings.HasPrefix(name, "envelope."):
+		kind = "envelope"
+		data = envDummy
+	default:
+		return &TemplateIssue{
+			Path:    fullPath,
+			Message: fmt.Sprintf("unknown template prefix %q (expected wakeup., envelope., or board.)", name),
+		}
+	}
+
+	raw, readErr := os.ReadFile(fullPath)
+	if readErr != nil {
+		return &TemplateIssue{Path: fullPath, Message: fmt.Sprintf("read error: %v", readErr)}
+	}
+	tmpl, parseErr := parseHandoffTemplate(name, string(raw))
+	if parseErr != nil {
+		return &TemplateIssue{Path: fullPath, Message: fmt.Sprintf("parse error: %v", parseErr)}
+	}
+	var buf bytes.Buffer
+	if execErr := tmpl.Execute(&buf, data); execErr != nil {
+		return &TemplateIssue{Path: fullPath, Message: fmt.Sprintf("execute error: %v", execErr)}
+	}
+	if kind == "wakeup" && sanitizeTerminalPrompt(buf.String()) == "" {
+		return &TemplateIssue{
+			Path:    fullPath,
+			Message: "wakeup template rendered empty output after terminal sanitization",
+		}
+	}
+	return nil
+}
+
+func (r *templateRenderer) renderWithFallback(kind string, item HandoffItem, fallback *template.Template, data any) (string, error) {
+	if res := r.ResolveTemplate(kind, item); !res.Embedded {
+		if raw, err := os.ReadFile(res.Path); err == nil {
+			tmpl, parseErr := parseHandoffTemplate(filepath.Base(res.Path), string(raw))
+			if parseErr != nil {
+				fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] parse failed (%s), falling back to built-in: %v\n", res.Path, parseErr)
 			} else {
-				fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] parse failed (%s), falling back to built-in: %v\n", tmplPath, parseErr)
+				var buf bytes.Buffer
+				execErr := tmpl.Execute(&buf, data)
+				if execErr == nil {
+					return buf.String(), nil
+				}
+				fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] execute failed (%s), falling back to built-in: %v\n", res.Path, execErr)
 			}
 		}
 	}
@@ -200,23 +351,23 @@ func (r *templateRenderer) renderWithFallback(kind, handoffType string, fallback
 	return buf.String(), nil
 }
 
-func (r *templateRenderer) findTemplatePath(kind, handoffType string) string {
-	normType := strings.ToLower(strings.TrimSpace(handoffType))
-	candidates := make([]string, 0, 2)
+func buildTemplateCandidates(kind string, item HandoffItem) []string {
+	fromMode := strings.ToLower(strings.TrimSpace(item.From.Mode))
+	toMode := strings.ToLower(strings.TrimSpace(item.To.Mode))
+	normType := strings.ToLower(strings.TrimSpace(string(item.Type)))
+
+	candidates := make([]string, 0, 4)
+	if fromMode != "" && ValidSafeID(fromMode) && toMode != "" && ValidSafeID(toMode) {
+		candidates = append(candidates, fmt.Sprintf("%s.%s_to_%s.md.tmpl", kind, fromMode, toMode))
+	}
+	if toMode != "" && ValidSafeID(toMode) {
+		candidates = append(candidates, fmt.Sprintf("%s.to_%s.md.tmpl", kind, toMode))
+	}
 	if normType != "" && ValidSafeID(normType) {
 		candidates = append(candidates, fmt.Sprintf("%s.%s.md.tmpl", kind, normType))
 	}
 	candidates = append(candidates, fmt.Sprintf("%s.default.md.tmpl", kind))
-
-	for _, dir := range r.searchDirs {
-		for _, name := range candidates {
-			p := filepath.Join(dir, name)
-			if info, err := os.Stat(p); err == nil && !info.IsDir() {
-				return p
-			}
-		}
-	}
-	return ""
+	return candidates
 }
 
 func parseHandoffTemplate(name, content string) (*template.Template, error) {
@@ -254,22 +405,46 @@ func buildEnvelopeTemplateData(item HandoffItem, scopeLocked bool) EnvelopeTempl
 	if item.Details != nil {
 		detailLines = renderDetailsLines(item.Details)
 	}
-	boardRef := ""
-	if bp := strings.TrimSpace(item.BoardPath); bp != "" {
-		if strings.HasPrefix(bp, "@") {
-			boardRef = bp
-		} else {
-			boardRef = "@" + bp
-		}
-	}
 	return EnvelopeTemplateData{
 		Item:        item,
+		RootID:      resolveRootID(item),
 		ScopeLocked: scopeLocked,
 		FromLabel:   formatNodeLabel(item.From),
 		ToLabel:     formatNodeLabel(item.To),
-		BoardRef:    boardRef,
+		BoardRef:    formatBoardRef(item.BoardPath),
 		DetailLines: detailLines,
 	}
+}
+
+func buildWakeupTemplateData(item HandoffItem, scopeLocked bool) WakeupTemplateData {
+	return WakeupTemplateData{
+		Item:        item,
+		RootID:      resolveRootID(item),
+		ScopeLocked: scopeLocked,
+		FromMode:    strings.ToLower(strings.TrimSpace(item.From.Mode)),
+		ToMode:      strings.ToLower(strings.TrimSpace(item.To.Mode)),
+		FromLabel:   formatNodeLabel(item.From),
+		ToLabel:     formatNodeLabel(item.To),
+		BoardRef:    formatBoardRef(item.BoardPath),
+	}
+}
+
+func resolveRootID(item HandoffItem) string {
+	if r := strings.TrimSpace(item.RootID); r != "" {
+		return r
+	}
+	return strings.TrimSpace(item.ID)
+}
+
+func formatBoardRef(boardPath string) string {
+	bp := strings.TrimSpace(boardPath)
+	if bp == "" {
+		return ""
+	}
+	if strings.HasPrefix(bp, "@") {
+		return bp
+	}
+	return "@" + bp
 }
 
 func buildBoardTemplateData(entry BoardEntry) BoardTemplateData {

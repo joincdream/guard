@@ -1,0 +1,1 @@
+[GUARD HANDOFF {{ .Item.ID }} | Thread: {{ .RootID }}] {{ .FromLabel }} -> {{ .ToLabel }} ({{ upper (printf "%s" .Item.Type) }}): {{ trim .Item.Summary }}. `guard handoff show {{ .Item.ID }}`로 실패 원인·재현 절차를 확인하고 결함을 수정한 뒤 빌드 게이트 통과 후 `guard handoff send --thread {{ .RootID }}`로 회신하세요.

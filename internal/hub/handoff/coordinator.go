@@ -244,7 +244,7 @@ func (c *coordinator) Approve(ctx context.Context, id, actor string) (ApproveRes
 	c.reconcileWorkspaceScopes(ctx)
 
 	// Best-effort wakeup push to target session PTY control socket (non-blocking fallback on failure).
-	pushed := pushWakeupPrompt(ctx, c.sessMgr, targetSess, *updated)
+	pushed := pushWakeupPrompt(ctx, c.sessMgr, targetSess, *updated, scopeLocked, c.renderer)
 	if pushed && c.sessMgr != nil && targetSess != nil {
 		_, _ = c.sessMgr.SetActivity(targetSess.ID, session.ActivityWorking, "wakeup")
 	}

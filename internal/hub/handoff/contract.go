@@ -56,11 +56,13 @@ type Watcher interface {
 	Watch(ctx context.Context, opts WatchOptions) (HandoffItem, string, error)
 }
 
-// TemplateRenderer renders Handoff envelopes and shared board entries using
+// TemplateRenderer renders Handoff envelopes, wakeup prompts, and shared board entries using
 // user-managed templates with built-in fallback. Concrete implementations must remain unexported.
 type TemplateRenderer interface {
 	RenderEnvelope(item HandoffItem, scopeLocked bool) (string, error)
 	RenderBoardEntry(entry BoardEntry) (string, error)
+	RenderWakeupPrompt(item HandoffItem, scopeLocked bool) (string, error)
+	ResolveTemplate(kind string, item HandoffItem) TemplateResolution
 	Validate() []TemplateIssue
 }
 
@@ -82,4 +84,6 @@ var (
 	_ func(HandoffItem, string, []string) bool                       = ShouldApplyScopeLock
 	_ func(context.Context, string, Store, BoardWriter) (int, error) = MigrateLegacyQueue
 	_ func() map[string]string                                       = DefaultTemplateFiles
+	_ func() map[string]string                                       = PresetTemplateFiles
+	_ func(string, string, string) []string                          = DefaultTemplateSearchDirs
 )

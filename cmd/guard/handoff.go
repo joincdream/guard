@@ -109,37 +109,8 @@ func (a *cliApp) ensureHandoffManager() (*handoff.Manager, error) {
 }
 
 func (a *cliApp) resolveTemplateSearchDirs(overrideDir string) []string {
-	var dirs []string
-	seen := make(map[string]bool)
-	addDir := func(raw string) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return
-		}
-		resolved := trimmed
-		if !filepath.IsAbs(resolved) && strings.TrimSpace(a.workspaceRoot) != "" {
-			resolved = filepath.Join(a.workspaceRoot, resolved)
-		}
-		cleaned := filepath.Clean(resolved)
-		if !seen[cleaned] {
-			seen[cleaned] = true
-			dirs = append(dirs, cleaned)
-		}
-	}
-
-	if strings.TrimSpace(overrideDir) != "" {
-		addDir(overrideDir)
-	}
-	if tp := a.loadTrustPolicy(); strings.TrimSpace(tp.TemplateDir) != "" {
-		addDir(tp.TemplateDir)
-	}
-	if strings.TrimSpace(a.workspaceRoot) != "" {
-		addDir(filepath.Join(a.workspaceRoot, ".agents", "templates", "handoff"))
-	}
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		addDir(filepath.Join(home, ".guard", "templates", "handoff"))
-	}
-	return dirs
+	tp := a.loadTrustPolicy()
+	return handoff.DefaultTemplateSearchDirs(a.workspaceRoot, tp.TemplateDir, overrideDir)
 }
 
 func (a *cliApp) openHandoffCoordinator() (handoff.Coordinator, func(), error) {
@@ -822,7 +793,7 @@ func formatHandoffNode(n handoff.HandoffNode) string {
 
 func (a *cliApp) runHandoffTemplates(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(a.stderr, "usage: guard handoff templates <init|list|validate> [flags]")
+		fmt.Fprintln(a.stderr, "usage: guard handoff templates <init|list|validate|preview> [flags]")
 		return 1
 	}
 	switch strings.ToLower(strings.TrimSpace(args[0])) {
@@ -832,9 +803,11 @@ func (a *cliApp) runHandoffTemplates(args []string) int {
 		return a.runHandoffTemplatesList(args[1:])
 	case "validate":
 		return a.runHandoffTemplatesValidate(args[1:])
+	case "preview":
+		return a.runHandoffTemplatesPreview(args[1:])
 	default:
 		fmt.Fprintf(a.stderr, "unknown templates subcommand: %s\n", args[0])
-		fmt.Fprintln(a.stderr, "usage: guard handoff templates <init|list|validate> [flags]")
+		fmt.Fprintln(a.stderr, "usage: guard handoff templates <init|list|validate|preview> [flags]")
 		return 1
 	}
 }
@@ -844,11 +817,13 @@ func (a *cliApp) runHandoffTemplatesInit(args []string) int {
 	fs.SetOutput(a.stderr)
 
 	var (
-		dir   string
-		force bool
+		dir     string
+		force   bool
+		presets bool
 	)
 	fs.StringVar(&dir, "dir", "", "Target template directory (default: .agents/templates/handoff)")
 	fs.BoolVar(&force, "force", false, "Overwrite existing template files")
+	fs.BoolVar(&presets, "presets", false, "Also scaffold mode-transition wakeup presets")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -865,9 +840,14 @@ func (a *cliApp) runHandoffTemplatesInit(args []string) int {
 		return 1
 	}
 
-	defaults := handoff.DefaultTemplateFiles()
-	names := make([]string, 0, len(defaults))
-	for name := range defaults {
+	files := handoff.DefaultTemplateFiles()
+	if presets {
+		for name, content := range handoff.PresetTemplateFiles() {
+			files[name] = content
+		}
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
 		names = append(names, name)
 	}
 	sortStrings(names)
@@ -883,7 +863,7 @@ func (a *cliApp) runHandoffTemplatesInit(args []string) int {
 				continue
 			}
 		}
-		if err := os.WriteFile(dst, []byte(defaults[name]), 0o644); err != nil {
+		if err := os.WriteFile(dst, []byte(files[name]), 0o644); err != nil {
 			fmt.Fprintf(a.stderr, "error: write template %s: %v\n", dst, err)
 			return 1
 		}
@@ -923,39 +903,164 @@ func (a *cliApp) runHandoffTemplatesList(args []string) int {
 		return "policy"
 	}
 
-	types := []handoff.HandoffType{
-		handoff.TypeTask, handoff.TypeVerify, handoff.TypeFix, handoff.TypeReview, handoff.TypeReply,
-	}
-	kinds := []string{"envelope", "board"}
+	fmt.Fprintf(a.stdout, "%-10s %-12s %-10s %s\n", "KIND", "SCOPE", "SOURCE", "PATH")
+	fmt.Fprintln(a.stdout, strings.Repeat("-", 80))
 
-	fmt.Fprintf(a.stdout, "%-10s %-8s %-10s %s\n", "KIND", "TYPE", "SOURCE", "PATH")
-	fmt.Fprintln(a.stdout, strings.Repeat("-", 76))
-	for _, kind := range kinds {
-		for _, t := range types {
-			foundPath := "(embedded)"
-			foundSource := "embedded"
-			candidates := []string{
-				fmt.Sprintf("%s.%s.md.tmpl", kind, t),
-				fmt.Sprintf("%s.default.md.tmpl", kind),
+	for _, d := range searchDirs {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		var names []string
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".md.tmpl") {
+				names = append(names, e.Name())
 			}
-			for _, d := range searchDirs {
-				matched := false
-				for _, c := range candidates {
-					p := filepath.Join(d, c)
-					if info, err := os.Stat(p); err == nil && !info.IsDir() {
-						foundPath = p
-						foundSource = classifySource(d)
-						matched = true
-						break
-					}
-				}
-				if matched {
-					break
-				}
-			}
-			fmt.Fprintf(a.stdout, "%-10s %-8s %-10s %s\n", kind, string(t), foundSource, foundPath)
+		}
+		sortStrings(names)
+		src := classifySource(d)
+		for _, name := range names {
+			kind, scope := classifyTemplateFile(name)
+			fmt.Fprintf(a.stdout, "%-10s %-12s %-10s %s\n", kind, scope, src, filepath.Join(d, name))
 		}
 	}
+
+	defaults := handoff.DefaultTemplateFiles()
+	defaultNames := make([]string, 0, len(defaults))
+	for name := range defaults {
+		defaultNames = append(defaultNames, name)
+	}
+	sortStrings(defaultNames)
+	for _, name := range defaultNames {
+		kind, scope := classifyTemplateFile(name)
+		fmt.Fprintf(a.stdout, "%-10s %-12s %-10s %s\n", kind, scope, "embedded", name+" (embedded)")
+	}
+	return 0
+}
+
+func classifyTemplateFile(name string) (string, string) {
+	trimmed := strings.TrimSuffix(name, ".md.tmpl")
+	idx := strings.IndexByte(trimmed, '.')
+	if idx <= 0 || idx == len(trimmed)-1 {
+		return "unknown", "unknown"
+	}
+	kind := strings.ToLower(trimmed[:idx])
+	rest := strings.ToLower(trimmed[idx+1:])
+	if kind != "wakeup" && kind != "envelope" && kind != "board" {
+		return "unknown", "unknown"
+	}
+	switch {
+	case rest == "default":
+		return kind, "default"
+	case strings.HasPrefix(rest, "to_"):
+		return kind, "to_mode"
+	case strings.Contains(rest, "_to_"):
+		return kind, "from_to_to"
+	default:
+		return kind, "type"
+	}
+}
+
+func (a *cliApp) runHandoffTemplatesPreview(args []string) int {
+	fs := flag.NewFlagSet("handoff templates preview", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+
+	var (
+		fromMode string
+		toMode   string
+		typeRaw  string
+		kindRaw  string
+		summary  string
+		dir      string
+	)
+	fs.StringVar(&fromMode, "from", "", "Source mode (e.g. dev)")
+	fs.StringVar(&toMode, "to", "", "Target mode (e.g. review)")
+	fs.StringVar(&typeRaw, "type", string(handoff.TypeTask), "Handoff type (task|verify|fix|review)")
+	fs.StringVar(&kindRaw, "kind", "wakeup", "Template kind (wakeup|envelope|board)")
+	fs.StringVar(&summary, "summary", "Preview handoff summary", "Sample summary text")
+	fs.StringVar(&dir, "dir", "", "Override template directory")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	normFrom := strings.ToLower(strings.TrimSpace(fromMode))
+	normTo := strings.ToLower(strings.TrimSpace(toMode))
+	if normTo == "" {
+		fmt.Fprintln(a.stderr, "usage: guard handoff templates preview --from <mode> --to <mode> [--type <type>] [--kind wakeup|envelope|board] [--summary <text>] [--dir <path>]")
+		return 1
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(kindRaw))
+	if kind != "wakeup" && kind != "envelope" && kind != "board" {
+		fmt.Fprintf(a.stderr, "error: invalid --kind %q (expected wakeup, envelope, or board)\n", kindRaw)
+		return 1
+	}
+
+	handoffType := handoff.HandoffType(strings.ToLower(strings.TrimSpace(typeRaw)))
+	if !handoff.ValidType(handoffType) {
+		fmt.Fprintf(a.stderr, "error: invalid --type %q (expected task, verify, fix, review, or reply)\n", typeRaw)
+		return 1
+	}
+
+	renderer, err := handoff.NewTemplateRenderer(a.resolveTemplateSearchDirs(dir))
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: initialize template renderer: %v\n", err)
+		return 1
+	}
+
+	now := time.Now().UTC()
+	fromNode := handoff.HandoffNode{Mode: normFrom}
+	if normFrom != "" {
+		fromNode.SessionID = "preview"
+	}
+	item := handoff.HandoffItem{
+		ID:        "hnd-preview-0001",
+		RootID:    "hnd-preview-0001",
+		BoardPath: ".guard/board/hnd-preview-0001.md",
+		Type:      handoffType,
+		From:      fromNode,
+		To:        handoff.HandoffNode{Mode: normTo, SessionID: "preview"},
+		Summary:   strings.TrimSpace(summary),
+		Status:    handoff.StatusSent,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if item.Summary == "" {
+		item.Summary = "Preview handoff summary"
+	}
+
+	res := renderer.ResolveTemplate(kind, item)
+	sourceTag := "file"
+	if res.Embedded {
+		sourceTag = "embedded"
+	}
+
+	var (
+		rendered string
+		header   string
+	)
+	switch kind {
+	case "wakeup":
+		header = "[Rendered Prompt (PTY 1-line sanitized)]"
+		rendered, err = renderer.RenderWakeupPrompt(item, false)
+	case "envelope":
+		header = "[Rendered Envelope]"
+		rendered, err = renderer.RenderEnvelope(item, false)
+	case "board":
+		header = "[Rendered Board Entry]"
+		rendered, err = renderer.RenderBoardEntry(handoff.BoardEntry{
+			Ticket:     item,
+			EventLabel: strings.ToUpper(string(item.Type)),
+			Timestamp:  now,
+		})
+	}
+	if err != nil {
+		fmt.Fprintf(a.stderr, "error: render %s preview: %v\n", kind, err)
+		return 1
+	}
+
+	fmt.Fprintf(a.stdout, "[Resolution]\n  Kind     : %s\n  Matched  : %s (%s)\n  Pattern  : %s\n\n%s\n%s\n",
+		res.Kind, res.Path, sourceTag, res.Pattern, header, strings.TrimRight(rendered, "\n"))
 	return 0
 }
 
@@ -1011,5 +1116,5 @@ Subcommands:
   inbox     [--all] [--status <pending_approval|sent|rejected>] [--mode <mode>] [--session <id>] [--json]
   show      <id> [--json]
   watch     [--session <id>] [--mode <mode>] [--timeout <dur>]
-  templates <init|list|validate> [--dir <path>] [--force]`)
+  templates <init|list|validate|preview> [--dir <path>] [--presets] [--force]`)
 }

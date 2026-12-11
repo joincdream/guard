@@ -136,17 +136,28 @@ func openCoordinator(wsRoot string, sessMgr *session.Manager, logger *slog.Logge
 		}
 	}
 
-	board, err := handoff.NewMarkdownBoardWriter(boardDir)
+	polRes := policy.LoadDetailed(wsRoot)
+	knownModes := core.ExtractModes(polRes.Policy)
+	trust := loadTrustPolicy(wsRoot)
+
+	searchDirs := handoff.DefaultTemplateSearchDirs(wsRoot, trust.TemplateDir, "")
+	renderer, err := handoff.NewTemplateRenderer(searchDirs)
+	if err != nil {
+		logger.Warn("configured handoff template_dir is invalid; falling back to built-in templates", "error", err)
+		renderer, err = handoff.NewTemplateRenderer(nil)
+		if err != nil {
+			closeStore()
+			return nil, func() {}, err
+		}
+	}
+
+	board, err := handoff.NewMarkdownBoardWriterWithRenderer(boardDir, renderer)
 	if err != nil {
 		closeStore()
 		return nil, func() {}, err
 	}
 
-	polRes := policy.LoadDetailed(wsRoot)
-	knownModes := core.ExtractModes(polRes.Policy)
-	trust := loadTrustPolicy(wsRoot)
-
-	coord, err := handoff.NewCoordinator(store, board, sessMgr, wsRoot, knownModes, trust)
+	coord, err := handoff.NewCoordinatorWithRenderer(store, board, sessMgr, wsRoot, knownModes, trust, renderer)
 	if err != nil {
 		closeStore()
 		return nil, func() {}, err

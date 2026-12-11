@@ -31,20 +31,58 @@ type pushPromptResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
-// pushWakeupPrompt sends a best-effort wakeup prompt to the target session's PTY Unix control socket.
+// pushWakeupPrompt sends a best-effort wakeup prompt rendered via renderer (or the built-in
+// default wakeup template when renderer is nil, fails, or exceeds pushMaxPayloadSize).
 // Any validation, liveness, dial, or protocol failure returns false without blocking or failing Approve().
-func pushWakeupPrompt(ctx context.Context, sessMgr *session.Manager, targetSess *session.Session, item HandoffItem) bool {
+func pushWakeupPrompt(
+	ctx context.Context,
+	sessMgr *session.Manager,
+	targetSess *session.Session,
+	item HandoffItem,
+	scopeLocked bool,
+	renderer TemplateRenderer,
+) bool {
 	realSock, ok := resolveLiveControlSocket(sessMgr, targetSess)
 	if !ok {
 		return false
 	}
 
-	payload, ok := marshalPromptPayload(buildWakeupPrompt(item))
+	prompt := renderWakeupPromptForPush(renderer, item, scopeLocked)
+	payload, ok := marshalPromptPayload(prompt)
 	if !ok {
-		return false
+		fallbackPrompt := buildDefaultWakeupPrompt(item, scopeLocked)
+		if fallbackPrompt != prompt {
+			fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] wakeup payload exceeded %d bytes, falling back to built-in\n", pushMaxPayloadSize)
+			payload, ok = marshalPromptPayload(fallbackPrompt)
+		}
+		if !ok {
+			return false
+		}
 	}
 
 	return sendPromptOverSocket(ctx, realSock, payload)
+}
+
+func renderWakeupPromptForPush(renderer TemplateRenderer, item HandoffItem, scopeLocked bool) string {
+	if renderer != nil {
+		rendered, err := renderer.RenderWakeupPrompt(item, scopeLocked)
+		if err == nil && rendered != "" {
+			return rendered
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] render wakeup failed, falling back to built-in: %v\n", err)
+		}
+	}
+	return buildDefaultWakeupPrompt(item, scopeLocked)
+}
+
+func buildDefaultWakeupPrompt(item HandoffItem, scopeLocked bool) string {
+	if defRenderer, err := getDefaultTemplateRenderer(); err == nil && defRenderer != nil {
+		if rendered, rErr := defRenderer.RenderWakeupPrompt(item, scopeLocked); rErr == nil && rendered != "" {
+			return rendered
+		}
+	}
+	return buildWakeupPrompt(item)
 }
 
 func resolveLiveControlSocket(sessMgr *session.Manager, targetSess *session.Session) (string, bool) {
