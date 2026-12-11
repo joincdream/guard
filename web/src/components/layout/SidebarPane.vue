@@ -30,9 +30,6 @@ const isHandoffView = computed(
 );
 
 function sessionDotClass(sess: SessionView): string {
-  if (sess.violation_count > 0) {
-    return 'bg-status-blocked';
-  }
   if (isSessionWorking(sess)) {
     return 'bg-status-active animate-pulse';
   }
@@ -143,23 +140,25 @@ function sessionDotClass(sess: SessionView): string {
               {{ sess.mode.toUpperCase() }} · {{ sess.id.slice(0, 8) }}
             </span>
           </span>
-          <span
-            v-if="sess.violation_count > 0"
-            class="shrink-0 font-mono text-code font-semibold text-status-blocked"
-          >
-            DENY {{ sess.violation_count }}
-          </span>
-          <span
-            v-else-if="isSessionWorking(sess)"
-            class="shrink-0 font-mono text-code text-status-active"
-          >
-            WORKING
-          </span>
-          <span
-            v-else
-            class="shrink-0 font-mono text-code text-status-idle"
-          >
-            IDLE
+          <span class="flex shrink-0 items-center gap-1.5 font-mono text-code">
+            <span
+              v-if="sess.violation_count > 0"
+              class="rounded-badge border border-status-blocked-border bg-status-blocked-bg px-1 py-0.5 text-meta font-semibold text-status-blocked"
+            >
+              DENY {{ sess.violation_count }}
+            </span>
+            <span
+              v-if="isSessionWorking(sess)"
+              class="text-status-active"
+            >
+              WORKING
+            </span>
+            <span
+              v-else
+              class="text-status-idle"
+            >
+              IDLE
+            </span>
           </span>
         </button>
       </div>
