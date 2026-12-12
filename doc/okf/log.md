@@ -3,10 +3,14 @@ type: log
 title: Guard OKF Knowledge Bundle Log
 description: Chronological changelog of updates to the doc/okf knowledge bundle.
 status: active
-last_updated: 2026-12-04
+last_updated: 2026-12-12
 ---
 
 # Guard OKF Knowledge Bundle Log
+
+## 2026-12-12
+
+- **Updated**: Added `AG-7` Obsidian Vault architecture contracts (`internal/hub/vault/{model,contract}.go`, `internal/adapters/web/contract/schema/vault.go`), `~/.guard/workspaces.json` storage layout, and multi-vault backend/frontend routing entries to `architecture.md`, `routing-map.md`, and `contracts-and-design.md`.
 
 ## 2026-12-04
 

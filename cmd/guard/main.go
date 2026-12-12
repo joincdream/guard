@@ -79,11 +79,13 @@ func (a *cliApp) run(args []string) int {
 		return l.Run(args[1], a.workspaceRoot, args[2:])
 
 	case "status":
-		return a.printStatus()
+		allWorkspaces := hasFlag(args[1:], "--all-workspaces", "-all-workspaces")
+		return a.printStatus(allWorkspaces)
 
 	case "clean":
-		cleanAll := len(args) > 1 && (args[1] == "--all" || args[1] == "-a")
-		return a.runClean(cleanAll)
+		cleanAll := hasFlag(args[1:], "--all", "-a")
+		allWorkspaces := hasFlag(args[1:], "--all-workspaces", "-all-workspaces")
+		return a.runClean(cleanAll, allWorkspaces)
 
 	case "reset":
 		if len(args) < 2 {
@@ -206,7 +208,7 @@ func (a *cliApp) switchMode(mode string) int {
 	return 0
 }
 
-func (a *cliApp) printStatus() int {
+func (a *cliApp) printStatus(allWorkspaces bool) int {
 	wsMode := policy.ResolveWorkspaceMode(a.workspaceRoot)
 	polRes := policy.LoadDetailed(a.workspaceRoot)
 
@@ -224,9 +226,22 @@ func (a *cliApp) printStatus() int {
 			fmt.Fprintf(a.stderr, "   ❌ [Policy Config Error] %s: %v\n", ce.Path, ce.Err)
 		}
 	}
+	if allWorkspaces {
+		fmt.Fprint(a.stdout, i18n.T("cli.status.scope_all"))
+	} else {
+		fmt.Fprint(a.stdout, i18n.T("cli.status.scope_workspace", a.workspaceRoot))
+	}
 	fmt.Fprint(a.stdout, i18n.T("cli.status.session_dir", a.sessMgr.Dir()))
 
-	sessions, _, err := a.sessMgr.CleanAndList()
+	var (
+		sessions []*session.Session
+		err      error
+	)
+	if allWorkspaces {
+		sessions, _, err = a.sessMgr.CleanAndList()
+	} else {
+		sessions, _, err = a.sessMgr.CleanAndListByWorkspace(a.workspaceRoot)
+	}
 	if err != nil {
 		fmt.Fprint(a.stderr, i18n.T("cli.status.list_failed", err))
 		return exitCode
@@ -250,24 +265,54 @@ func (a *cliApp) printStatus() int {
 	return exitCode
 }
 
-func (a *cliApp) runClean(all bool) int {
+func (a *cliApp) runClean(all bool, allWorkspaces bool) int {
 	if all {
-		count, err := a.sessMgr.DeleteAll()
+		if allWorkspaces {
+			count, err := a.sessMgr.DeleteAll()
+			if err != nil {
+				fmt.Fprint(a.stderr, i18n.T("cli.clean.all_failed", err))
+				return 1
+			}
+			fmt.Fprint(a.stdout, i18n.T("cli.clean.all_success", count))
+			return 0
+		}
+		count, err := a.sessMgr.DeleteByWorkspace(a.workspaceRoot)
 		if err != nil {
-			fmt.Fprint(a.stderr, i18n.T("cli.clean.all_failed", err))
+			fmt.Fprint(a.stderr, i18n.T("cli.clean.ws_all_failed", err))
 			return 1
 		}
-		fmt.Fprint(a.stdout, i18n.T("cli.clean.all_success", count))
+		fmt.Fprint(a.stdout, i18n.T("cli.clean.ws_all_success", count, a.workspaceRoot))
 		return 0
 	}
 
-	removed, err := a.sessMgr.CleanStaleSessions()
+	if allWorkspaces {
+		removed, err := a.sessMgr.CleanStaleSessions()
+		if err != nil {
+			fmt.Fprint(a.stderr, i18n.T("cli.clean.stale_failed", err))
+			return 1
+		}
+		fmt.Fprint(a.stdout, i18n.T("cli.clean.stale_success", len(removed)))
+		return 0
+	}
+
+	removed, err := a.sessMgr.CleanStaleSessionsByWorkspace(a.workspaceRoot)
 	if err != nil {
-		fmt.Fprint(a.stderr, i18n.T("cli.clean.stale_failed", err))
+		fmt.Fprint(a.stderr, i18n.T("cli.clean.ws_stale_failed", err))
 		return 1
 	}
-	fmt.Fprint(a.stdout, i18n.T("cli.clean.stale_success", len(removed)))
+	fmt.Fprint(a.stdout, i18n.T("cli.clean.ws_stale_success", len(removed), a.workspaceRoot))
 	return 0
+}
+
+func hasFlag(args []string, names ...string) bool {
+	for _, arg := range args {
+		for _, name := range names {
+			if arg == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *cliApp) printHelp() {

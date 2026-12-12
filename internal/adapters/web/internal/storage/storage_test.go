@@ -427,7 +427,7 @@ func TestSessionRepoAndPolicyRepo(t *testing.T) {
 		t.Fatalf("AppendEvent: %v", err)
 	}
 
-	sRepo := storage.NewSessionRepo(mgr)
+	sRepo := storage.NewSessionRepo(mgr, ws)
 	ctx := context.Background()
 
 	list, err := sRepo.ListActive(ctx)

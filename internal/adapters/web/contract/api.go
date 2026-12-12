@@ -4,6 +4,7 @@ import "net/http"
 
 // RouterConfig supplies all service interfaces and middlewares required by the API router.
 type RouterConfig struct {
+	Vaults        VaultManager
 	Threads       ThreadService
 	Sessions      SessionService
 	Files         FileService

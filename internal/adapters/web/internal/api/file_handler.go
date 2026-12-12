@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"guard/internal/adapters/web/contract"
@@ -8,7 +9,26 @@ import (
 )
 
 type fileHandler struct {
-	svc contract.FileService
+	svc    contract.FileService
+	vaults contract.VaultManager
+}
+
+func (h *fileHandler) resolveService(ctx context.Context, w http.ResponseWriter, r *http.Request) contract.FileService {
+	if h.vaults != nil {
+		rt, err := h.vaults.Resolve(ctx, extractVaultID(r))
+		if err != nil {
+			writeDomainError(w, r, err)
+			return nil
+		}
+		if rt != nil && rt.Files() != nil {
+			return rt.Files()
+		}
+	}
+	if h.svc == nil {
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "file service unavailable")
+		return nil
+	}
+	return h.svc
 }
 
 func (h *fileHandler) register(mux *http.ServeMux) {
@@ -16,14 +36,15 @@ func (h *fileHandler) register(mux *http.ServeMux) {
 }
 
 func (h *fileHandler) handleReadFile(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
-		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "file service unavailable")
-		return
-	}
 	ctx, cancel := withRequestTimeout(r)
 	defer cancel()
 
-	resp, err := h.svc.ReadFile(ctx, r.URL.Query().Get("path"))
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	resp, err := svc.ReadFile(ctx, r.URL.Query().Get("path"))
 	if err != nil {
 		writeDomainError(w, r, err)
 		return

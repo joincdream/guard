@@ -2,11 +2,22 @@ package contract
 
 import (
 	"context"
+	"time"
 
 	"guard/internal/adapters/web/contract/schema"
 	"guard/internal/hub/handoff"
 	"guard/internal/hub/session"
 )
+
+// VaultEntry is the storage-layer representation of a persisted workspace vault.
+type VaultEntry struct {
+	ID           string
+	Name         string
+	Path         string
+	Pinned       bool
+	AddedAt      time.Time
+	LastOpenedAt time.Time
+}
 
 // PolicySnapshot holds the loaded guardrail policy metadata and rules for a workspace.
 type PolicySnapshot struct {
@@ -59,11 +70,25 @@ type PresetRepo interface {
 	Delete(ctx context.Context, id string) (schema.DeleteResponse, error)
 }
 
+// VaultRepo abstracts the persistent vault registry and workspace path helpers
+// so internal/adapters/web/internal/service stays isolated from internal/hub.
+type VaultRepo interface {
+	VaultID(path string) string
+	NormalizePath(path string) string
+	HasHandoffStore(workspaceRoot string) bool
+	List(ctx context.Context) ([]VaultEntry, error)
+	Get(ctx context.Context, id string) (*VaultEntry, error)
+	Register(ctx context.Context, path, name string, pinned bool) (entry VaultEntry, created bool, err error)
+	Update(ctx context.Context, id string, name *string, pinned *bool) (VaultEntry, error)
+	Unregister(ctx context.Context, id string) (bool, error)
+	Touch(ctx context.Context, id string) error
+}
+
 // NewHandoffRepoFunc is the constructor contract for storage.NewHandoffRepo.
 type NewHandoffRepoFunc func(coord handoff.Coordinator) HandoffRepo
 
 // NewSessionRepoFunc is the constructor contract for storage.NewSessionRepo.
-type NewSessionRepoFunc func(mgr *session.Manager) SessionRepo
+type NewSessionRepoFunc func(mgr *session.Manager, workspaceRoot string) SessionRepo
 
 // NewPolicyRepoFunc is the constructor contract for storage.NewPolicyRepo.
 type NewPolicyRepoFunc func() PolicyRepo
@@ -76,3 +101,6 @@ type NewGitInspectorFunc func(workspaceRoot string) GitInspector
 
 // NewPresetRepoFunc is the constructor contract for storage.NewPresetRepo.
 type NewPresetRepoFunc func(filePath string) PresetRepo
+
+// NewVaultRepoFunc is the constructor contract for storage.NewVaultRepo.
+type NewVaultRepoFunc func(registryPath string) VaultRepo

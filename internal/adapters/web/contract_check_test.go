@@ -31,6 +31,7 @@ var (
 	_ contract.NewFileReaderFunc   = storage.NewFileReader
 	_ contract.NewGitInspectorFunc = storage.NewGitInspector
 	_ contract.NewPresetRepoFunc   = storage.NewPresetRepo
+	_ contract.NewVaultRepoFunc    = storage.NewVaultRepo
 
 	// Service constructors
 	_ contract.NewThreadServiceFunc  = service.NewThreadService
@@ -38,6 +39,7 @@ var (
 	_ contract.NewFileServiceFunc    = service.NewFileService
 	_ contract.NewEventBrokerFunc    = service.NewEventBroker
 	_ contract.NewPresetServiceFunc  = service.NewPresetService
+	_ contract.NewVaultManagerFunc   = service.NewVaultManager
 
 	// Middleware constructor
 	_ contract.NewMiddlewareSetFunc = middleware.NewMiddlewareSet
@@ -63,6 +65,7 @@ func TestWebInternalContractSurface(t *testing.T) {
 			"NewFileReader":   true,
 			"NewGitInspector": true,
 			"NewPresetRepo":   true,
+			"NewVaultRepo":    true,
 		},
 		"service": {
 			"NewThreadService":  true,
@@ -70,6 +73,7 @@ func TestWebInternalContractSurface(t *testing.T) {
 			"NewFileService":    true,
 			"NewEventBroker":    true,
 			"NewPresetService":  true,
+			"NewVaultManager":   true,
 		},
 		"middleware": {
 			"NewMiddlewareSet": true,

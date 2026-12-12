@@ -48,11 +48,13 @@ export interface HttpClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   logger?: FrontendLogger;
+  getVaultId?: () => string | null;
 }
 
 export interface HttpClient {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
+  patch<T>(path: string, body?: unknown): Promise<T>;
   del<T>(path: string): Promise<T>;
 }
 
@@ -60,6 +62,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
   const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const logger = options.logger;
+  const getVaultId = options.getVaultId;
 
   function logApiFailure(
     method: string,
@@ -87,11 +90,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   }
 
   async function request<T>(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
   ): Promise<T> {
-    const url = `${baseUrl}${path}`;
+    const resolvedPath = appendVaultQuery(path, getVaultId?.());
+    const url = `${baseUrl}${resolvedPath}`;
     const headers: Record<string, string> = {
       Accept: 'application/json',
     };
@@ -153,10 +157,38 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     post<T>(path: string, body?: unknown): Promise<T> {
       return request<T>('POST', path, body);
     },
+    patch<T>(path: string, body?: unknown): Promise<T> {
+      return request<T>('PATCH', path, body);
+    },
     del<T>(path: string): Promise<T> {
       return request<T>('DELETE', path);
     },
   };
+}
+
+function appendVaultQuery(path: string, vaultId: string | null | undefined): string {
+  const trimmed = vaultId?.trim();
+  if (!trimmed || !path.startsWith('/api/')) {
+    return path;
+  }
+  const qIndex = path.indexOf('?');
+  const pathname = qIndex >= 0 ? path.slice(0, qIndex) : path;
+  if (
+    pathname === '/api/vaults' ||
+    pathname.startsWith('/api/vaults/') ||
+    pathname === '/api/approve-presets' ||
+    pathname.startsWith('/api/approve-presets/')
+  ) {
+    return path;
+  }
+  if (qIndex >= 0) {
+    const params = new URLSearchParams(path.slice(qIndex + 1));
+    if (params.has('vault')) {
+      return path;
+    }
+    return `${path}&vault=${encodeURIComponent(trimmed)}`;
+  }
+  return `${path}?vault=${encodeURIComponent(trimmed)}`;
 }
 
 function readHeaderRequestId(response: Response): string | undefined {

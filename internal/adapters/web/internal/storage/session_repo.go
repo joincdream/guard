@@ -13,14 +13,19 @@ import (
 )
 
 type sessionRepo struct {
-	mgr *session.Manager
+	mgr           *session.Manager
+	workspaceRoot string
 }
 
 var _ contract.SessionRepo = (*sessionRepo)(nil)
 
 // NewSessionRepo creates a contract.SessionRepo backed by session.Manager.
-func NewSessionRepo(mgr *session.Manager) contract.SessionRepo {
-	return &sessionRepo{mgr: mgr}
+// When workspaceRoot is non-empty, all reads and mutations are isolated to that workspace.
+func NewSessionRepo(mgr *session.Manager, workspaceRoot string) contract.SessionRepo {
+	return &sessionRepo{
+		mgr:           mgr,
+		workspaceRoot: session.NormalizeWorkspace(workspaceRoot),
+	}
 }
 
 func (r *sessionRepo) ListActive(ctx context.Context) ([]schema.SessionView, error) {
@@ -32,7 +37,15 @@ func (r *sessionRepo) ListActive(ctx context.Context) ([]schema.SessionView, err
 	if r.mgr == nil {
 		return nil, fmt.Errorf("%w: session manager is nil", contract.ErrInvalidInput)
 	}
-	sessions, _, err := r.mgr.CleanAndList()
+	var (
+		sessions []*session.Session
+		err      error
+	)
+	if r.workspaceRoot == "" {
+		sessions, _, err = r.mgr.CleanAndList()
+	} else {
+		sessions, _, err = r.mgr.CleanAndListByWorkspace(r.workspaceRoot)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +78,9 @@ func (r *sessionRepo) Get(ctx context.Context, id string) (*schema.SessionView, 
 	if sess == nil {
 		return nil, fmt.Errorf("%w: %s", contract.ErrNotFound, id)
 	}
+	if r.workspaceRoot != "" && !session.SameWorkspace(sess.Workspace, r.workspaceRoot) {
+		return nil, fmt.Errorf("%w: %s", contract.ErrNotFound, id)
+	}
 	view := toSchemaSessionView(sess)
 	return &view, nil
 }
@@ -80,6 +96,15 @@ func (r *sessionRepo) ResetViolations(ctx context.Context, id string) (schema.Re
 	}
 	if strings.TrimSpace(id) == "" {
 		return schema.ResetViolationsResponse{}, fmt.Errorf("%w: session ID is required", contract.ErrInvalidInput)
+	}
+	if r.workspaceRoot != "" {
+		existing, getErr := r.mgr.Get(id)
+		if getErr != nil {
+			return schema.ResetViolationsResponse{}, mapSessionErr(getErr)
+		}
+		if existing == nil || !session.SameWorkspace(existing.Workspace, r.workspaceRoot) {
+			return schema.ResetViolationsResponse{}, fmt.Errorf("%w: %s", contract.ErrNotFound, id)
+		}
 	}
 	sess, err := r.mgr.ResetViolations(id)
 	if err != nil {

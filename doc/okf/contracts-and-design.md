@@ -3,7 +3,7 @@ type: reference
 title: Contracts, Specifications & Design Tokens
 description: Authoritative index of PLAN-owned contract files, spec documents, and frontend design tokens.
 status: active
-last_updated: 2026-12-04
+last_updated: 2026-12-12
 tags: [contracts, spec, design-tokens, plan-owned]
 ---
 
@@ -18,9 +18,10 @@ tags: [contracts, spec, design-tokens, plan-owned]
 - **Go 도메인/어댑터 계약**:
   - `internal/hub/policy/model.go`
   - `internal/hub/session/model.go`
+  - `internal/hub/vault/model.go`, `internal/hub/vault/contract.go`
   - `internal/hub/handoff/model.go`, `internal/hub/handoff/contract.go`
   - `internal/adapters/tui/model.go`, `internal/adapters/tui/contract.go`
-  - `internal/adapters/web/contract/` (Go 웹 API·DTO·에러 계약)
+  - `internal/adapters/web/contract/` (Go 웹 API·DTO·Vault·에러 계약, `schema/vault.go` 포함)
   - `internal/adapters/web/contract_check_test.go` (컴파일 타임 생성자 락 + AST 계약 검사)
 - **Frontend 계약 및 디자인 토큰 (DEV 수정 차단)**:
   - `web/src/contract/schema.ts`
@@ -48,6 +49,7 @@ tags: [contracts, spec, design-tokens, plan-owned]
   - `doc/15_handoff_template_customization_design.md` — 핸드오프 템플릿 커스터마이징
   - `doc/16_web_control_tower_backend_design.md` — `guard-web` 백엔드 설계
   - `doc/17_web_control_tower_frontend_design.md` — `guard-web` 프론트엔드 설계
+  - `doc/task/22_ag7_workspace_session_isolation_plan.md` — Obsidian Vault 모델 멀티 워크스페이스 격리 및 통합 관제 설계 (`AG-7`)
 
 ## 3. Global Design Tokens (`guard-web`)
 

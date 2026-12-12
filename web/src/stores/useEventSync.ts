@@ -5,11 +5,13 @@ import type {
   ApprovalRequiredEventData,
   HandoffsUpdatedEventData,
   SystemLogEventData,
+  VaultListResponse,
 } from '../contract/schema';
 import type { EventSyncContract } from '../contract/store';
 import { getStoreDependencies } from './registry';
 import { useSessionStore } from './useSessionStore';
 import { useThreadStore } from './useThreadStore';
+import { useVaultStore } from './useVaultStore';
 
 export const useEventSync = defineStore('eventSync', () => {
   const connectionState = ref<SSEConnectionState>('disconnected');
@@ -22,6 +24,7 @@ export const useEventSync = defineStore('eventSync', () => {
     const { events, logger } = getStoreDependencies();
     const threadStore = useThreadStore();
     const sessionStore = useSessionStore();
+    const vaultStore = useVaultStore();
     let prevState: SSEConnectionState = connectionState.value;
 
     disconnect = events.connect({
@@ -87,6 +90,9 @@ export const useEventSync = defineStore('eventSync', () => {
           },
         });
       },
+      onVaultsUpdated(data: VaultListResponse): void {
+        vaultStore.applyVaultsSnapshot(data);
+      },
     });
   }
 
@@ -98,10 +104,16 @@ export const useEventSync = defineStore('eventSync', () => {
     connectionState.value = 'disconnected';
   }
 
+  function restart(): void {
+    stop();
+    start();
+  }
+
   return {
     connectionState,
     start,
     stop,
+    restart,
   };
 });
 

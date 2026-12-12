@@ -57,6 +57,51 @@ type EventBroker interface {
 	PublishSystemLog(data schema.SystemLogEventData)
 }
 
+// VaultRepos bundles the workspace-scoped repository dependencies required to assemble a VaultRuntime.
+type VaultRepos struct {
+	Handoffs HandoffRepo
+	Sessions SessionRepo
+	Policies PolicyRepo
+	Files    FileReader
+	Git      GitInspector
+}
+
+// VaultRuntime represents an isolated runtime context for a single workspace vault.
+type VaultRuntime interface {
+	VaultID() string
+	WorkspaceRoot() string
+	Threads() ThreadService
+	Sessions() SessionService
+	Files() FileService
+	Events() EventBroker
+}
+
+// VaultManagerConfig supplies pure contract dependencies for service.NewVaultManager,
+// keeping internal/adapters/web/internal/service isolated from internal/hub and internal/storage.
+type VaultManagerConfig struct {
+	DefaultWorkspaceRoot string
+	PersistDefaultVault  bool
+	Vaults               VaultRepo
+	GlobalSessions       SessionRepo
+	OpenVaultRepos       func(workspaceRoot string) (VaultRepos, func(), error)
+	PollInterval         time.Duration
+	Logger               *slog.Logger
+}
+
+// VaultManager orchestrates multi-vault discovery, CRUD, runtime pooling, and summary broadcasts.
+type VaultManager interface {
+	DefaultVaultID() string
+	ListVaults(ctx context.Context) (schema.VaultListResponse, error)
+	GetVault(ctx context.Context, vaultID string) (schema.VaultSummary, error)
+	RegisterVault(ctx context.Context, req schema.RegisterVaultRequest) (summary schema.VaultSummary, created bool, err error)
+	UpdateVault(ctx context.Context, vaultID string, req schema.UpdateVaultRequest) (schema.VaultSummary, error)
+	UnregisterVault(ctx context.Context, vaultID string) (schema.DeleteResponse, error)
+	Resolve(ctx context.Context, vaultID string) (VaultRuntime, error)
+	SubscribeVaultUpdates() (<-chan schema.SSEEvent, func())
+	Start(ctx context.Context)
+	Close()
+}
+
 // NewThreadServiceFunc is the constructor contract for service.NewThreadService.
 type NewThreadServiceFunc func(workspaceRoot string, handoffs HandoffRepo, sessions SessionRepo, files FileReader, git GitInspector, events EventBroker) ThreadService
 
@@ -71,3 +116,6 @@ type NewEventBrokerFunc func(handoffs HandoffRepo, sessions SessionRepo, pollInt
 
 // NewPresetServiceFunc is the constructor contract for service.NewPresetService.
 type NewPresetServiceFunc func(presets PresetRepo) PresetService
+
+// NewVaultManagerFunc is the constructor contract for service.NewVaultManager.
+type NewVaultManagerFunc func(cfg VaultManagerConfig) (VaultManager, error)

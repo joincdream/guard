@@ -13,6 +13,7 @@ import type {
   HandoffsUpdatedEventData,
   Message,
   OverviewResponse,
+  RegisterVaultRequest,
   RejectMessageRequest,
   ResetViolationsResponse,
   SaveApprovePresetRequest,
@@ -26,6 +27,9 @@ import type {
   ThreadFilter,
   ThreadListResponse,
   ThreadStateResponse,
+  UpdateVaultRequest,
+  VaultListResponse,
+  VaultSummary,
   WorkspacePoliciesResponse,
 } from './schema';
 
@@ -56,6 +60,11 @@ export interface ApiClient {
   getPolicies(): Promise<WorkspacePoliciesResponse>;
   resetViolations(id: string): Promise<ResetViolationsResponse>;
   readFile(path: string): Promise<FileContentResponse>;
+  listVaults(): Promise<VaultListResponse>;
+  getVault(id: string): Promise<VaultSummary>;
+  registerVault(req: RegisterVaultRequest): Promise<VaultSummary>;
+  updateVault(id: string, req: UpdateVaultRequest): Promise<VaultSummary>;
+  unregisterVault(id: string): Promise<DeleteResponse>;
 }
 
 export type SSEConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
@@ -67,6 +76,7 @@ export interface EventStreamHandlers {
   onApprovalRequired?: (data: ApprovalRequiredEventData) => void;
   onSessionsUpdated?: (data: SessionsUpdatedEventData) => void;
   onSystemLog?: (data: SystemLogEventData) => void;
+  onVaultsUpdated?: (data: VaultListResponse) => void;
 }
 
 export interface EventStreamClient {

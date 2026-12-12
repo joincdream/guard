@@ -157,6 +157,11 @@ function createUiFixtures() {
     getPolicies: vi.fn().mockResolvedValue(workspacePolicies),
     resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-01', violation_count: 0 }),
     readFile: vi.fn().mockResolvedValue(xssFile),
+    listVaults: vi.fn().mockResolvedValue({ default_vault_id: '', vaults: [] }),
+    getVault: vi.fn(),
+    registerVault: vi.fn(),
+    updateVault: vi.fn(),
+    unregisterVault: vi.fn(),
   };
 
   const disconnect = vi.fn<() => void>();
@@ -229,7 +234,8 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(events.connect).toHaveBeenCalled();
 
     const text = wrapper.text();
-    expect(text).toContain('/workspace/guard-demo');
+    expect(text).toContain('guard-demo');
+    expect(wrapper.html()).toContain('/workspace/guard-demo');
     expect(text).toContain('Frontend Stage 4 Review');
     expect(text).toContain('dev-01');
 

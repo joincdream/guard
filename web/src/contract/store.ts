@@ -18,6 +18,7 @@ import type {
   FileContentResponse,
   Message,
   OverviewResponse,
+  RegisterVaultRequest,
   RejectMessageRequest,
   ResetViolationsResponse,
   SaveApprovePresetRequest,
@@ -27,6 +28,9 @@ import type {
   ThreadDetailResponse,
   ThreadStateResponse,
   ThreadSummary,
+  UpdateVaultRequest,
+  VaultListResponse,
+  VaultSummary,
   WorkspacePoliciesResponse,
 } from './schema';
 
@@ -101,6 +105,24 @@ export interface EventSyncContract {
   connectionState: SSEConnectionState;
   start(): void;
   stop(): void;
+  restart(): void;
+}
+
+export interface VaultStoreContract {
+  vaults: VaultSummary[];
+  activeVaultId: string | null;
+  defaultVaultId: string | null;
+  activeVault: VaultSummary | null;
+  otherVaultsPendingCount: number;
+  loading: boolean;
+  error: string | null;
+
+  fetchVaults(): Promise<void>;
+  selectVault(id: string): Promise<void>;
+  registerVault(req: RegisterVaultRequest): Promise<VaultSummary>;
+  updateVault(id: string, req: UpdateVaultRequest): Promise<VaultSummary>;
+  unregisterVault(id: string): Promise<DeleteResponse>;
+  applyVaultsSnapshot(data: VaultListResponse): void;
 }
 
 export interface ToastItem {

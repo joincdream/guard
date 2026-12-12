@@ -184,11 +184,16 @@ func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (A
 	}
 
 	var targetSess *session.Session
+	crossWorkspaceTarget := false
 	if c.sessMgr != nil {
 		if it.To.SessionID != "" {
 			sess, getErr := c.sessMgr.Get(it.To.SessionID)
 			if getErr == nil && sess != nil {
-				targetSess = sess
+				if strings.TrimSpace(c.workspaceRoot) == "" || session.SameWorkspace(sess.Workspace, c.workspaceRoot) {
+					targetSess = sess
+				} else {
+					crossWorkspaceTarget = true
+				}
 			}
 		} else if it.To.Mode != "" {
 			sess, findErr := c.sessMgr.FindActiveByMode(it.To.Mode, c.workspaceRoot)
@@ -200,6 +205,9 @@ func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (A
 	}
 
 	targetSessionID := it.To.SessionID
+	if crossWorkspaceTarget {
+		targetSessionID = ""
+	}
 	targetMode := it.To.Mode
 	if targetSess != nil {
 		targetSessionID = targetSess.ID
@@ -556,17 +564,17 @@ func (c *coordinator) reconcileWorkspaceScopes(ctx context.Context) {
 	if c.sessMgr == nil {
 		return
 	}
-	sessions, _, err := c.sessMgr.CleanAndList()
+	sessions, _, err := c.sessMgr.CleanAndListByWorkspace(c.workspaceRoot)
 	if err != nil {
 		return
 	}
-	wsClean := filepath.Clean(strings.TrimSpace(c.workspaceRoot))
+	wsRoot := strings.TrimSpace(c.workspaceRoot)
 	for _, sess := range sessions {
 		if sess == nil || sess.ID == "" {
 			continue
 		}
-		if wsClean != "" && wsClean != "." && strings.TrimSpace(sess.Workspace) != "" {
-			if filepath.Clean(sess.Workspace) != wsClean {
+		if wsRoot != "" && strings.TrimSpace(sess.Workspace) != "" {
+			if !session.SameWorkspace(sess.Workspace, wsRoot) {
 				continue
 			}
 		}

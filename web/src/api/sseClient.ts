@@ -9,6 +9,7 @@ import type {
   SessionsUpdatedEventData,
   SnapshotEventData,
   SystemLogEventData,
+  VaultListResponse,
 } from '../contract/schema';
 
 const DEFAULT_SSE_URL = '/api/events';
@@ -18,6 +19,7 @@ export interface EventStreamOptions {
   url?: string;
   eventSourceFactory?: (url: string) => EventSource;
   backoffMs?: readonly number[];
+  getVaultId?: () => string | null;
 }
 
 export function createEventStreamClient(options: EventStreamOptions = {}): EventStreamClient {
@@ -26,6 +28,7 @@ export function createEventStreamClient(options: EventStreamOptions = {}): Event
     options.eventSourceFactory ?? ((targetUrl: string): EventSource => new EventSource(targetUrl));
   const backoff =
     options.backoffMs && options.backoffMs.length > 0 ? options.backoffMs : DEFAULT_BACKOFF_MS;
+  const getVaultId = options.getVaultId;
 
   return {
     connect(handlers: EventStreamHandlers): () => void {
@@ -83,7 +86,12 @@ export function createEventStreamClient(options: EventStreamOptions = {}): Event
         }
         emitState(attempt === 0 ? 'connecting' : 'reconnecting');
 
-        const es = createSource(url);
+        const vaultId = getVaultId?.()?.trim();
+        const targetUrl = vaultId
+          ? `${url}${url.includes('?') ? '&' : '?'}vault=${encodeURIComponent(vaultId)}`
+          : url;
+
+        const es = createSource(targetUrl);
         source = es;
 
         es.onopen = (): void => {
@@ -143,6 +151,16 @@ export function createEventStreamClient(options: EventStreamOptions = {}): Event
           const data = parseMessageEvent<SystemLogEventData>(event);
           if (data !== undefined) {
             handlers.onSystemLog?.(data);
+          }
+        });
+
+        es.addEventListener('vaults_updated', (event: Event) => {
+          if (disposed || source !== es) {
+            return;
+          }
+          const data = parseMessageEvent<VaultListResponse>(event);
+          if (data !== undefined) {
+            handlers.onVaultsUpdated?.(data);
           }
         });
 

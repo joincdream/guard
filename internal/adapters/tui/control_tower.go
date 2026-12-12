@@ -139,7 +139,7 @@ func (m *controlTower) selectedSession() *session.Session {
 }
 
 func (m *controlTower) reloadSessions() {
-	list, _, err := m.sessMgr.CleanAndList()
+	list, _, err := m.sessMgr.CleanAndListByWorkspace(m.workspaceRoot)
 	if err != nil {
 		m.setToast(i18n.T("tui.toast.load_failed", err.Error()), true)
 		return

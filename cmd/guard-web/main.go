@@ -40,7 +40,7 @@ func run(args []string) int {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	wsRoot, err := resolveWorkspaceRoot(*workspace)
+	wsRoot, hasValidWorkspace, err := resolveWorkspaceRoot(*workspace)
 	if err != nil {
 		logger.Error("failed to resolve workspace root", "error", err)
 		return 1
@@ -49,19 +49,29 @@ func run(args []string) int {
 	warnIfNonLoopback(*addr, logger)
 
 	sessMgr := session.NewManager("")
-	coord, closeStore, err := openCoordinator(wsRoot, sessMgr, logger)
-	if err != nil {
-		logger.Error("failed to initialize handoff coordinator", "error", err)
-		return 1
+	coordFactory := func(targetRoot string) (handoff.Coordinator, func(), error) {
+		return openCoordinator(targetRoot, sessMgr, logger)
 	}
-	defer closeStore()
+
+	var coord handoff.Coordinator
+	if hasValidWorkspace {
+		var closeStore func()
+		coord, closeStore, err = openCoordinator(wsRoot, sessMgr, logger)
+		if err != nil {
+			logger.Error("failed to initialize handoff coordinator", "error", err)
+			return 1
+		}
+		defer closeStore()
+	}
 
 	srv, err := web.NewServer(contract.ServerConfig{
-		Addr:           *addr,
-		SessionManager: sessMgr,
-		Coordinator:    coord,
-		WorkspaceRoot:  wsRoot,
-		Logger:         logger,
+		Addr:               *addr,
+		SessionManager:     sessMgr,
+		Coordinator:        coord,
+		WorkspaceRoot:      wsRoot,
+		HasValidWorkspace:  hasValidWorkspace,
+		CoordinatorFactory: coordFactory,
+		Logger:             logger,
 	})
 	if err != nil {
 		logger.Error("failed to create web server", "error", err)
@@ -83,23 +93,62 @@ func run(args []string) int {
 	return 0
 }
 
-func resolveWorkspaceRoot(explicit string) (string, error) {
+func resolveWorkspaceRoot(explicit string) (string, bool, error) {
 	target := strings.TrimSpace(explicit)
-	if target == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", err
+	if target != "" {
+		canonical := session.NormalizeWorkspace(target)
+		if canonical == "" {
+			return "", false, fmt.Errorf("invalid workspace path: %q", explicit)
 		}
-		target = cwd
+		return canonical, isGuardWorkspaceDir(canonical), nil
 	}
-	abs, err := filepath.Abs(target)
+
+	cwd, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved, nil
+	dir := cwd
+	for {
+		if isGuardWorkspaceDir(dir) {
+			return session.NormalizeWorkspace(dir), true, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
 	}
-	return abs, nil
+	return session.NormalizeWorkspace(cwd), false, nil
+}
+
+func isGuardWorkspaceDir(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	if !isHomeDir(dir) {
+		for _, guardMarker := range []string{
+			filepath.Join(".guard", "state.db"),
+			filepath.Join(".guard", "board"),
+		} {
+			if _, err := os.Stat(filepath.Join(dir, guardMarker)); err == nil {
+				return true
+			}
+		}
+	}
+	for _, marker := range []string{".agents", policy.PolicyFileName} {
+		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func isHomeDir(dir string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return false
+	}
+	return session.SameWorkspace(dir, home)
 }
 
 func warnIfNonLoopback(addr string, logger *slog.Logger) {
@@ -122,6 +171,9 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// openCoordinator initializes a workspace-scoped SQLite store, board writer, and coordinator.
+// It intentionally never runs legacy ~/.guard/handoff/queue.json migration so opening a new/empty
+// vault never duplicates legacy tickets across workspaces.
 func openCoordinator(wsRoot string, sessMgr *session.Manager, logger *slog.Logger) (handoff.Coordinator, func(), error) {
 	dbPath := filepath.Join(wsRoot, ".guard", "state.db")
 	boardDir := filepath.Join(wsRoot, ".guard", "board")

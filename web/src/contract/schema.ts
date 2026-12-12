@@ -344,6 +344,7 @@ export const SSE_EVENT_TYPES = [
   'approval_required',
   'sessions_updated',
   'system_log',
+  'vaults_updated',
 ] as const;
 
 export type SSEEventType = (typeof SSE_EVENT_TYPES)[number];
@@ -390,4 +391,36 @@ export interface SessionsUpdatedEventData {
   blocked_session_ids: string[];
   working_session_ids?: string[];
   timestamp: string;
+}
+
+export type VaultSource = 'default' | 'registered' | 'active_session';
+
+export interface VaultSummary {
+  id: string;
+  name: string;
+  path: string;
+  source: VaultSource;
+  pinned: boolean;
+  is_default: boolean;
+  removable: boolean;
+  active_sessions: number;
+  blocked_sessions: number;
+  pending_approval_count: number;
+  last_opened_at?: string;
+}
+
+export interface VaultListResponse {
+  default_vault_id: string;
+  vaults: VaultSummary[];
+}
+
+export interface RegisterVaultRequest {
+  path: string;
+  name?: string;
+  pinned?: boolean;
+}
+
+export interface UpdateVaultRequest {
+  name?: string;
+  pinned?: boolean;
 }

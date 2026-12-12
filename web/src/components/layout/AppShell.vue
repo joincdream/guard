@@ -3,6 +3,7 @@ import { Bell, ScrollText, Shield } from 'lucide-vue-next';
 import type { AppShellEmits, AppShellProps } from '../../contract/components';
 import ActionButton from '../ui/ActionButton.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
+import VaultSwitcher from './VaultSwitcher.vue';
 
 defineProps<AppShellProps>();
 const emit = defineEmits<AppShellEmits>();
@@ -16,13 +17,16 @@ const emit = defineEmits<AppShellEmits>();
           <Shield class="h-5 w-5 text-status-info" />
           <span>Guard Control Tower</span>
         </div>
-        <span
-          v-if="overview?.workspace_root"
-          class="truncate rounded-control border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-code text-fg-secondary"
-          :title="overview.workspace_root"
-        >
-          {{ overview.workspace_root }}
-        </span>
+        <VaultSwitcher
+          :vaults="vaults ?? []"
+          :active-vault-id="activeVaultId ?? null"
+          :fallback-workspace-root="overview?.workspace_root ?? null"
+          :other-vaults-pending-count="otherVaultsPendingCount ?? 0"
+          @select-vault="emit('selectVault', $event)"
+          @open-add-vault="emit('openAddVault')"
+          @update-vault="(id, req) => emit('updateVault', id, req)"
+          @unregister-vault="emit('unregisterVault', $event)"
+        />
       </div>
 
       <div class="flex shrink-0 items-center gap-3">

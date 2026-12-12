@@ -3,7 +3,7 @@ type: architecture
 title: Guard System Architecture Overview
 description: High-level 3-layer Go backend architecture, storage model, and Vue 3 web control tower layout.
 status: active
-last_updated: 2026-12-04
+last_updated: 2026-12-12
 tags: [architecture, backend, frontend, storage]
 ---
 
@@ -24,16 +24,19 @@ tags: [architecture, backend, frontend, storage]
    - 외부 I/O 없는 순수 정책 평가 로직 (`evaluator.go`, `matcher.go`, `command.go`, `groups.go`, `path_normalizer.go`)
 3. **State & Policy Hub (`internal/hub/`)**
    - `internal/hub/policy`: `guard-policy.yaml` 탐색 및 파싱
-   - `internal/hub/session`: `~/.guard/sessions/<id>.json` 파일 기반 무상태 세션 관리 및 PID 기반 GC
+   - `internal/hub/session`: `~/.guard/sessions/<id>.json` 파일 기반 세션 관리, 워크스페이스 정규화·격리(`workspace.go`) 및 PID 기반 GC
+   - `internal/hub/vault`: `~/.guard/workspaces.json` 기반 Obsidian 스타일 프로젝트(Vault) 레지스트리 CRUD
    - `internal/hub/handoff`: SQLite WAL(`.guard/state.db`) + 마크다운 보드(`.guard/board/`) 기반 핸드오프 티켓/스레드 상태 머신
    - `internal/hub/setup`: 프로젝트 스택 감지, `guard init` 자동 구성, `guard doctor` 자가 진단
 
 ## 2. Runtime Storage Locations
 
-- **세션 상태**: `~/.guard/sessions/<session-id>.json`
+- **세션 상태**: `~/.guard/sessions/<session-id>.json` (전역 저장소 유지, `workspace` 필드 기준 논리 격리)
+- **Vault 레지스트리**: `~/.guard/workspaces.json` (등록된 프로젝트 Vault 목록 및 별칭·고정 메타데이터)
+- **승인 프리셋**: `~/.guard/approve-presets.json` (전역 공유 승인 코멘트 프리셋)
 - **핸드오프 DB**: `<workspace>/.guard/state.db` (`handoff_tickets`, `handoff_transitions`, WAL 모드)
 - **핸드오프 보드**: `<workspace>/.guard/board/` (마크다운 렌더링 출력)
-- **레거시 마이그레이션 소스**: `~/.guard/handoff/queue.json` (`state.db`가 비어 있을 때 1회 자동 이관)
+- **레거시 마이그레이션 소스**: `~/.guard/handoff/queue.json` (CLI `guard handoff` 전용 1회 자동 이관; `guard-web` 동적 Vault 오픈에서는 이관 금지)
 
 ## 3. Web Frontend Architecture (`web/src/`)
 

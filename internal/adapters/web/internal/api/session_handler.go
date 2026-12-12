@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"guard/internal/adapters/web/contract"
@@ -8,7 +9,26 @@ import (
 )
 
 type sessionHandler struct {
-	svc contract.SessionService
+	svc    contract.SessionService
+	vaults contract.VaultManager
+}
+
+func (h *sessionHandler) resolveService(ctx context.Context, w http.ResponseWriter, r *http.Request) contract.SessionService {
+	if h.vaults != nil {
+		rt, err := h.vaults.Resolve(ctx, extractVaultID(r))
+		if err != nil {
+			writeDomainError(w, r, err)
+			return nil
+		}
+		if rt != nil && rt.Sessions() != nil {
+			return rt.Sessions()
+		}
+	}
+	if h.svc == nil {
+		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
+		return nil
+	}
+	return h.svc
 }
 
 func (h *sessionHandler) register(mux *http.ServeMux) {
@@ -19,14 +39,15 @@ func (h *sessionHandler) register(mux *http.ServeMux) {
 }
 
 func (h *sessionHandler) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
-		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
-		return
-	}
 	ctx, cancel := withRequestTimeout(r)
 	defer cancel()
 
-	resp, err := h.svc.ListSessions(ctx)
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	resp, err := svc.ListSessions(ctx)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return
@@ -35,14 +56,15 @@ func (h *sessionHandler) handleListSessions(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *sessionHandler) handleGetSessionPolicy(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
-		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
-		return
-	}
 	ctx, cancel := withRequestTimeout(r)
 	defer cancel()
 
-	resp, err := h.svc.GetSessionPolicy(ctx, r.PathValue("id"))
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	resp, err := svc.GetSessionPolicy(ctx, r.PathValue("id"))
 	if err != nil {
 		writeDomainError(w, r, err)
 		return
@@ -51,14 +73,15 @@ func (h *sessionHandler) handleGetSessionPolicy(w http.ResponseWriter, r *http.R
 }
 
 func (h *sessionHandler) handleGetWorkspacePolicies(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
-		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
-		return
-	}
 	ctx, cancel := withRequestTimeout(r)
 	defer cancel()
 
-	resp, err := h.svc.GetWorkspacePolicies(ctx)
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	resp, err := svc.GetWorkspacePolicies(ctx)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return
@@ -67,14 +90,15 @@ func (h *sessionHandler) handleGetWorkspacePolicies(w http.ResponseWriter, r *ht
 }
 
 func (h *sessionHandler) handleResetViolations(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
-		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "session service unavailable")
-		return
-	}
 	ctx, cancel := withRequestTimeout(r)
 	defer cancel()
 
-	resp, err := h.svc.ResetViolations(ctx, r.PathValue("id"))
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	resp, err := svc.ResetViolations(ctx, r.PathValue("id"))
 	if err != nil {
 		writeDomainError(w, r, err)
 		return

@@ -71,8 +71,8 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		normalizedMode = core.ModeDev
 	}
 
-	// Self-healing GC before launching a new session (FR-4.2)
-	_, _ = l.sessionMgr.CleanStaleSessions()
+	// Self-healing GC before launching a new session (FR-4.2), scoped to this workspace.
+	_, _ = l.sessionMgr.CleanStaleSessionsByWorkspace(workspace)
 
 	sessionID := generateSessionID()
 	polRes := policy.LoadDetailed(workspace)

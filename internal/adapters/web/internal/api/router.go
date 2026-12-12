@@ -14,19 +14,22 @@ import (
 func NewRouter(cfg contract.RouterConfig) http.Handler {
 	mux := http.NewServeMux()
 
-	threads := &threadHandler{svc: cfg.Threads}
+	vaults := &vaultHandler{mgr: cfg.Vaults}
+	vaults.register(mux)
+
+	threads := &threadHandler{svc: cfg.Threads, vaults: cfg.Vaults}
 	threads.register(mux)
 
-	sessions := &sessionHandler{svc: cfg.Sessions}
+	sessions := &sessionHandler{svc: cfg.Sessions, vaults: cfg.Vaults}
 	sessions.register(mux)
 
-	files := &fileHandler{svc: cfg.Files}
+	files := &fileHandler{svc: cfg.Files, vaults: cfg.Vaults}
 	files.register(mux)
 
 	presets := &presetHandler{svc: cfg.Presets}
 	presets.register(mux)
 
-	events := &eventHandler{broker: cfg.Events}
+	events := &eventHandler{broker: cfg.Events, vaults: cfg.Vaults}
 	events.register(mux)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

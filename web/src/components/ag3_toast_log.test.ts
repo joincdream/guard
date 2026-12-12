@@ -174,6 +174,11 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
         getPolicies: vi.fn().mockResolvedValue({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] }),
         resetViolations: vi.fn(),
         readFile: vi.fn(),
+        listVaults: vi.fn().mockResolvedValue({ default_vault_id: '', vaults: [] }),
+        getVault: vi.fn(),
+        registerVault: vi.fn(),
+        updateVault: vi.fn(),
+        unregisterVault: vi.fn(),
       };
 
       const { wrapper, logStore } = mountAppWithDeps(api);
@@ -208,6 +213,7 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
 
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
       const url = String(input);
+      if (url.endsWith('/api/vaults')) return jsonResponse({ default_vault_id: '', vaults: [] });
       if (url.endsWith('/api/overview')) return jsonResponse(overview);
       if (url.includes('/api/threads?')) return jsonResponse({ threads: [threadSummary] });
       if (url.endsWith(`/api/threads/${threadSummary.root_id}`)) return jsonResponse(threadDetail);
@@ -285,6 +291,11 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       getPolicies: vi.fn().mockResolvedValue({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] }),
       resetViolations: vi.fn(),
       readFile: vi.fn(),
+      listVaults: vi.fn().mockResolvedValue({ default_vault_id: '', vaults: [] }),
+      getVault: vi.fn(),
+      registerVault: vi.fn(),
+      updateVault: vi.fn(),
+      unregisterVault: vi.fn(),
     };
 
     let capturedHandlers: EventStreamHandlers | undefined;
@@ -344,6 +355,11 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       getPolicies: vi.fn().mockResolvedValue({ workspace_root: '/workspace/guard-ag3', policy_source: 'guard-policy.yaml', rules: [] }),
       resetViolations: vi.fn(),
       readFile: vi.fn(),
+      listVaults: vi.fn().mockResolvedValue({ default_vault_id: '', vaults: [] }),
+      getVault: vi.fn(),
+      registerVault: vi.fn(),
+      updateVault: vi.fn(),
+      unregisterVault: vi.fn(),
     };
 
     const { wrapper, logger, logStore } = mountAppWithDeps(api);

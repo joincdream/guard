@@ -115,3 +115,46 @@ func (m *Manager) CleanStaleSessions() ([]string, error) {
 	_, removed, err := m.CleanAndList()
 	return removed, err
 }
+
+// CleanAndListByWorkspace scans persisted sessions scoped to workspace, removing only stale sessions
+// belonging to that workspace without touching sessions or control sockets of other workspaces.
+// If workspace is empty, it delegates to CleanAndList().
+func (m *Manager) CleanAndListByWorkspace(workspace string) ([]*Session, []string, error) {
+	if strings.TrimSpace(workspace) == "" {
+		return m.CleanAndList()
+	}
+
+	sessions, err := m.List()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	aliveFn := m.isAlive
+	if aliveFn == nil {
+		aliveFn = IsProcessAlive
+	}
+
+	active := make([]*Session, 0, len(sessions))
+	var removed []string
+	for _, sess := range sessions {
+		if !SameWorkspace(sess.Workspace, workspace) {
+			continue
+		}
+		if sess.PID <= 0 || !aliveFn(sess.PID) {
+			if err := m.Delete(sess.ID); err == nil {
+				removed = append(removed, sess.ID)
+			}
+			continue
+		}
+		active = append(active, sess)
+	}
+
+	return active, removed, nil
+}
+
+// CleanStaleSessionsByWorkspace removes stale sessions belonging only to workspace.
+// Returns the list of removed session IDs.
+func (m *Manager) CleanStaleSessionsByWorkspace(workspace string) ([]string, error) {
+	_, removed, err := m.CleanAndListByWorkspace(workspace)
+	return removed, err
+}

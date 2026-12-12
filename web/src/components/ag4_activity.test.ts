@@ -47,6 +47,11 @@ function createActivityApi(sessions: SessionView[]): { api: ApiClient; events: E
     }),
     resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-blocked', violation_count: 0 }),
     readFile: vi.fn(),
+    listVaults: vi.fn().mockResolvedValue({ default_vault_id: '', vaults: [] }),
+    getVault: vi.fn(),
+    registerVault: vi.fn(),
+    updateVault: vi.fn(),
+    unregisterVault: vi.fn(),
   };
 
   const events: EventStreamClient = {

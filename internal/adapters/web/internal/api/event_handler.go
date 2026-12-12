@@ -14,15 +14,35 @@ const sseHeartbeatInterval = 15 * time.Second
 
 type eventHandler struct {
 	broker contract.EventBroker
+	vaults contract.VaultManager
 }
 
 func (h *eventHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events", h.handleEvents)
 }
 
-func (h *eventHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
-	if h.broker == nil {
+func (h *eventHandler) resolveBroker(w http.ResponseWriter, r *http.Request) contract.EventBroker {
+	broker := h.broker
+	if h.vaults != nil {
+		rt, err := h.vaults.Resolve(r.Context(), extractVaultID(r))
+		if err != nil {
+			writeDomainError(w, r, err)
+			return nil
+		}
+		if rt != nil && rt.Events() != nil {
+			broker = rt.Events()
+		}
+	}
+	if broker == nil {
 		writeError(w, r, http.StatusInternalServerError, schema.ErrCodeInternal, "event broker unavailable")
+		return nil
+	}
+	return broker
+}
+
+func (h *eventHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
+	broker := h.resolveBroker(w, r)
+	if broker == nil {
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -31,8 +51,15 @@ func (h *eventHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ch, unsubscribe := h.broker.Subscribe()
+	ch, unsubscribe := broker.Subscribe()
 	defer unsubscribe()
+
+	var vaultCh <-chan schema.SSEEvent
+	if h.vaults != nil {
+		vch, unsubVaults := h.vaults.SubscribeVaultUpdates()
+		defer unsubVaults()
+		vaultCh = vch
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -42,12 +69,22 @@ func (h *eventHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	snapshot := schema.SSEEvent{
 		Type: schema.SSEEventSnapshot,
-		Data: h.broker.Snapshot(r.Context()),
+		Data: broker.Snapshot(r.Context()),
 	}
 	if err := writeSSEEvent(w, flusher, snapshot); err != nil {
 		return
 	}
 
+	streamSSELoop(w, r, flusher, ch, vaultCh)
+}
+
+func streamSSELoop(
+	w http.ResponseWriter,
+	r *http.Request,
+	flusher http.Flusher,
+	ch <-chan schema.SSEEvent,
+	vaultCh <-chan schema.SSEEvent,
+) {
 	ticker := time.NewTicker(sseHeartbeatInterval)
 	defer ticker.Stop()
 
@@ -58,6 +95,14 @@ func (h *eventHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case ev, open := <-ch:
 			if !open {
 				return
+			}
+			if err := writeSSEEvent(w, flusher, ev); err != nil {
+				return
+			}
+		case ev, open := <-vaultCh:
+			if !open {
+				vaultCh = nil
+				continue
 			}
 			if err := writeSSEEvent(w, flusher, ev); err != nil {
 				return

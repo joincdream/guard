@@ -11,11 +11,14 @@ import type {
   ApprovePreset,
   Message,
   OverviewResponse,
+  RegisterVaultRequest,
   SaveApprovePresetRequest,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
   ThreadSummary,
+  UpdateVaultRequest,
+  VaultSummary,
   WorkspacePoliciesResponse,
 } from './schema';
 import type { ToastItem } from './store';
@@ -153,12 +156,44 @@ export interface AppShellProps {
   notificationPermission: string;
   logCount?: number;
   unreadAlertCount?: number;
+  vaults?: VaultSummary[];
+  activeVaultId?: string | null;
+  otherVaultsPendingCount?: number;
 }
 
 export interface AppShellEmits {
   requestNotification: [];
   toggleLogDrawer: [];
   jumpPending: [];
+  selectVault: [id: string];
+  openAddVault: [];
+  updateVault: [id: string, req: UpdateVaultRequest];
+  unregisterVault: [id: string];
+}
+
+export interface VaultSwitcherProps {
+  vaults: VaultSummary[];
+  activeVaultId: string | null;
+  fallbackWorkspaceRoot?: string | null;
+  otherVaultsPendingCount?: number;
+}
+
+export interface VaultSwitcherEmits {
+  selectVault: [id: string];
+  openAddVault: [];
+  updateVault: [id: string, req: UpdateVaultRequest];
+  unregisterVault: [id: string];
+}
+
+export interface AddVaultModalProps {
+  open: boolean;
+  submitting: boolean;
+  submitError?: string | null;
+}
+
+export interface AddVaultModalEmits {
+  close: [];
+  submit: [req: RegisterVaultRequest];
 }
 
 export interface ToastContainerProps {

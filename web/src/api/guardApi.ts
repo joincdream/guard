@@ -8,6 +8,7 @@ import type {
   FileContentResponse,
   Message,
   OverviewResponse,
+  RegisterVaultRequest,
   RejectMessageRequest,
   ResetViolationsResponse,
   SaveApprovePresetRequest,
@@ -18,6 +19,9 @@ import type {
   ThreadFilter,
   ThreadListResponse,
   ThreadStateResponse,
+  UpdateVaultRequest,
+  VaultListResponse,
+  VaultSummary,
   WorkspacePoliciesResponse,
 } from '../contract/schema';
 import { createHttpClient, type HttpClientOptions } from './httpClient';
@@ -119,6 +123,26 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
     readFile(path: string): Promise<FileContentResponse> {
       const params = new URLSearchParams({ path });
       return http.get<FileContentResponse>(`/api/files?${params.toString()}`);
+    },
+
+    listVaults(): Promise<VaultListResponse> {
+      return http.get<VaultListResponse>('/api/vaults');
+    },
+
+    getVault(id: string): Promise<VaultSummary> {
+      return http.get<VaultSummary>(`/api/vaults/${encodeURIComponent(id)}`);
+    },
+
+    registerVault(req: RegisterVaultRequest): Promise<VaultSummary> {
+      return http.post<VaultSummary>('/api/vaults', req);
+    },
+
+    updateVault(id: string, req: UpdateVaultRequest): Promise<VaultSummary> {
+      return http.patch<VaultSummary>(`/api/vaults/${encodeURIComponent(id)}`, req);
+    },
+
+    unregisterVault(id: string): Promise<DeleteResponse> {
+      return http.del<DeleteResponse>(`/api/vaults/${encodeURIComponent(id)}`);
     },
   };
 }

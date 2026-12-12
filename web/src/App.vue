@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { DEFAULT_LABEL_MODES, type MainViewMode } from './contract/components';
-import type { Message, SaveApprovePresetRequest, ThreadBoxFilter } from './contract/schema';
+import type {
+  Message,
+  RegisterVaultRequest,
+  SaveApprovePresetRequest,
+  ThreadBoxFilter,
+  UpdateVaultRequest,
+} from './contract/schema';
 import FilePreviewDrawer from './components/file/FilePreviewDrawer.vue';
+import AddVaultModal from './components/layout/AddVaultModal.vue';
 import AppShell from './components/layout/AppShell.vue';
 import SidebarPane from './components/layout/SidebarPane.vue';
 import PolicyCatalogPane from './components/policy/PolicyCatalogPane.vue';
@@ -23,6 +30,7 @@ import { useLogStore } from './stores/useLogStore';
 import { usePolicyStore } from './stores/usePolicyStore';
 import { useSessionStore } from './stores/useSessionStore';
 import { useThreadStore } from './stores/useThreadStore';
+import { useVaultStore } from './stores/useVaultStore';
 
 const threadStore = useThreadStore();
 const sessionStore = useSessionStore();
@@ -30,6 +38,7 @@ const policyStore = usePolicyStore();
 const fileStore = useFileStore();
 const eventSync = useEventSync();
 const logStore = useLogStore();
+const vaultStore = useVaultStore();
 
 const activeView = ref<MainViewMode>('thread_list');
 const policyActiveMode = ref<string>('dev');
@@ -45,6 +54,9 @@ const deleteTargetId = ref('');
 const deleteTargetSummary = ref('');
 const modalError = ref<string | null>(null);
 const resettingSession = ref(false);
+const addVaultOpen = ref(false);
+const submittingVault = ref(false);
+const vaultModalError = ref<string | null>(null);
 
 const notificationPermission = ref<string>(readNotificationPermission());
 
@@ -425,7 +437,83 @@ async function handleResetViolations(sessionId: string): Promise<void> {
   }
 }
 
-onMounted(() => {
+function resetVaultScopedUiState(): void {
+  approveOpen.value = false;
+  rejectOpen.value = false;
+  deleteConfirmOpen.value = false;
+  activeTargetMessage.value = null;
+  modalError.value = null;
+  highlightRuleName.value = null;
+  if (activeView.value === 'thread_detail' || activeView.value === 'session_detail') {
+    activeView.value = 'thread_list';
+  }
+}
+
+watch(
+  () => vaultStore.activeVaultId,
+  (next, prev) => {
+    if (prev && next !== prev) {
+      resetVaultScopedUiState();
+    }
+  },
+);
+
+async function handleSelectVault(id: string): Promise<void> {
+  resetVaultScopedUiState();
+  await vaultStore.selectVault(id);
+}
+
+function handleOpenAddVault(): void {
+  vaultModalError.value = null;
+  addVaultOpen.value = true;
+}
+
+async function handleSubmitAddVault(req: RegisterVaultRequest): Promise<void> {
+  if (submittingVault.value) {
+    return;
+  }
+  const logger = getOptionalLogger();
+  vaultModalError.value = null;
+  submittingVault.value = true;
+  try {
+    const summary = await vaultStore.registerVault(req);
+    addVaultOpen.value = false;
+    await handleSelectVault(summary.id);
+    logger?.success('action', '프로젝트 Vault를 추가했습니다', {
+      detail: `${summary.name} (${summary.path})`,
+      toast: true,
+    });
+  } catch (err: unknown) {
+    vaultModalError.value = vaultStore.error ?? 'Vault 등록에 실패했습니다.';
+    logActionError(err, 'Vault 등록에 실패했습니다');
+  } finally {
+    submittingVault.value = false;
+  }
+}
+
+async function handleUpdateVault(id: string, req: UpdateVaultRequest): Promise<void> {
+  try {
+    await vaultStore.updateVault(id, req);
+  } catch (err: unknown) {
+    logActionError(err, 'Vault 정보 수정에 실패했습니다');
+  }
+}
+
+async function handleUnregisterVault(id: string): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    await vaultStore.unregisterVault(id);
+    logger?.info('action', 'Vault를 목록에서 제거했습니다', {
+      detail: '로컬 프로젝트 파일은 변경되지 않았습니다.',
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, 'Vault 제거에 실패했습니다');
+  }
+}
+
+onMounted(async () => {
+  await vaultStore.fetchVaults();
   void Promise.all([
     threadStore.fetchOverview(),
     threadStore.fetchThreads(),
@@ -448,9 +536,16 @@ onBeforeUnmount(() => {
     :notification-permission="notificationPermission"
     :log-count="logStore.logs.length"
     :unread-alert-count="logStore.unreadAlertCount"
+    :vaults="vaultStore.vaults"
+    :active-vault-id="vaultStore.activeVaultId"
+    :other-vaults-pending-count="vaultStore.otherVaultsPendingCount"
     @request-notification="handleRequestNotification"
     @toggle-log-drawer="logStore.toggleDrawer"
     @jump-pending="handleJumpPending"
+    @select-vault="handleSelectVault"
+    @open-add-vault="handleOpenAddVault"
+    @update-vault="handleUpdateVault"
+    @unregister-vault="handleUnregisterVault"
   >
     <template #sidebar>
       <SidebarPane
@@ -593,5 +688,13 @@ onBeforeUnmount(() => {
   <ToastContainer
     :toasts="logStore.toasts"
     @dismiss="logStore.dismissToast"
+  />
+
+  <AddVaultModal
+    :open="addVaultOpen"
+    :submitting="submittingVault"
+    :submit-error="vaultModalError"
+    @close="addVaultOpen = false"
+    @submit="handleSubmitAddVault"
   />
 </template>

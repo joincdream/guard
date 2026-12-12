@@ -339,6 +339,11 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
       }),
       resetViolations: vi.fn(),
       readFile: vi.fn(),
+      listVaults: vi.fn().mockResolvedValue({ default_vault_id: '', vaults: [] }),
+      getVault: vi.fn(),
+      registerVault: vi.fn(),
+      updateVault: vi.fn(),
+      unregisterVault: vi.fn(),
     };
     const events: EventStreamClient = { connect: vi.fn(() => vi.fn()) };
     setStoreDependencies({ api, events });

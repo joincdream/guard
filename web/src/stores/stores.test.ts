@@ -149,6 +149,11 @@ function createMockDeps(): MockDeps {
     getPolicies: vi.fn().mockResolvedValue(workspacePolicies),
     resetViolations: vi.fn().mockResolvedValue({ session_id: 'dev-1', violation_count: 0 }),
     readFile: vi.fn().mockResolvedValue(fileResp),
+    listVaults: vi.fn().mockResolvedValue({ default_vault_id: '', vaults: [] }),
+    getVault: vi.fn(),
+    registerVault: vi.fn(),
+    updateVault: vi.fn(),
+    unregisterVault: vi.fn(),
   };
 
   let captured: EventStreamHandlers | null = null;

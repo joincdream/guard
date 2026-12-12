@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"guard/internal/adapters/web/contract"
@@ -19,6 +20,7 @@ import (
 	"guard/internal/adapters/web/internal/middleware"
 	"guard/internal/adapters/web/internal/service"
 	"guard/internal/adapters/web/internal/storage"
+	"guard/internal/hub/handoff"
 )
 
 const (
@@ -33,7 +35,7 @@ const (
 type server struct {
 	addr    string
 	logger  *slog.Logger
-	broker  contract.EventBroker
+	vaults  contract.VaultManager
 	handler http.Handler
 }
 
@@ -44,7 +46,7 @@ func NewServer(cfg contract.ServerConfig) (contract.Server, error) {
 	if cfg.SessionManager == nil {
 		return nil, fmt.Errorf("%w: session manager is required", contract.ErrInvalidInput)
 	}
-	if cfg.Coordinator == nil {
+	if cfg.Coordinator == nil && cfg.CoordinatorFactory == nil {
 		return nil, fmt.Errorf("%w: handoff coordinator is required", contract.ErrInvalidInput)
 	}
 	wsRoot := strings.TrimSpace(cfg.WorkspaceRoot)
@@ -65,35 +67,33 @@ func NewServer(cfg contract.ServerConfig) (contract.Server, error) {
 		logger = slog.Default()
 	}
 
-	presetsPath := strings.TrimSpace(cfg.ApprovePresetsPath)
-	if presetsPath == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || strings.TrimSpace(home) == "" {
-			return nil, fmt.Errorf("resolve home dir for approve presets: %w", err)
-		}
-		presetsPath = filepath.Join(home, ".guard", "approve-presets.json")
+	presetsPath, err := resolvePresetsPath(cfg.ApprovePresetsPath)
+	if err != nil {
+		return nil, err
 	}
 
-	handoffRepo := storage.NewHandoffRepo(cfg.Coordinator)
-	sessionRepo := storage.NewSessionRepo(cfg.SessionManager)
-	policyRepo := storage.NewPolicyRepo()
-	fileReader := storage.NewFileReader(wsRoot)
-	gitInspector := storage.NewGitInspector(wsRoot)
-	presetRepo := storage.NewPresetRepo(presetsPath)
+	vaultRepo := storage.NewVaultRepo(cfg.VaultRegistryPath)
+	defaultRoot := vaultRepo.NormalizePath(wsRoot)
+	globalSessions := storage.NewSessionRepo(cfg.SessionManager, "")
+	presetSvc := service.NewPresetService(storage.NewPresetRepo(presetsPath))
 
-	broker := service.NewEventBroker(handoffRepo, sessionRepo, pollInterval, logger)
-	threadSvc := service.NewThreadService(wsRoot, handoffRepo, sessionRepo, fileReader, gitInspector, broker)
-	sessionSvc := service.NewSessionService(wsRoot, sessionRepo, handoffRepo, policyRepo, broker)
-	fileSvc := service.NewFileService(fileReader)
-	presetSvc := service.NewPresetService(presetRepo)
+	vaultMgr, err := service.NewVaultManager(contract.VaultManagerConfig{
+		DefaultWorkspaceRoot: defaultRoot,
+		PersistDefaultVault:  cfg.HasValidWorkspace,
+		Vaults:               vaultRepo,
+		GlobalSessions:       globalSessions,
+		OpenVaultRepos:       buildOpenVaultReposFunc(cfg, vaultRepo, defaultRoot),
+		PollInterval:         pollInterval,
+		Logger:               logger,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	mws := middleware.NewMiddlewareSet(logger)
 	handler := api.NewRouter(contract.RouterConfig{
-		Threads:       threadSvc,
-		Sessions:      sessionSvc,
-		Files:         fileSvc,
+		Vaults:        vaultMgr,
 		Presets:       presetSvc,
-		Events:        broker,
 		Middlewares:   mws,
 		StaticHandler: newStaticHandler(),
 	})
@@ -101,9 +101,251 @@ func NewServer(cfg contract.ServerConfig) (contract.Server, error) {
 	return &server{
 		addr:    addr,
 		logger:  logger,
-		broker:  broker,
+		vaults:  vaultMgr,
 		handler: handler,
 	}, nil
+}
+
+func resolvePresetsPath(explicit string) (string, error) {
+	if presetsPath := strings.TrimSpace(explicit); presetsPath != "" {
+		return presetsPath, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return "", fmt.Errorf("resolve home dir for approve presets: %w", err)
+	}
+	return filepath.Join(home, ".guard", "approve-presets.json"), nil
+}
+
+func buildOpenVaultReposFunc(
+	cfg contract.ServerConfig,
+	vaultRepo contract.VaultRepo,
+	defaultRoot string,
+) func(workspaceRoot string) (contract.VaultRepos, func(), error) {
+	return func(targetRoot string) (contract.VaultRepos, func(), error) {
+		normalized := vaultRepo.NormalizePath(targetRoot)
+		if normalized == "" {
+			return contract.VaultRepos{}, nil, fmt.Errorf("%w: invalid workspace path", contract.ErrInvalidInput)
+		}
+
+		var (
+			coord   handoff.Coordinator
+			cleanup func()
+			err     error
+		)
+		switch {
+		case normalized == defaultRoot && cfg.Coordinator != nil:
+			coord = cfg.Coordinator
+			cleanup = func() {}
+		case cfg.CoordinatorFactory != nil:
+			if vaultRepo.HasHandoffStore(normalized) {
+				coord, cleanup, err = cfg.CoordinatorFactory(normalized)
+				if err != nil {
+					return contract.VaultRepos{}, nil, err
+				}
+			} else {
+				lazy := newLazyCoordinator(normalized, vaultRepo, cfg.CoordinatorFactory)
+				coord = lazy
+				cleanup = lazy.close
+			}
+		default:
+			return contract.VaultRepos{}, nil, fmt.Errorf("%w: dynamic vault coordinator factory is not configured", contract.ErrInvalidInput)
+		}
+
+		return contract.VaultRepos{
+			Handoffs: storage.NewHandoffRepo(coord),
+			Sessions: storage.NewSessionRepo(cfg.SessionManager, normalized),
+			Policies: storage.NewPolicyRepo(),
+			Files:    storage.NewFileReader(normalized),
+			Git:      storage.NewGitInspector(normalized),
+		}, cleanup, nil
+	}
+}
+
+type lazyCoordinator struct {
+	wsRoot    string
+	vaultRepo contract.VaultRepo
+	factory   func(string) (handoff.Coordinator, func(), error)
+
+	mu      sync.Mutex
+	coord   handoff.Coordinator
+	cleanup func()
+	closed  bool
+}
+
+var _ handoff.Coordinator = (*lazyCoordinator)(nil)
+
+func newLazyCoordinator(
+	wsRoot string,
+	vaultRepo contract.VaultRepo,
+	factory func(string) (handoff.Coordinator, func(), error),
+) *lazyCoordinator {
+	return &lazyCoordinator{
+		wsRoot:    wsRoot,
+		vaultRepo: vaultRepo,
+		factory:   factory,
+	}
+}
+
+func (c *lazyCoordinator) getForRead() (handoff.Coordinator, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, fmt.Errorf("%w: vault coordinator closed", contract.ErrInvalidInput)
+	}
+	if c.coord != nil {
+		return c.coord, nil
+	}
+	if !c.vaultRepo.HasHandoffStore(c.wsRoot) {
+		return nil, nil
+	}
+	coord, cleanup, err := c.factory(c.wsRoot)
+	if err != nil {
+		return nil, err
+	}
+	c.coord = coord
+	c.cleanup = cleanup
+	return coord, nil
+}
+
+func (c *lazyCoordinator) getForWrite() (handoff.Coordinator, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, fmt.Errorf("%w: vault coordinator closed", contract.ErrInvalidInput)
+	}
+	if c.coord != nil {
+		return c.coord, nil
+	}
+	coord, cleanup, err := c.factory(c.wsRoot)
+	if err != nil {
+		return nil, err
+	}
+	c.coord = coord
+	c.cleanup = cleanup
+	return coord, nil
+}
+
+func (c *lazyCoordinator) close() {
+	c.mu.Lock()
+	c.closed = true
+	fn := c.cleanup
+	c.coord = nil
+	c.cleanup = nil
+	c.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (c *lazyCoordinator) Send(ctx context.Context, req handoff.SendRequest) (handoff.HandoffItem, error) {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return handoff.HandoffItem{}, err
+	}
+	return coord.Send(ctx, req)
+}
+
+func (c *lazyCoordinator) Approve(ctx context.Context, id, comment, actor string) (handoff.ApproveResult, error) {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return handoff.ApproveResult{}, err
+	}
+	return coord.Approve(ctx, id, comment, actor)
+}
+
+func (c *lazyCoordinator) Reject(ctx context.Context, id, reason, actor string) (handoff.HandoffItem, error) {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return handoff.HandoffItem{}, err
+	}
+	return coord.Reject(ctx, id, reason, actor)
+}
+
+func (c *lazyCoordinator) Inbox(ctx context.Context, mode, sessionID string) ([]handoff.HandoffItem, error) {
+	coord, err := c.getForRead()
+	if err != nil || coord == nil {
+		return []handoff.HandoffItem{}, err
+	}
+	return coord.Inbox(ctx, mode, sessionID)
+}
+
+func (c *lazyCoordinator) SyncSessionScope(ctx context.Context, mode, sessionID string) error {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return err
+	}
+	return coord.SyncSessionScope(ctx, mode, sessionID)
+}
+
+func (c *lazyCoordinator) CloseThread(ctx context.Context, rootID, actor string) (handoff.ThreadState, error) {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return handoff.ThreadState{}, err
+	}
+	return coord.CloseThread(ctx, rootID, actor)
+}
+
+func (c *lazyCoordinator) ReopenThread(ctx context.Context, rootID, actor string) (handoff.ThreadState, error) {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return handoff.ThreadState{}, err
+	}
+	return coord.ReopenThread(ctx, rootID, actor)
+}
+
+func (c *lazyCoordinator) DeleteThread(ctx context.Context, rootID string) error {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return err
+	}
+	return coord.DeleteThread(ctx, rootID)
+}
+
+func (c *lazyCoordinator) DeleteMessage(ctx context.Context, id string) (string, error) {
+	coord, err := c.getForWrite()
+	if err != nil {
+		return "", err
+	}
+	return coord.DeleteMessage(ctx, id)
+}
+
+func (c *lazyCoordinator) GetThreadState(ctx context.Context, rootID string) (*handoff.ThreadState, error) {
+	coord, err := c.getForRead()
+	if err != nil {
+		return nil, err
+	}
+	if coord == nil {
+		return nil, handoff.ErrNotFound
+	}
+	return coord.GetThreadState(ctx, rootID)
+}
+
+func (c *lazyCoordinator) ListThreadStates(ctx context.Context) (map[string]handoff.ThreadState, error) {
+	coord, err := c.getForRead()
+	if err != nil || coord == nil {
+		return map[string]handoff.ThreadState{}, err
+	}
+	return coord.ListThreadStates(ctx)
+}
+
+func (c *lazyCoordinator) Get(ctx context.Context, id string) (*handoff.HandoffItem, error) {
+	coord, err := c.getForRead()
+	if err != nil {
+		return nil, err
+	}
+	if coord == nil {
+		return nil, handoff.ErrNotFound
+	}
+	return coord.Get(ctx, id)
+}
+
+func (c *lazyCoordinator) List(ctx context.Context, filter handoff.ListFilter) ([]handoff.HandoffItem, error) {
+	coord, err := c.getForRead()
+	if err != nil || coord == nil {
+		return []handoff.HandoffItem{}, err
+	}
+	return coord.List(ctx, filter)
 }
 
 func (s *server) Handler() http.Handler {
@@ -125,7 +367,7 @@ func (s *server) Start(ctx context.Context) error {
 	brokerDone := make(chan struct{})
 	go func() {
 		defer close(brokerDone)
-		s.broker.Start(brokerCtx)
+		s.vaults.Start(brokerCtx)
 	}()
 
 	httpSrv := &http.Server{
@@ -151,6 +393,7 @@ func (s *server) Start(ctx context.Context) error {
 	case err := <-serveErr:
 		cancelBroker()
 		<-brokerDone
+		s.vaults.Close()
 		return err
 	case <-ctx.Done():
 		cancelBroker()
@@ -158,6 +401,7 @@ func (s *server) Start(ctx context.Context) error {
 		defer cancelShutdown()
 		shutdownErr := httpSrv.Shutdown(shutdownCtx)
 		<-brokerDone
+		s.vaults.Close()
 		if sErr := <-serveErr; sErr != nil && shutdownErr == nil {
 			shutdownErr = sErr
 		}

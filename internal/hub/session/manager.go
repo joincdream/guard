@@ -72,6 +72,14 @@ func (m *Manager) lockPath(id string) string {
 	return filepath.Join(m.dir, "."+sanitizeID(id)+".lock")
 }
 
+func (m *Manager) inboxPath(id string) string {
+	return filepath.Join(m.dir, sanitizeID(id)+".inbox")
+}
+
+func (m *Manager) inboxLockPath(id string) string {
+	return filepath.Join(m.dir, "."+sanitizeID(id)+".inbox.lock")
+}
+
 func (m *Manager) withSessionLock(id string, fn func() error) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("session ID is required")
@@ -105,6 +113,9 @@ func (m *Manager) Create(sess *Session) error {
 	}
 	sess.UpdatedAt = now
 	sess.Mode = normalizeMode(sess.Mode)
+	if strings.TrimSpace(sess.Workspace) != "" {
+		sess.Workspace = NormalizeWorkspace(sess.Workspace)
+	}
 	if strings.TrimSpace(string(sess.ActivityState)) == "" {
 		sess.ActivityState = ActivityIdle
 	}
@@ -181,7 +192,8 @@ func (m *Manager) Get(id string) (*Session, error) {
 	return &sess, nil
 }
 
-// Delete removes a session file, its control socket, and its lock file by ID. Missing files are treated as already deleted.
+// Delete removes a session file, its control socket, inbox files, and lock files by ID.
+// Missing files are treated as already deleted.
 func (m *Manager) Delete(id string) error {
 	if strings.TrimSpace(id) == "" {
 		return nil
@@ -189,13 +201,37 @@ func (m *Manager) Delete(id string) error {
 	err := os.Remove(m.SessionPath(id))
 	_ = os.Remove(m.SocketPath(id))
 	_ = os.Remove(m.lockPath(id))
+	_ = os.Remove(m.inboxPath(id))
+	_ = os.Remove(m.inboxLockPath(id))
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
 }
 
-// DeleteAll removes all session JSON files (and associated control socket and lock files) from the directory and returns the count removed.
+// DeleteByWorkspace removes only sessions (and their control sockets, inbox files, and lock files)
+// belonging to the given workspace. Returns an error if workspace is empty to prevent accidental global deletion.
+func (m *Manager) DeleteByWorkspace(workspace string) (int, error) {
+	if NormalizeWorkspace(workspace) == "" {
+		return 0, errors.New("workspace is required")
+	}
+	sessions, err := m.List()
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, sess := range sessions {
+		if !SameWorkspace(sess.Workspace, workspace) {
+			continue
+		}
+		if err := m.Delete(sess.ID); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+// DeleteAll removes all session JSON files (and associated control socket, inbox, and lock files) from the directory and returns the count removed.
 func (m *Manager) DeleteAll() (int, error) {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
@@ -211,7 +247,9 @@ func (m *Manager) DeleteAll() (int, error) {
 			continue
 		}
 		name := entry.Name()
-		if (strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".lock")) || strings.HasSuffix(name, ".sock") {
+		if (strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".lock")) ||
+			strings.HasSuffix(name, ".sock") ||
+			strings.HasSuffix(name, ".inbox") {
 			_ = os.Remove(filepath.Join(m.dir, name))
 			continue
 		}
@@ -263,6 +301,25 @@ func (m *Manager) List() ([]*Session, error) {
 	})
 
 	return sessions, nil
+}
+
+// ListByWorkspace returns all valid sessions matching the given workspace.
+// If workspace is empty, all sessions are returned via List().
+func (m *Manager) ListByWorkspace(workspace string) ([]*Session, error) {
+	if strings.TrimSpace(workspace) == "" {
+		return m.List()
+	}
+	all, err := m.List()
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]*Session, 0, len(all))
+	for _, sess := range all {
+		if SameWorkspace(sess.Workspace, workspace) {
+			filtered = append(filtered, sess)
+		}
+	}
+	return filtered, nil
 }
 
 // UpdateMode atomically updates the mode of an existing session under an exclusive file lock.
@@ -475,10 +532,7 @@ func (m *Manager) FindActiveByMode(mode string, workspace string) (*Session, err
 		return nil, errors.New("mode is required")
 	}
 
-	normWorkspace := ""
-	if strings.TrimSpace(workspace) != "" {
-		normWorkspace = filepath.Clean(workspace)
-	}
+	normWorkspace := NormalizeWorkspace(workspace)
 
 	sessions, err := m.List()
 	if err != nil {
@@ -489,7 +543,7 @@ func (m *Manager) FindActiveByMode(mode string, workspace string) (*Session, err
 		if !strings.EqualFold(sess.Mode, normMode) {
 			continue
 		}
-		if normWorkspace != "" && filepath.Clean(sess.Workspace) != normWorkspace {
+		if normWorkspace != "" && !SameWorkspace(sess.Workspace, normWorkspace) {
 			continue
 		}
 		if sess.PID > 0 && m.isAlive != nil && !m.isAlive(sess.PID) {

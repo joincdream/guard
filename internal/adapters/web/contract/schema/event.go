@@ -16,6 +16,8 @@ const (
 	SSEEventSessionsUpdated SSEEventType = "sessions_updated"
 	// SSEEventSystemLog is sent when the backend emits a structured diagnostic log event.
 	SSEEventSystemLog SSEEventType = "system_log"
+	// SSEEventVaultsUpdated is sent when the registered/active vault summary list changes.
+	SSEEventVaultsUpdated SSEEventType = "vaults_updated"
 )
 
 // AllSSEEventTypes returns the canonical list of SSE event types for Go <-> TS contract sync tests.
@@ -26,6 +28,7 @@ func AllSSEEventTypes() []SSEEventType {
 		SSEEventApprovalRequired,
 		SSEEventSessionsUpdated,
 		SSEEventSystemLog,
+		SSEEventVaultsUpdated,
 	}
 }
 
