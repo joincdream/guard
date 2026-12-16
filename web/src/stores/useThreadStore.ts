@@ -162,12 +162,31 @@ export const useThreadStore = defineStore('thread', () => {
     }
   }
 
+  function normalizePresetScopeMode(raw: string | undefined): string {
+    const trimmed = raw?.trim().toLowerCase() ?? '';
+    return trimmed !== '' ? trimmed : '*';
+  }
+
   async function saveApprovePreset(req: SaveApprovePresetRequest): Promise<ApprovePreset> {
     const { api } = getStoreDependencies();
     error.value = null;
     try {
       const saved = await api.saveApprovePreset(req);
-      const next = approvePresets.value.filter((p) => p.id !== saved.id);
+      const savedFrom = normalizePresetScopeMode(saved.from_mode);
+      const savedTo = normalizePresetScopeMode(saved.to_mode);
+      const next = approvePresets.value
+        .filter((p) => p.id !== saved.id)
+        .map((p) => {
+          if (
+            saved.auto_apply &&
+            p.auto_apply &&
+            normalizePresetScopeMode(p.from_mode) === savedFrom &&
+            normalizePresetScopeMode(p.to_mode) === savedTo
+          ) {
+            return { ...p, auto_apply: false };
+          }
+          return p;
+        });
       approvePresets.value = [saved, ...next];
       return saved;
     } catch (err: unknown) {

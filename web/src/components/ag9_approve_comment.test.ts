@@ -233,15 +233,31 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     await flushPromises();
     expect(wrapper.emitted('deletePreset')).toEqual([['p-plan-dev']]);
 
-    // Check "프리셋으로 저장" checkbox and submit -> passes savePreset with resolved plan->dev scope
+    // AG-14 v2 (HIGH-1): Save preset independently via [프리셋만 저장] with resolved plan->dev scope
     const checkbox = document.body.querySelector('input[type="checkbox"]') as HTMLInputElement;
     expect(checkbox).not.toBeNull();
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event('change', { bubbles: true }));
     await flushPromises();
 
+    const savePresetBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      /프리셋만 저장/.test(b.textContent ?? ''),
+    );
+    expect(savePresetBtn).toBeDefined();
+    savePresetBtn!.click();
+    await flushPromises();
+
+    const savedPreset = wrapper.emitted('savePreset')?.[0]?.[0];
+    expect(savedPreset).toMatchObject({
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: 'PLAN->DEV 정확 일치 지시\nDEV 수신 지시',
+      auto_apply: true,
+    });
+
+    // Approving via [이 지시어로 승인] submits comment cleanly without re-saving preset
     const submitBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      /승인 확정|승인/.test(b.textContent ?? ''),
+      /이 지시어로 승인|승인 확정/.test(b.textContent ?? ''),
     );
     expect(submitBtn).toBeDefined();
     submitBtn!.click();
@@ -251,11 +267,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     expect(emitted).toBeDefined();
     expect(emitted?.[0]).toBe(sessionTargetedMsg.id);
     expect(emitted?.[1]).toBe('PLAN->DEV 정확 일치 지시\nDEV 수신 지시');
-    expect(emitted?.[2]).toMatchObject({
-      from_mode: 'plan',
-      to_mode: 'dev',
-      comment: 'PLAN->DEV 정확 일치 지시\nDEV 수신 지시',
-    });
+    expect(emitted?.[2]).toBeUndefined();
 
     wrapper.unmount();
   });

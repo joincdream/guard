@@ -46,6 +46,7 @@ const highlightRuleName = ref<string | null>(null);
 
 const approveOpen = ref(false);
 const submittingApprove = ref(false);
+const presetSaving = ref(false);
 const rejectOpen = ref(false);
 const activeTargetMessage = ref<Message | null>(null);
 const deleteConfirmOpen = ref(false);
@@ -316,6 +317,40 @@ async function handleSubmitApprove(
     }
   } finally {
     submittingApprove.value = false;
+  }
+}
+
+async function handleSavePresetOnly(req: SaveApprovePresetRequest): Promise<void> {
+  if (presetSaving.value) {
+    return;
+  }
+  const logger = getOptionalLogger();
+  modalError.value = null;
+  presetSaving.value = true;
+  try {
+    const saved = await threadStore.saveApprovePreset(req);
+    await threadStore.fetchApprovePresets();
+    logger?.success(
+      'action',
+      saved.auto_apply
+        ? '기본 승인 지시어 프리셋을 저장했습니다'
+        : '승인 지시어 프리셋을 저장했습니다',
+      {
+        detail: `${saved.from_mode} → ${saved.to_mode}`,
+        meta: {
+          preset_id: saved.id,
+          from_mode: saved.from_mode,
+          to_mode: saved.to_mode,
+          auto_apply: saved.auto_apply,
+        },
+        toast: true,
+      },
+    );
+  } catch (err: unknown) {
+    modalError.value = threadStore.error ?? '프리셋 저장에 실패했습니다.';
+    logActionError(err, '프리셋 저장에 실패했습니다');
+  } finally {
+    presetSaving.value = false;
   }
 }
 
@@ -659,8 +694,10 @@ onBeforeUnmount(() => {
       submittingApprove ||
         (activeTargetMessage !== null && threadStore.actionPendingId === activeTargetMessage.id)
     "
+    :saving-preset="presetSaving"
     :submit-error="modalError"
     @close="approveOpen = false"
+    @save-preset="handleSavePresetOnly"
     @submit-approve="handleSubmitApprove"
     @delete-preset="handleDeletePreset"
   />

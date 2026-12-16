@@ -4,6 +4,7 @@ import {
   findAutoApplyPreset,
   formatPresetBadge,
   formatRouteLabel,
+  isConcreteRoute,
   presetMatchRank,
   resolveMessageModes,
   sortPresetsForRoute,
@@ -139,5 +140,78 @@ describe('presetMatcher (AG-14)', () => {
     expect(formatPresetBadge(makePreset({ from_mode: '*', to_mode: 'dev' }))).toBe('* → DEV');
     expect(formatPresetBadge(makePreset({ from_mode: '*', to_mode: '*' }))).toBe('ALL');
     expect(formatRouteLabel('plan', 'review')).toBe('PLAN → REVIEW');
+  });
+
+  it('isConcreteRoute (AG-14 v2) returns true only when both modes are concrete non-wildcards', () => {
+    // Concrete routes (including case and surrounding whitespace)
+    expect(isConcreteRoute('plan', 'review')).toBe(true);
+    expect(isConcreteRoute('PLAN', 'DEV')).toBe(true);
+    expect(isConcreteRoute(' dev ', ' test ')).toBe(true);
+
+    // Wildcard routes
+    expect(isConcreteRoute('plan', '*')).toBe(false);
+    expect(isConcreteRoute('*', 'review')).toBe(false);
+    expect(isConcreteRoute('*', '*')).toBe(false);
+
+    // Empty / whitespace edge cases normalize to '*' -> false
+    expect(isConcreteRoute('', 'dev')).toBe(false);
+    expect(isConcreteRoute('plan', '')).toBe(false);
+    expect(isConcreteRoute('   ', '   ')).toBe(false);
+
+    // Explicit 'all' mode is a concrete mode in guard (distinct from '*' wildcard)
+    expect(isConcreteRoute('plan', 'all')).toBe(true);
+    expect(isConcreteRoute('ALL', 'review')).toBe(true);
+  });
+
+  it('resolveMessageModes handles sender session fallback and whitespace modes', () => {
+    const senderFallback = makeMessage({
+      from: { mode: '', session_id: 'plan-1' },
+      to: { mode: 'review', session_id: 'rev-1' },
+    });
+    expect(
+      resolveMessageModes(senderFallback, [makeSession({ id: 'plan-1', mode: 'PLAN' })]),
+    ).toEqual({
+      fromMode: 'plan',
+      toMode: 'review',
+    });
+
+    const blankSessionMode = makeMessage({
+      from: { mode: 'plan' },
+      to: { mode: '', session_id: 'dev-blank' },
+    });
+    expect(
+      resolveMessageModes(blankSessionMode, [makeSession({ id: 'dev-blank', mode: '   ' })]),
+    ).toEqual({
+      fromMode: 'plan',
+      toMode: '*',
+    });
+  });
+
+  it('findAutoApplyPreset breaks same-rank ties by latest updated_at and handles wildcard target routes safely', () => {
+    const olderExact = makePreset({
+      id: 'exact-older',
+      from_mode: 'PLAN',
+      to_mode: 'DEV',
+      auto_apply: true,
+      updated_at: '2026-12-16T01:00:00Z',
+    });
+    const newerExact = makePreset({
+      id: 'exact-newer',
+      from_mode: 'plan',
+      to_mode: 'dev',
+      auto_apply: true,
+      updated_at: '2026-12-16T05:00:00Z',
+    });
+    expect(findAutoApplyPreset([olderExact, newerExact], 'plan', 'dev')?.id).toBe('exact-newer');
+
+    // Empty list
+    expect(findAutoApplyPreset([], 'plan', 'dev')).toBeNull();
+
+    // Wildcard route (* -> dev) should still match (* -> dev) over (* -> *) and not match unrelated (plan -> dev)
+    const pToDev = makePreset({ id: 'star-dev', from_mode: '*', to_mode: 'dev', auto_apply: true });
+    const pGlobal = makePreset({ id: 'star-star', from_mode: '*', to_mode: '*', auto_apply: true });
+    expect(findAutoApplyPreset([olderExact, pGlobal, pToDev], '*', 'dev')?.id).toBe('star-dev');
+    expect(findAutoApplyPreset([olderExact, pToDev], '*', '*')).toBeNull();
+    expect(findAutoApplyPreset([olderExact, pGlobal, pToDev], '*', '*')?.id).toBe('star-star');
   });
 });

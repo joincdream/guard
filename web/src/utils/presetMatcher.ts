@@ -99,3 +99,7 @@ export function formatRouteLabel(fromMode: string, toMode: string): string {
   const to = normalizeScopeMode(toMode);
   return `${from === '*' ? '*' : from.toUpperCase()} → ${to === '*' ? '*' : to.toUpperCase()}`;
 }
+
+export function isConcreteRoute(fromMode: string, toMode: string): boolean {
+  return normalizeScopeMode(fromMode) !== '*' && normalizeScopeMode(toMode) !== '*';
+}

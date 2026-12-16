@@ -106,11 +106,13 @@ export interface ApproveModalProps {
   sessions: SessionView[];
   presets: ApprovePreset[];
   submitting: boolean;
+  savingPreset?: boolean;
   submitError?: string | null;
 }
 
 export interface ApproveModalEmits {
   close: [];
+  savePreset: [req: SaveApprovePresetRequest];
   submitApprove: [id: string, comment?: string, savePreset?: SaveApprovePresetRequest];
   deletePreset: [id: string];
 }

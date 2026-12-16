@@ -31,6 +31,7 @@ import {
   findAutoApplyPreset,
   formatPresetBadge,
   formatRouteLabel,
+  isConcreteRoute,
   presetMatchRank,
   resolveMessageModes,
   sortPresetsForRoute,
@@ -71,7 +72,17 @@ const isPending = computed(() => props.actionPendingId === props.message.id);
 const normalizedStatus = computed(() => normalizeMessageStatus(props.message.status));
 const canApproveOrReject = computed(() => normalizedStatus.value === 'pending_approval');
 
+interface EditSnapshot {
+  draftComment: string;
+  selectedPresetId: string | null;
+  saveAsDefault: boolean;
+  isDirty: boolean;
+}
+
 const resolvedModes = computed(() => resolveMessageModes(props.message, props.sessions));
+const concreteRoute = computed(() =>
+  isConcreteRoute(resolvedModes.value.fromMode, resolvedModes.value.toMode),
+);
 const routeLabel = computed(() =>
   formatRouteLabel(resolvedModes.value.fromMode, resolvedModes.value.toMode),
 );
@@ -83,8 +94,10 @@ const matchedPresets = computed(() =>
     (p) => presetMatchRank(p, resolvedModes.value.fromMode, resolvedModes.value.toMode) < 3,
   ),
 );
-const pickerPresets = computed(() =>
-  matchedPresets.value.length > 0 ? matchedPresets.value : sortedPresets.value,
+const otherPresets = computed(() =>
+  sortedPresets.value.filter(
+    (p) => presetMatchRank(p, resolvedModes.value.fromMode, resolvedModes.value.toMode) === 3,
+  ),
 );
 const autoApplyPreset = computed(() =>
   findAutoApplyPreset(props.presets, resolvedModes.value.fromMode, resolvedModes.value.toMode),
@@ -97,7 +110,12 @@ const isDirty = ref(false);
 const saveAsDefault = ref(false);
 const pickerOpen = ref(false);
 const validationError = ref<string | null>(null);
-const editSnapshot = ref('');
+const editSnapshot = ref<EditSnapshot>({
+  draftComment: '',
+  selectedPresetId: null,
+  saveAsDefault: false,
+  isDirty: false,
+});
 
 watch(
   () => props.message.id,
@@ -124,6 +142,9 @@ const hasDirective = computed(() => trimmedDraft.value !== '');
 const charCount = computed(() => Array.from(trimmedDraft.value).length);
 
 const activePresetBadge = computed<string>(() => {
+  if (saveAsDefault.value && concreteRoute.value && hasDirective.value) {
+    return `${routeLabel.value} 기본 저장 예정`;
+  }
   if (selectedPresetId.value) {
     const found = props.presets.find((p) => p.id === selectedPresetId.value);
     if (found) {
@@ -131,21 +152,26 @@ const activePresetBadge = computed<string>(() => {
       return found.auto_apply ? `${scope} 기본` : scope;
     }
   }
-  if (saveAsDefault.value && hasDirective.value) {
-    return `${routeLabel.value} 기본 저장 예정`;
-  }
   return '직접 입력';
 });
 
 function startEditing(): void {
-  editSnapshot.value = draftComment.value;
+  editSnapshot.value = {
+    draftComment: draftComment.value,
+    selectedPresetId: selectedPresetId.value,
+    saveAsDefault: saveAsDefault.value,
+    isDirty: isDirty.value,
+  };
   pickerOpen.value = false;
   validationError.value = null;
   isEditing.value = true;
 }
 
 function cancelEditing(): void {
-  draftComment.value = editSnapshot.value;
+  draftComment.value = editSnapshot.value.draftComment;
+  selectedPresetId.value = editSnapshot.value.selectedPresetId;
+  saveAsDefault.value = editSnapshot.value.saveAsDefault;
+  isDirty.value = editSnapshot.value.isDirty;
   validationError.value = null;
   isEditing.value = false;
 }
@@ -155,12 +181,15 @@ function applyEditing(): void {
     validationError.value = `운영자 지시어는 최대 ${MAX_COMMENT_LENGTH}자까지 입력할 수 있습니다.`;
     return;
   }
-  if (draftComment.value !== editSnapshot.value) {
+  if (draftComment.value !== editSnapshot.value.draftComment) {
     selectedPresetId.value = null;
     isDirty.value = true;
   }
-  if (trimmedDraft.value === '') {
+  if (trimmedDraft.value === '' || !concreteRoute.value) {
     saveAsDefault.value = false;
+  } else if (saveAsDefault.value) {
+    selectedPresetId.value = null;
+    isDirty.value = true;
   }
   validationError.value = null;
   isEditing.value = false;
@@ -221,7 +250,7 @@ function handleApproveClick(): void {
 
   const comment = trimmedDraft.value !== '' ? trimmedDraft.value : undefined;
   const savePreset: SaveApprovePresetRequest | undefined =
-    saveAsDefault.value && comment !== undefined
+    saveAsDefault.value && concreteRoute.value && comment !== undefined
       ? {
           from_mode: resolvedModes.value.fromMode,
           to_mode: resolvedModes.value.toMode,
@@ -483,18 +512,33 @@ const isLongLegacySummary = computed<boolean>(() => {
           @input="handleDraftInput"
         />
 
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <label class="flex cursor-pointer items-center gap-2 text-meta text-fg-secondary">
-            <input
-              v-model="saveAsDefault"
-              type="checkbox"
-              :disabled="!hasDirective"
-              class="rounded-control border border-border-strong"
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="flex min-w-0 flex-1 flex-col gap-1">
+            <label
+              class="flex items-center gap-2 text-meta"
+              :class="
+                !hasDirective || !concreteRoute
+                  ? 'cursor-not-allowed text-fg-muted'
+                  : 'cursor-pointer text-fg-secondary'
+              "
             >
-            <span>이 경로({{ routeLabel }}) 기본 지시어로 저장</span>
-          </label>
+              <input
+                v-model="saveAsDefault"
+                type="checkbox"
+                :disabled="!hasDirective || !concreteRoute"
+                class="rounded-control border border-border-strong disabled:cursor-not-allowed disabled:opacity-50"
+              >
+              <span>승인 시 이 경로({{ routeLabel }}) 기본 지시어로 함께 저장 (모든 Vault 공통)</span>
+            </label>
+            <p
+              v-if="!concreteRoute"
+              class="text-meta text-fg-muted"
+            >
+              발신·수신 모드가 확정된 경로에서만 인라인 기본 저장을 지원합니다. 와일드카드 프리셋은 '프리셋 관리...'에서 등록하세요.
+            </p>
+          </div>
 
-          <div class="flex items-center gap-1.5">
+          <div class="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               class="rounded-control border border-border-subtle px-2.5 py-1 text-meta font-medium text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
@@ -572,25 +616,60 @@ const isLongLegacySummary = computed<boolean>(() => {
           v-if="pickerOpen"
           class="flex flex-col gap-1 rounded-control border border-border-strong bg-surface p-2"
         >
-          <div class="flex max-h-40 flex-col gap-1 overflow-y-auto">
-            <button
-              v-for="preset in pickerPresets"
-              :key="preset.id"
-              type="button"
-              class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
-              @click="selectPresetFromPicker(preset)"
+          <div class="flex max-h-48 flex-col gap-1.5 overflow-y-auto">
+            <div
+              v-if="matchedPresets.length > 0"
+              class="flex flex-col gap-1"
             >
-              <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
-                {{ formatPresetBadge(preset) }}
-              </span>
-              <span
-                v-if="preset.auto_apply"
-                class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+              <p class="px-2 py-0.5 text-meta font-semibold text-fg-muted">
+                현재 경로 매칭
+              </p>
+              <button
+                v-for="preset in matchedPresets"
+                :key="preset.id"
+                type="button"
+                class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
+                @click="selectPresetFromPicker(preset)"
               >
-                기본
-              </span>
-              <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
-            </button>
+                <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
+                  {{ formatPresetBadge(preset) }}
+                </span>
+                <span
+                  v-if="preset.auto_apply"
+                  class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+                >
+                  기본
+                </span>
+                <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
+              </button>
+            </div>
+            <div
+              v-if="otherPresets.length > 0"
+              class="flex flex-col gap-1"
+              :class="matchedPresets.length > 0 ? 'border-t border-border-subtle pt-1.5' : ''"
+            >
+              <p class="px-2 py-0.5 text-meta font-semibold text-fg-muted">
+                다른 경로 프리셋
+              </p>
+              <button
+                v-for="preset in otherPresets"
+                :key="preset.id"
+                type="button"
+                class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
+                @click="selectPresetFromPicker(preset)"
+              >
+                <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
+                  {{ formatPresetBadge(preset) }}
+                </span>
+                <span
+                  v-if="preset.auto_apply"
+                  class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+                >
+                  기본
+                </span>
+                <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
+              </button>
+            </div>
           </div>
           <div class="border-t border-border-subtle pt-1">
             <button
@@ -641,6 +720,16 @@ const isLongLegacySummary = computed<boolean>(() => {
               <span>프리셋</span>
               <ChevronDown class="h-3 w-3" />
             </button>
+            <button
+              v-else
+              type="button"
+              class="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 text-meta text-status-info transition-colors hover:bg-surface-hover"
+              :disabled="isPending"
+              @click="openPresetManager"
+            >
+              <Settings2 class="h-3 w-3" />
+              <span>프리셋 관리</span>
+            </button>
           </div>
         </div>
 
@@ -648,25 +737,60 @@ const isLongLegacySummary = computed<boolean>(() => {
           v-if="pickerOpen"
           class="flex flex-col gap-1 rounded-control border border-border-strong bg-surface p-2"
         >
-          <div class="flex max-h-40 flex-col gap-1 overflow-y-auto">
-            <button
-              v-for="preset in pickerPresets"
-              :key="preset.id"
-              type="button"
-              class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
-              @click="selectPresetFromPicker(preset)"
+          <div class="flex max-h-48 flex-col gap-1.5 overflow-y-auto">
+            <div
+              v-if="matchedPresets.length > 0"
+              class="flex flex-col gap-1"
             >
-              <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
-                {{ formatPresetBadge(preset) }}
-              </span>
-              <span
-                v-if="preset.auto_apply"
-                class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+              <p class="px-2 py-0.5 text-meta font-semibold text-fg-muted">
+                현재 경로 매칭
+              </p>
+              <button
+                v-for="preset in matchedPresets"
+                :key="preset.id"
+                type="button"
+                class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
+                @click="selectPresetFromPicker(preset)"
               >
-                기본
-              </span>
-              <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
-            </button>
+                <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
+                  {{ formatPresetBadge(preset) }}
+                </span>
+                <span
+                  v-if="preset.auto_apply"
+                  class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+                >
+                  기본
+                </span>
+                <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
+              </button>
+            </div>
+            <div
+              v-if="otherPresets.length > 0"
+              class="flex flex-col gap-1"
+              :class="matchedPresets.length > 0 ? 'border-t border-border-subtle pt-1.5' : ''"
+            >
+              <p class="px-2 py-0.5 text-meta font-semibold text-fg-muted">
+                다른 경로 프리셋
+              </p>
+              <button
+                v-for="preset in otherPresets"
+                :key="preset.id"
+                type="button"
+                class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
+                @click="selectPresetFromPicker(preset)"
+              >
+                <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
+                  {{ formatPresetBadge(preset) }}
+                </span>
+                <span
+                  v-if="preset.auto_apply"
+                  class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+                >
+                  기본
+                </span>
+                <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
+              </button>
+            </div>
           </div>
           <div class="border-t border-border-subtle pt-1">
             <button

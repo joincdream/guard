@@ -530,4 +530,135 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(deps.disconnectSpy).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
+
+  it('TC-FE-STR-AG14v2: saveApprovePreset immediately demotes same-scope auto_apply siblings locally without affecting other scopes', async () => {
+    const store = useThreadStore();
+    vi.mocked(deps.api.listApprovePresets).mockResolvedValueOnce({
+      presets: [
+        {
+          id: 'p-1',
+          from_mode: 'PLAN',
+          to_mode: 'DEV',
+          comment: '기존 기본',
+          auto_apply: true,
+          updated_at: '2026-12-16T01:00:00Z',
+        },
+        {
+          id: 'p-2',
+          from_mode: 'plan',
+          to_mode: 'dev',
+          comment: '후보 프리셋',
+          auto_apply: false,
+          updated_at: '2026-12-16T02:00:00Z',
+        },
+        {
+          id: 'p-other',
+          from_mode: 'dev',
+          to_mode: 'test',
+          comment: '타 경로 기본',
+          auto_apply: true,
+          updated_at: '2026-12-16T02:00:00Z',
+        },
+      ],
+    });
+    await store.fetchApprovePresets();
+    expect(store.approvePresets).toHaveLength(3);
+
+    // 1. Promote p-2 to auto_apply=true -> p-1 (even uppercase 'PLAN'->'DEV') must immediately become false; p-other stays true
+    vi.mocked(deps.api.saveApprovePreset).mockResolvedValueOnce({
+      id: 'p-2',
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: '후보 프리셋',
+      auto_apply: true,
+      updated_at: '2026-12-16T03:00:00Z',
+    });
+    await store.saveApprovePreset({
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: '후보 프리셋',
+      auto_apply: true,
+    });
+
+    const p1AfterPromote = store.approvePresets.find((p) => p.id === 'p-1');
+    const p2AfterPromote = store.approvePresets.find((p) => p.id === 'p-2');
+    const pOtherAfterPromote = store.approvePresets.find((p) => p.id === 'p-other');
+    expect(p1AfterPromote?.auto_apply).toBe(false);
+    expect(p2AfterPromote?.auto_apply).toBe(true);
+    expect(pOtherAfterPromote?.auto_apply).toBe(true);
+
+    // 2. Insert a brand-new preset p-new in same scope with auto_apply=true -> demotes p-2, keeps p-other
+    vi.mocked(deps.api.saveApprovePreset).mockResolvedValueOnce({
+      id: 'p-new',
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: '신규 기본',
+      auto_apply: true,
+      updated_at: '2026-12-16T04:00:00Z',
+    });
+    await store.saveApprovePreset({
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: '신규 기본',
+      auto_apply: true,
+    });
+    expect(store.approvePresets.filter((p) => p.from_mode.toLowerCase() === 'plan' && p.to_mode.toLowerCase() === 'dev' && p.auto_apply)).toHaveLength(1);
+    expect(store.approvePresets.find((p) => p.id === 'p-new')?.auto_apply).toBe(true);
+    expect(store.approvePresets.find((p) => p.id === 'p-2')?.auto_apply).toBe(false);
+    expect(store.approvePresets.find((p) => p.id === 'p-other')?.auto_apply).toBe(true);
+
+    // 3. Demote p-new (auto_apply=false) -> no other same-scope preset becomes true
+    vi.mocked(deps.api.saveApprovePreset).mockResolvedValueOnce({
+      id: 'p-new',
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: '신규 기본',
+      auto_apply: false,
+      updated_at: '2026-12-16T05:00:00Z',
+    });
+    await store.saveApprovePreset({
+      from_mode: 'plan',
+      to_mode: 'dev',
+      comment: '신규 기본',
+      auto_apply: false,
+    });
+    expect(store.approvePresets.filter((p) => p.from_mode.toLowerCase() === 'plan' && p.to_mode.toLowerCase() === 'dev' && p.auto_apply)).toHaveLength(0);
+    expect(store.approvePresets.find((p) => p.id === 'p-other')?.auto_apply).toBe(true);
+
+    // 4. Wildcard/empty mode normalization: existing {from_mode:'', to_mode:''} must be demoted when saving {'*','*'}
+    vi.mocked(deps.api.listApprovePresets).mockResolvedValueOnce({
+      presets: [
+        {
+          id: 'p-empty-global',
+          from_mode: '',
+          to_mode: '',
+          comment: '구 전역 기본',
+          auto_apply: true,
+          updated_at: '2026-12-16T01:00:00Z',
+        },
+      ],
+    });
+    await store.fetchApprovePresets();
+    vi.mocked(deps.api.saveApprovePreset).mockResolvedValueOnce({
+      id: 'p-star-global',
+      from_mode: '*',
+      to_mode: '*',
+      comment: '신 전역 기본',
+      auto_apply: true,
+      updated_at: '2026-12-16T06:00:00Z',
+    });
+    await store.saveApprovePreset({ from_mode: '*', to_mode: '*', comment: '신 전역 기본', auto_apply: true });
+    expect(store.approvePresets.find((p) => p.id === 'p-empty-global')?.auto_apply).toBe(false);
+    expect(store.approvePresets.find((p) => p.id === 'p-star-global')?.auto_apply).toBe(true);
+
+    // 5. API rejection must not corrupt existing approvePresets
+    const snapshotBeforeErr = store.approvePresets.map((p) => ({ ...p }));
+    vi.mocked(deps.api.saveApprovePreset).mockRejectedValueOnce(
+      makeApiError(500, 'INTERNAL_ERROR', 'save failed'),
+    );
+    await expect(
+      store.saveApprovePreset({ from_mode: 'plan', to_mode: 'dev', comment: 'fail', auto_apply: true }),
+    ).rejects.toThrow();
+    expect(store.approvePresets).toEqual(snapshotBeforeErr);
+  });
 });
