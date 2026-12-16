@@ -65,7 +65,7 @@ function findSidebarSessionButton(wrapper: ReturnType<typeof mount>, sessionId: 
   return wrapper
     .find('aside')
     .findAll('button')
-    .find((btn) => btn.text().includes(sessionId));
+    .find((btn) => (btn.attributes('title') ?? '').includes(sessionId));
 }
 
 function findSidebarAllSessionsButton(wrapper: ReturnType<typeof mount>) {

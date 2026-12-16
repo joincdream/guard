@@ -6,6 +6,7 @@ import type {
   ThreadListPaneEmits,
   ThreadListPaneProps,
 } from '../../contract/components';
+import type { ThreadSummary } from '../../contract/schema';
 import {
   formatNodeLabel,
   formatNodeTooltip,
@@ -18,6 +19,16 @@ const props = defineProps<ThreadListPaneProps>();
 const emit = defineEmits<ThreadListPaneEmits>();
 
 const resolvedModes = computed(() => props.labelModes ?? DEFAULT_LABEL_MODES);
+
+function routingTargetClass(thread: ThreadSummary): string {
+  if (thread.has_pending_approval) {
+    return 'text-status-wait';
+  }
+  if (thread.thread_status === 'closed') {
+    return 'text-fg-secondary';
+  }
+  return 'text-status-info';
+}
 </script>
 
 <template>
@@ -89,7 +100,7 @@ const resolvedModes = computed(() => props.labelModes ?? DEFAULT_LABEL_MODES);
         "
         @click="emit('selectThread', thread.root_id)"
       >
-        <div class="shrink-0">
+        <div class="w-20 shrink-0">
           <StatusBadge
             v-if="thread.has_pending_approval"
             label="승인 대기"
@@ -107,26 +118,33 @@ const resolvedModes = computed(() => props.labelModes ?? DEFAULT_LABEL_MODES);
           />
         </div>
 
-        <p class="min-w-0 flex-1 truncate text-body font-medium text-fg-primary">
-          {{ thread.subject }}
-        </p>
-
-        <span class="hidden shrink-0 items-center gap-1 font-mono text-code text-fg-secondary sm:flex">
-          <span :title="formatNodeTooltip(thread.latest_from)">
+        <span class="inline-flex w-36 shrink-0 items-center justify-center gap-1.5 rounded-badge border border-border-subtle bg-canvas px-2.5 py-0.5 font-mono text-code font-semibold sm:w-40">
+          <span
+            class="truncate text-fg-secondary"
+            :title="formatNodeTooltip(thread.latest_from)"
+          >
             {{ formatNodeLabel(thread.latest_from) }}
           </span>
           <ArrowRight class="h-3 w-3 shrink-0 text-fg-muted" />
-          <span :title="formatNodeTooltip(thread.latest_to)">
+          <span
+            class="truncate"
+            :class="routingTargetClass(thread)"
+            :title="formatNodeTooltip(thread.latest_to)"
+          >
             {{ formatNodeLabel(thread.latest_to) }}
           </span>
         </span>
+
+        <p class="min-w-0 flex-1 truncate text-body font-medium text-fg-primary">
+          {{ thread.subject }}
+        </p>
 
         <span class="flex shrink-0 items-center gap-1 font-mono text-code text-fg-muted">
           <MessageSquare class="h-3 w-3" />
           <span>{{ thread.message_count }}</span>
         </span>
 
-        <span class="shrink-0 font-mono text-code text-fg-muted">
+        <span class="hidden shrink-0 font-mono text-code text-fg-muted md:inline">
           {{ thread.root_id }}
         </span>
       </button>

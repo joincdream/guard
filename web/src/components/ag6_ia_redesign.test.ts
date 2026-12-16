@@ -303,7 +303,11 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
     expect(api.getThread).toHaveBeenCalledWith('root-ag6');
 
     // 4. Jump back to SessionDetailPane and click DENY [dev-deny-tests] -> jumps to PolicyCatalogPane
-    await wrapper.find('aside').findAll('button').find((b) => b.text().includes('dev-01'))?.trigger('click');
+    await wrapper
+      .find('aside')
+      .findAll('button')
+      .find((b) => (b.attributes('title') ?? '').includes('dev-01'))
+      ?.trigger('click');
     await flushPromises();
     const denyRuleBtn2 = wrapper.find('main').findAll('button').find((b) => b.text().includes('dev-deny-tests'));
     await denyRuleBtn2?.trigger('click');

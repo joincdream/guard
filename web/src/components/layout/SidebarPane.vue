@@ -13,7 +13,11 @@ import type {
   SidebarPaneProps,
 } from '../../contract/components';
 import type { SessionView } from '../../contract/schema';
-import { isSessionWorking } from '../../utils/format';
+import {
+  buildSidebarSessionLabels,
+  formatSessionTooltip,
+  isSessionWorking,
+} from '../../utils/format';
 
 const props = defineProps<SidebarPaneProps>();
 
@@ -28,6 +32,8 @@ const boxes: SidebarBoxItem[] = [
 const isHandoffView = computed(
   () => props.activeView === 'thread_list' || props.activeView === 'thread_detail',
 );
+
+const sessionLabels = computed(() => buildSidebarSessionLabels(props.sessions));
 
 function sessionDotClass(sess: SessionView): string {
   if (isSessionWorking(sess)) {
@@ -129,6 +135,7 @@ function sessionDotClass(sess: SessionView): string {
               ? 'bg-surface-active text-fg-primary font-medium'
               : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
           "
+          :title="formatSessionTooltip(sess)"
           @click="emit('selectSession', sess.id)"
         >
           <span class="flex min-w-0 items-center gap-2">
@@ -137,7 +144,7 @@ function sessionDotClass(sess: SessionView): string {
               :class="sessionDotClass(sess)"
             />
             <span class="truncate font-mono text-code">
-              {{ sess.mode.toUpperCase() }} · {{ sess.id.slice(0, 8) }}
+              {{ sessionLabels.get(sess.id) ?? (sess.mode.trim().toUpperCase() || 'UNKNOWN') }}
             </span>
           </span>
           <span class="flex shrink-0 items-center gap-1.5 font-mono text-code">

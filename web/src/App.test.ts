@@ -203,7 +203,7 @@ function findModeChip(wrapper: ReturnType<typeof mount>, label: string) {
 function findSidebarSession(wrapper: ReturnType<typeof mount>, sessionId: string) {
   const aside = wrapper.find('aside');
   if (!aside.exists()) return undefined;
-  return aside.findAll('button').find((btn) => btn.text().includes(sessionId));
+  return aside.findAll('button').find((btn) => (btn.attributes('title') ?? '').includes(sessionId));
 }
 
 function findListViewHeader(wrapper: ReturnType<typeof mount>, expectedTitle: string) {
@@ -241,7 +241,11 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(text).toContain('guard-demo');
     expect(wrapper.html()).toContain('/workspace/guard-demo');
     expect(text).toContain('Frontend Stage 4 Review');
-    expect(text).toContain('dev-01');
+    // AG-12: Sidebar shows mode label ('DEV') without hex ID; original session ID is in title tooltip
+    const devSidebarBtn = findSidebarSession(wrapper, 'dev-01');
+    expect(devSidebarBtn).toBeDefined();
+    expect(devSidebarBtn?.text()).toContain('DEV');
+    expect(devSidebarBtn?.text()).not.toContain('dev-01');
 
     // Click pending approval filter in sidebar
     const pendingFilterBtn = findButtonByText(wrapper, /승인 대기|Pending/i);
