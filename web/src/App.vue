@@ -289,16 +289,23 @@ async function handleSubmitApprove(
   if (submittingApprove.value) {
     return;
   }
+  const logger = getOptionalLogger();
   modalError.value = null;
   submittingApprove.value = true;
   try {
     if (savePreset) {
       try {
         await threadStore.saveApprovePreset(savePreset);
+        void threadStore.fetchApprovePresets();
       } catch (err: unknown) {
-        modalError.value = threadStore.error ?? '프리셋 저장에 실패했습니다.';
-        logActionError(err, '프리셋 저장에 실패했습니다');
-        return;
+        const mapped = mapErrorToLog(err, '프리셋 저장에 실패했습니다');
+        logger?.warn('action', '프리셋 저장에 실패했습니다 (승인은 계속 진행)', {
+          detail: mapped.detail,
+          code: mapped.code,
+          requestId: mapped.requestId,
+          meta: mapped.meta,
+          toast: true,
+        });
       }
     }
     const ok = await handleApprove(id, comment);
@@ -406,13 +413,28 @@ async function handleSubmitReject(id: string, reason: string): Promise<void> {
   const logger = getOptionalLogger();
   modalError.value = null;
   try {
-    await threadStore.rejectMessage(id, { reason });
+    const res = await threadStore.rejectMessage(id, { reason });
     rejectOpen.value = false;
-    logger?.info('action', '메시지를 반려했습니다', {
-      detail: reason,
-      meta: { message_id: id },
-      toast: true,
-    });
+    if (res.pushed) {
+      logger?.success('action', '반려 및 발신 세션 Push 전달 완료', {
+        detail: res.session_id
+          ? `발신 세션(${res.session_id})으로 반려 사유가 즉시 전달되었습니다.`
+          : '발신 세션으로 반려 사유가 즉시 전달되었습니다.',
+        meta: { message_id: id, session_id: res.session_id, pushed: true },
+        toast: true,
+      });
+    } else {
+      logger?.info('action', '반려 완료 (발신 세션 Push 미전달)', {
+        detail: `발신 세션에 즉시 Push되지 않았습니다 (${res.push_reason ?? 'unknown'}).`,
+        meta: {
+          message_id: id,
+          session_id: res.session_id,
+          pushed: false,
+          push_reason: res.push_reason,
+        },
+        toast: true,
+      });
+    }
   } catch (err: unknown) {
     modalError.value = threadStore.error ?? '반려 처리에 실패했습니다.';
     logActionError(err, '반려 처리에 실패했습니다');
@@ -597,13 +619,15 @@ onBeforeUnmount(() => {
         :loading="threadStore.loading"
         :action-pending-id="threadStore.actionPendingId"
         :error="threadStore.error"
+        :sessions="sessionStore.sessions"
+        :presets="threadStore.approvePresets"
         :back-label="currentListTitle"
         :prev-root-id="prevRootId"
         :next-root-id="nextRootId"
         @back="handleBackFromThread"
         @navigate="handleSelectThread"
-        @approve="handleApprove"
-        @approve-with-comment="openApproveModal"
+        @approve="handleSubmitApprove"
+        @manage-presets="openApproveModal"
         @reject="openRejectModal"
         @close-thread="handleCloseThread"
         @reopen-thread="handleReopenThread"

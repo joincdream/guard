@@ -286,9 +286,9 @@ func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (A
 	}, nil
 }
 
-func (c *coordinator) Reject(ctx context.Context, id, reason, actor string) (HandoffItem, error) {
+func (c *coordinator) Reject(ctx context.Context, id, reason, actor string) (RejectResult, error) {
 	if !ValidSafeID(id) {
-		return HandoffItem{}, fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
+		return RejectResult{}, fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
 	}
 	now := c.now().UTC()
 	if strings.TrimSpace(actor) == "" {
@@ -306,7 +306,7 @@ func (c *coordinator) Reject(ctx context.Context, id, reason, actor string) (Han
 		return nil
 	})
 	if err != nil {
-		return HandoffItem{}, err
+		return RejectResult{}, err
 	}
 
 	if _, err := c.board.Append(BoardEntry{
@@ -315,9 +315,54 @@ func (c *coordinator) Reject(ctx context.Context, id, reason, actor string) (Han
 		Note:       cleanReason,
 		Timestamp:  now,
 	}); err != nil {
-		return HandoffItem{}, err
+		return RejectResult{}, err
 	}
-	return *updated, nil
+
+	// Best-effort wakeup push to sender session PTY control socket (non-blocking fallback on failure).
+	senderSess, senderSessionID := c.resolveSenderSession(updated.From)
+	pushed := pushRejectPrompt(ctx, c.sessMgr, senderSess, *updated)
+	if pushed && c.sessMgr != nil && senderSess != nil {
+		_, _ = c.sessMgr.SetActivity(senderSess.ID, session.ActivityWorking, "wakeup")
+	}
+
+	return RejectResult{
+		Item:      *updated,
+		SessionID: senderSessionID,
+		Pushed:    pushed,
+	}, nil
+}
+
+func (c *coordinator) resolveSenderSession(from HandoffNode) (*session.Session, string) {
+	if c.sessMgr == nil {
+		return nil, ""
+	}
+	var senderSess *session.Session
+	crossWorkspaceSender := false
+	wsRoot := strings.TrimSpace(c.workspaceRoot)
+
+	if sid := strings.TrimSpace(from.SessionID); sid != "" {
+		if sess, err := c.sessMgr.Get(sid); err == nil && sess != nil {
+			if wsRoot != "" && !session.SameWorkspace(sess.Workspace, wsRoot) {
+				crossWorkspaceSender = true
+			} else if sess.PID > 0 && session.IsProcessAlive(sess.PID) {
+				senderSess = sess
+			}
+		}
+	}
+
+	if senderSess == nil && !crossWorkspaceSender {
+		fromMode := strings.ToLower(strings.TrimSpace(from.Mode))
+		if fromMode != "" && fromMode != ModeAll && fromMode != "user" {
+			if sess, err := c.sessMgr.FindActiveByMode(fromMode, c.workspaceRoot); err == nil && sess != nil {
+				senderSess = sess
+			}
+		}
+	}
+
+	if senderSess == nil {
+		return nil, ""
+	}
+	return senderSess, senderSess.ID
 }
 
 func (c *coordinator) Inbox(ctx context.Context, mode, sessionID string) ([]HandoffItem, error) {

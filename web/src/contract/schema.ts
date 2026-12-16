@@ -243,6 +243,7 @@ export interface ApprovePreset {
   from_mode: string;
   to_mode: string;
   comment: string;
+  auto_apply: boolean;
   updated_at: string;
 }
 
@@ -254,10 +255,18 @@ export interface SaveApprovePresetRequest {
   from_mode?: string;
   to_mode?: string;
   comment: string;
+  auto_apply?: boolean;
 }
 
 export interface RejectMessageRequest {
   reason: string;
+}
+
+export interface RejectMessageResponse {
+  message: Message;
+  session_id?: string;
+  pushed: boolean;
+  push_reason?: string;
 }
 
 export interface CancelMessageRequest {

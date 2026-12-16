@@ -130,7 +130,11 @@ function createMockDeps(): MockDeps {
     getThread: vi.fn().mockResolvedValue(makeThreadDetail()),
     sendMessage: vi.fn().mockResolvedValue(makeMessage({ id: 'msg-new', root_id: 'msg-new' })),
     approveMessage: vi.fn().mockResolvedValue({ message: makeMessage({ status: 'sent' }), scope_locked: true, buffered: false }),
-    rejectMessage: vi.fn().mockResolvedValue(makeMessage({ status: 'rejected', reject_reason: 'bad' })),
+    rejectMessage: vi.fn().mockResolvedValue({
+      message: makeMessage({ status: 'rejected', reject_reason: 'bad' }),
+      session_id: 'plan-1',
+      pushed: true,
+    }),
     listApprovePresets: vi.fn().mockResolvedValue({ presets: [] }),
     saveApprovePreset: vi.fn().mockResolvedValue({
       id: 'preset-1',
@@ -314,8 +318,15 @@ describe('Pinia Stores (Blackbox)', () => {
     expect(deps.api.approveMessage).toHaveBeenCalledWith('msg-1', undefined);
     expect(store.actionPendingId).toBeNull();
 
-    await store.rejectMessage('msg-1', { reason: 'bad' });
+    vi.mocked(deps.api.getThread).mockClear();
+    const rejRes = await store.rejectMessage('msg-1', { reason: 'bad' });
     expect(deps.api.rejectMessage).toHaveBeenCalledWith('msg-1', { reason: 'bad' });
+    expect(rejRes).toMatchObject({
+      message: { id: 'msg-1', root_id: 'root-1', status: 'rejected', reject_reason: 'bad' },
+      session_id: 'plan-1',
+      pushed: true,
+    });
+    expect(deps.api.getThread).toHaveBeenCalledWith('root-1');
     expect(store.actionPendingId).toBeNull();
 
     await store.closeThread('root-1');

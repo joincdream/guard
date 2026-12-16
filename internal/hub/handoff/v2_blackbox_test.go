@@ -923,8 +923,8 @@ func TestV2Coord14_RejectSuccessAndInvalidTransitions(t *testing.T) {
 		Type: handoff.TypeTask, To: handoff.HandoffNode{Mode: "dev"}, Summary: "r1",
 	})
 	rej1, err := env.coord.Reject(ctx, t1.ID, "스펙 변경", "user")
-	if err != nil || rej1.Status != handoff.StatusRejected || rej1.RejectReason != "스펙 변경" {
-		t.Errorf("Reject pending_approval failed: err=%v item=%+v", err, rej1)
+	if err != nil || rej1.Item.Status != handoff.StatusRejected || rej1.Item.RejectReason != "스펙 변경" {
+		t.Errorf("Reject pending_approval failed: err=%v res=%+v", err, rej1)
 	}
 
 	// sent -> rejected 금지

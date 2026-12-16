@@ -318,7 +318,7 @@ func TestHandoffRepo_RejectAndThreadLifecycle(t *testing.T) {
 		t.Fatalf("Send msgRej failed: %v", err)
 	}
 	rej, err := repo.Reject(ctx, msgRej.ID, "out of scope", "human")
-	if err != nil || rej.Status != string(handoff.StatusRejected) {
+	if err != nil || rej.Message.Status != string(handoff.StatusRejected) {
 		t.Fatalf("Reject failed: rej=%+v err=%v", rej, err)
 	}
 

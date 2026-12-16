@@ -8,6 +8,7 @@ import type {
   Message,
   OverviewResponse,
   RejectMessageRequest,
+  RejectMessageResponse,
   SaveApprovePresetRequest,
   SendMessageRequest,
   ThreadBoxFilter,
@@ -146,9 +147,9 @@ export const useThreadStore = defineStore('thread', () => {
     return runAction(id, () => api.approveMessage(id, req), (res) => res.message.root_id);
   }
 
-  function rejectMessage(id: string, req: RejectMessageRequest): Promise<Message> {
+  function rejectMessage(id: string, req: RejectMessageRequest): Promise<RejectMessageResponse> {
     const { api } = getStoreDependencies();
-    return runAction(id, () => api.rejectMessage(id, req), (msg) => msg.root_id);
+    return runAction(id, () => api.rejectMessage(id, req), (res) => res.message.root_id);
   }
 
   async function fetchApprovePresets(): Promise<void> {

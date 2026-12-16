@@ -120,8 +120,8 @@ func TestV3Hub01_ThreeStateAndThreadAttribution(t *testing.T) {
 
 	// HUB-ST-01/02: rejected 종결 상태 재전이 거부
 	rej, err := env.coord.Reject(ctx, otherRoot.ID, "반려 사유", "human")
-	if err != nil || rej.Status != handoff.StatusRejected {
-		t.Fatalf("Reject otherRoot failed: err=%v item=%+v", err, rej)
+	if err != nil || rej.Item.Status != handoff.StatusRejected {
+		t.Fatalf("Reject otherRoot failed: err=%v res=%+v", err, rej)
 	}
 	if _, err := env.coord.Approve(ctx, otherRoot.ID, "", "human"); !errors.Is(err, handoff.ErrInvalidTransition) {
 		t.Errorf("approve rejected: want ErrInvalidTransition, got %v", err)

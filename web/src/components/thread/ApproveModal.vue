@@ -3,6 +3,13 @@ import { computed, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import type { ApproveModalEmits, ApproveModalProps } from '../../contract/components';
 import type { ApprovePreset, SaveApprovePresetRequest } from '../../contract/schema';
+import {
+  formatPresetBadge,
+  formatRouteLabel,
+  presetMatchRank,
+  resolveMessageModes,
+  sortPresetsForRoute,
+} from '../../utils/presetMatcher';
 import ActionButton from '../ui/ActionButton.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 
@@ -15,74 +22,31 @@ const emit = defineEmits<ApproveModalEmits>();
 
 const comment = ref('');
 const saveAsPreset = ref(false);
+const autoApplyPreset = ref(true);
 const scopeChoice = ref<PresetScopeChoice>('route');
 const showAllPresets = ref(false);
 const validationError = ref<string | null>(null);
 
-const resolvedFromMode = computed<string>(() => {
-  const raw = props.targetMessage?.from.mode?.trim().toLowerCase() ?? '';
-  return raw !== '' ? raw : '*';
-});
+const resolvedModes = computed(() => resolveMessageModes(props.targetMessage, props.sessions));
+const resolvedFromMode = computed<string>(() => resolvedModes.value.fromMode);
+const resolvedToMode = computed<string>(() => resolvedModes.value.toMode);
 
-const resolvedToMode = computed<string>(() => {
-  const direct = props.targetMessage?.to.mode?.trim().toLowerCase() ?? '';
-  if (direct !== '') {
-    return direct;
-  }
-  const sid = props.targetMessage?.to.session_id?.trim() ?? '';
-  if (sid !== '') {
-    const matched = props.sessions.find((s) => s.id === sid);
-    const mode = matched?.mode?.trim().toLowerCase() ?? '';
-    if (mode !== '') {
-      return mode;
-    }
-  }
-  return '*';
-});
+const routeDisplayLabel = computed<string>(() =>
+  formatRouteLabel(resolvedFromMode.value, resolvedToMode.value),
+);
 
-const routeDisplayLabel = computed<string>(() => {
-  const from = resolvedFromMode.value === '*' ? '*' : resolvedFromMode.value.toUpperCase();
-  const to = resolvedToMode.value === '*' ? '*' : resolvedToMode.value.toUpperCase();
-  return `${from} → ${to}`;
-});
-
-const toOnlyDisplayLabel = computed<string>(() => {
-  const to = resolvedToMode.value === '*' ? '*' : resolvedToMode.value.toUpperCase();
-  return `* → ${to}`;
-});
+const toOnlyDisplayLabel = computed<string>(() => formatRouteLabel('*', resolvedToMode.value));
 
 const commentCharCount = computed<number>(() => Array.from(comment.value.trim()).length);
 
-function presetMatchRank(preset: ApprovePreset): number {
-  const pFrom = preset.from_mode.trim().toLowerCase() || '*';
-  const pTo = preset.to_mode.trim().toLowerCase() || '*';
-  const from = resolvedFromMode.value;
-  const to = resolvedToMode.value;
-
-  if (from !== '*' && to !== '*' && pFrom === from && pTo === to) {
-    return 0;
-  }
-  if (to !== '*' && pFrom === '*' && pTo === to) {
-    return 1;
-  }
-  if (pFrom === '*' && pTo === '*') {
-    return 2;
-  }
-  return 3;
-}
-
-const sortedPresets = computed<ApprovePreset[]>(() => {
-  return [...props.presets].sort((a, b) => {
-    const rankDiff = presetMatchRank(a) - presetMatchRank(b);
-    if (rankDiff !== 0) {
-      return rankDiff;
-    }
-    return b.updated_at.localeCompare(a.updated_at);
-  });
-});
+const sortedPresets = computed<ApprovePreset[]>(() =>
+  sortPresetsForRoute(props.presets, resolvedFromMode.value, resolvedToMode.value),
+);
 
 const matchedPresets = computed<ApprovePreset[]>(() =>
-  sortedPresets.value.filter((p) => presetMatchRank(p) < 3),
+  sortedPresets.value.filter(
+    (p) => presetMatchRank(p, resolvedFromMode.value, resolvedToMode.value) < 3,
+  ),
 );
 
 const otherPresetsCount = computed<number>(
@@ -92,15 +56,6 @@ const otherPresetsCount = computed<number>(
 const visiblePresets = computed<ApprovePreset[]>(() =>
   showAllPresets.value ? sortedPresets.value : matchedPresets.value,
 );
-
-function formatPresetBadge(preset: ApprovePreset): string {
-  const from = preset.from_mode.trim().toLowerCase() || '*';
-  const to = preset.to_mode.trim().toLowerCase() || '*';
-  if (from === '*' && to === '*') {
-    return 'ALL';
-  }
-  return `${from === '*' ? '*' : from.toUpperCase()} → ${to === '*' ? '*' : to.toUpperCase()}`;
-}
 
 function applyPreset(preset: ApprovePreset): void {
   const existing = comment.value.trim();
@@ -118,6 +73,7 @@ function buildSavePresetRequest(trimmedComment: string): SaveApprovePresetReques
       from_mode: resolvedFromMode.value,
       to_mode: resolvedToMode.value,
       comment: trimmedComment,
+      auto_apply: autoApplyPreset.value,
     };
   }
   if (scopeChoice.value === 'to_only') {
@@ -125,12 +81,14 @@ function buildSavePresetRequest(trimmedComment: string): SaveApprovePresetReques
       from_mode: '*',
       to_mode: resolvedToMode.value,
       comment: trimmedComment,
+      auto_apply: autoApplyPreset.value,
     };
   }
   return {
     from_mode: '*',
     to_mode: '*',
     comment: trimmedComment,
+    auto_apply: autoApplyPreset.value,
   };
 }
 
@@ -140,6 +98,7 @@ watch(
     if (isOpen) {
       comment.value = '';
       saveAsPreset.value = false;
+      autoApplyPreset.value = true;
       scopeChoice.value = 'route';
       showAllPresets.value = false;
       validationError.value = null;
@@ -226,6 +185,12 @@ function handleSubmit(): void {
               <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
                 {{ formatPresetBadge(preset) }}
               </span>
+              <span
+                v-if="preset.auto_apply"
+                class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+              >
+                기본
+              </span>
               <span class="truncate">{{ preset.comment }}</span>
             </button>
             <button
@@ -265,32 +230,46 @@ function handleSubmit(): void {
         />
       </label>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-subtle bg-canvas px-3 py-2">
-        <label class="flex cursor-pointer items-center gap-2 text-meta text-fg-secondary">
+      <div class="flex flex-col gap-2 rounded-control border border-border-subtle bg-canvas px-3 py-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label class="flex cursor-pointer items-center gap-2 text-meta text-fg-secondary">
+            <input
+              v-model="saveAsPreset"
+              type="checkbox"
+              class="rounded-control border border-border-strong"
+            >
+            <span>이 코멘트를 프리셋으로 저장</span>
+          </label>
+
+          <select
+            v-if="saveAsPreset"
+            v-model="scopeChoice"
+            aria-label="프리셋 저장 스코프"
+            class="rounded-control border border-border-strong bg-surface px-2 py-1 font-mono text-code text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
+          >
+            <option value="route">
+              현재 경로 ({{ routeDisplayLabel }})
+            </option>
+            <option value="to_only">
+              수신 대상 ({{ toOnlyDisplayLabel }})
+            </option>
+            <option value="all">
+              공통 (* → *)
+            </option>
+          </select>
+        </div>
+
+        <label
+          v-if="saveAsPreset"
+          class="flex cursor-pointer items-center gap-2 text-meta text-fg-muted"
+        >
           <input
-            v-model="saveAsPreset"
+            v-model="autoApplyPreset"
             type="checkbox"
             class="rounded-control border border-border-strong"
           >
-          <span>이 코멘트를 프리셋으로 저장</span>
+          <span>이 경로의 기본 지시어로 자동 프리필</span>
         </label>
-
-        <select
-          v-if="saveAsPreset"
-          v-model="scopeChoice"
-          aria-label="프리셋 저장 스코프"
-          class="rounded-control border border-border-strong bg-surface px-2 py-1 font-mono text-code text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
-        >
-          <option value="route">
-            현재 경로 ({{ routeDisplayLabel }})
-          </option>
-          <option value="to_only">
-            수신 대상 ({{ toOnlyDisplayLabel }})
-          </option>
-          <option value="all">
-            공통 (* → *)
-          </option>
-        </select>
       </div>
     </div>
 

@@ -15,6 +15,7 @@ import type {
   OverviewResponse,
   RegisterVaultRequest,
   RejectMessageRequest,
+  RejectMessageResponse,
   ResetViolationsResponse,
   SaveApprovePresetRequest,
   SendMessageRequest,
@@ -47,7 +48,7 @@ export interface ApiClient {
   getThread(rootId: string): Promise<ThreadDetailResponse>;
   sendMessage(req: SendMessageRequest): Promise<Message>;
   approveMessage(id: string, req?: ApproveMessageRequest): Promise<ApproveMessageResponse>;
-  rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
+  rejectMessage(id: string, req: RejectMessageRequest): Promise<RejectMessageResponse>;
   listApprovePresets(): Promise<ApprovePresetListResponse>;
   saveApprovePreset(req: SaveApprovePresetRequest): Promise<ApprovePreset>;
   deleteApprovePreset(id: string): Promise<DeleteResponse>;

@@ -254,10 +254,10 @@ func (c *lazyCoordinator) Approve(ctx context.Context, id, comment, actor string
 	return coord.Approve(ctx, id, comment, actor)
 }
 
-func (c *lazyCoordinator) Reject(ctx context.Context, id, reason, actor string) (handoff.HandoffItem, error) {
+func (c *lazyCoordinator) Reject(ctx context.Context, id, reason, actor string) (handoff.RejectResult, error) {
 	coord, err := c.getForWrite()
 	if err != nil {
-		return handoff.HandoffItem{}, err
+		return handoff.RejectResult{}, err
 	}
 	return coord.Reject(ctx, id, reason, actor)
 }

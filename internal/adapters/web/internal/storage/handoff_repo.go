@@ -106,15 +106,30 @@ func derivePushReason(res handoff.ApproveResult) string {
 	return "socket_unavailable_or_failed"
 }
 
-func (r *handoffRepo) Reject(ctx context.Context, id, reason, actor string) (schema.Message, error) {
+func (r *handoffRepo) Reject(ctx context.Context, id, reason, actor string) (schema.RejectMessageResponse, error) {
 	if r.coord == nil {
-		return schema.Message{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+		return schema.RejectMessageResponse{}, fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
 	}
-	item, err := r.coord.Reject(ctx, id, reason, actor)
+	res, err := r.coord.Reject(ctx, id, reason, actor)
 	if err != nil {
-		return schema.Message{}, mapHandoffErr(err)
+		return schema.RejectMessageResponse{}, mapHandoffErr(err)
 	}
-	return toSchemaMessage(item), nil
+	return schema.RejectMessageResponse{
+		Message:    toSchemaMessage(res.Item),
+		SessionID:  res.SessionID,
+		Pushed:     res.Pushed,
+		PushReason: deriveRejectPushReason(res),
+	}, nil
+}
+
+func deriveRejectPushReason(res handoff.RejectResult) string {
+	if res.Pushed {
+		return ""
+	}
+	if strings.TrimSpace(res.SessionID) == "" {
+		return "no_active_session"
+	}
+	return "socket_unavailable_or_failed"
 }
 
 func (r *handoffRepo) ListThreadStates(ctx context.Context) (map[string]schema.ThreadStateResponse, error) {
@@ -305,26 +320,26 @@ func toSchemaHistory(history []handoff.StatusTransition) []schema.StatusTransiti
 
 func toSchemaMessage(item handoff.HandoffItem) schema.Message {
 	return schema.Message{
-		ID:           item.ID,
-		RootID:       item.RootID,
-		ParentID:     item.ParentID,
-		WaitingForID: item.WaitingForID,
-		BoardPath:    item.BoardPath,
-		Type:         string(item.Type),
-		From:         toSchemaNode(item.From),
-		To:           toSchemaNode(item.To),
-		Summary:      item.Summary,
-		Details:      toSchemaDetails(item.Details),
-		References:   cloneStrings(item.References),
-		Targets:      cloneStrings(item.Targets),
-		Payload:      item.Payload,
+		ID:             item.ID,
+		RootID:         item.RootID,
+		ParentID:       item.ParentID,
+		WaitingForID:   item.WaitingForID,
+		BoardPath:      item.BoardPath,
+		Type:           string(item.Type),
+		From:           toSchemaNode(item.From),
+		To:             toSchemaNode(item.To),
+		Summary:        item.Summary,
+		Details:        toSchemaDetails(item.Details),
+		References:     cloneStrings(item.References),
+		Targets:        cloneStrings(item.Targets),
+		Payload:        item.Payload,
 		Status:         string(item.Status),
 		Resolution:     toSchemaResolution(item.Resolution),
 		ApproveComment: item.ApproveComment,
 		RejectReason:   item.RejectReason,
-		History:      toSchemaHistory(item.History),
-		CreatedAt:    item.CreatedAt,
-		UpdatedAt:    item.UpdatedAt,
+		History:        toSchemaHistory(item.History),
+		CreatedAt:      item.CreatedAt,
+		UpdatedAt:      item.UpdatedAt,
 	}
 }
 

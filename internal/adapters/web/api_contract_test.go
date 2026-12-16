@@ -268,11 +268,11 @@ func verifyRejectFlow(t *testing.T, env *apiTestEnv) {
 	msg2 := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
 		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "reject target",
 	}, "", http.StatusCreated)
-	rejMsg := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg2.ID+"/reject", schema.RejectMessageRequest{
+	rejResp := doExpectJSON[schema.RejectMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg2.ID+"/reject", schema.RejectMessageRequest{
 		Reason: "scope too broad",
 	}, "", http.StatusOK)
-	if rejMsg.Status != string(handoff.StatusRejected) {
-		t.Errorf("expected rejected, got %q", rejMsg.Status)
+	if rejResp.Message.Status != string(handoff.StatusRejected) || rejResp.Message.RejectReason != "scope too broad" {
+		t.Errorf("expected rejected with reason, got %+v", rejResp)
 	}
 }
 
@@ -710,6 +710,71 @@ func TestAPI_AG3_ApprovePushAndSSESystemLog(t *testing.T) {
 	if logData.Level != schema.SystemLogInfo || logData.Category != schema.SystemLogCategoryHandoff || logData.Timestamp.IsZero() {
 		t.Errorf("TC-BE-API-03 unexpected system_log payload: %+v", logData)
 	}
+}
+
+func assertRejectPushAndLog(
+	sseCtx context.Context,
+	t *testing.T,
+	env *apiTestEnv,
+	frames <-chan apiSSEFrame,
+	from schema.NodeRef,
+	reason, wantSessionID, wantPushReason string,
+) {
+	t.Helper()
+	msg := doExpectJSON[schema.Message](t, http.MethodPost, env.httpSrv.URL+"/api/messages", schema.SendMessageRequest{
+		Type: "verify", From: from,
+		To: schema.NodeRef{Mode: "test"}, Summary: "Reject push check " + wantPushReason,
+	}, "", http.StatusCreated)
+
+	rej := doExpectJSON[schema.RejectMessageResponse](t, http.MethodPost, env.httpSrv.URL+"/api/messages/"+msg.ID+"/reject", schema.RejectMessageRequest{
+		Reason: reason,
+	}, "", http.StatusOK)
+	if rej.Message.Status != string(handoff.StatusRejected) || rej.Message.RejectReason != reason {
+		t.Errorf("unexpected rejected message: %+v", rej)
+	}
+	if rej.Pushed || rej.SessionID != wantSessionID || rej.PushReason != wantPushReason {
+		t.Errorf("expected pushed=false session_id=%q push_reason=%q, got %+v", wantSessionID, wantPushReason, rej)
+	}
+
+	sysFrame := waitForSSEEvent(sseCtx, t, frames, string(schema.SSEEventSystemLog))
+	logData := decodeStrict[schema.SystemLogEventData](t, strings.NewReader(sysFrame.data))
+	if logData.Level != schema.SystemLogInfo || logData.Category != schema.SystemLogCategoryHandoff || logData.Timestamp.IsZero() {
+		t.Errorf("unexpected reject system_log payload (%s): %+v", wantPushReason, logData)
+	}
+}
+
+func TestAPI_RejectPushAndSSESystemLog(t *testing.T) {
+	env := newAPITestEnv(t)
+	seedTestSessions(t, env)
+
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer sseCancel()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, env.httpSrv.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatalf("new sse req: %v", err)
+	}
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("open sse: %v", err)
+	}
+	defer func() {
+		if closeErr := sseResp.Body.Close(); closeErr != nil {
+			t.Errorf("close sse body: %v", closeErr)
+		}
+	}()
+
+	frames := startAG3SSEReader(sseResp.Body)
+	waitForSSEEvent(sseCtx, t, frames, string(schema.SSEEventSnapshot))
+
+	// 1. Active sender session without PTY socket -> socket_unavailable_or_failed
+	assertRejectPushAndLog(sseCtx, t, env, frames,
+		schema.NodeRef{Mode: "dev", SessionID: "dev-01"},
+		"재확인 필요", "dev-01", "socket_unavailable_or_failed")
+
+	// 2. No active sender session -> no_active_session
+	assertRejectPushAndLog(sseCtx, t, env, frames,
+		schema.NodeRef{Mode: "test"},
+		"요구사항 변경", "", "no_active_session")
 }
 
 // AG-6: GET /api/policies works with 0 active sessions, handles empty rules warning, and loads workspace rules.

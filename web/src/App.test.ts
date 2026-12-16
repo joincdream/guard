@@ -128,7 +128,11 @@ function createUiFixtures() {
       scope_locked: true,
       buffered: false,
     }),
-    rejectMessage: vi.fn().mockResolvedValue({ ...pendingMsg, status: 'rejected', reject_reason: 'needs work' }),
+    rejectMessage: vi.fn().mockResolvedValue({
+      message: { ...pendingMsg, status: 'rejected', reject_reason: 'needs work' },
+      session_id: 'plan-01',
+      pushed: true,
+    }),
     listApprovePresets: vi.fn().mockResolvedValue({ presets: [] }),
     saveApprovePreset: vi.fn().mockResolvedValue({
       id: 'preset-1',

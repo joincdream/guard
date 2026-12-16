@@ -23,7 +23,7 @@ type mockHandoffRepo struct {
 	getThreadStateErr error
 	sendFn            func(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
 	apprFn            func(ctx context.Context, id, comment, actor string) (schema.ApproveMessageResponse, error)
-	rejectFn          func(ctx context.Context, id, reason, actor string) (schema.Message, error)
+	rejectFn          func(ctx context.Context, id, reason, actor string) (schema.RejectMessageResponse, error)
 	closeFn           func(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)
 	reopenFn          func(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)
 	delThreadFn       func(ctx context.Context, rootID string) error
@@ -94,11 +94,11 @@ func (m *mockHandoffRepo) Approve(ctx context.Context, id, comment, actor string
 	return schema.ApproveMessageResponse{Message: schema.Message{ID: id, Status: "sent", ApproveComment: comment}}, nil
 }
 
-func (m *mockHandoffRepo) Reject(ctx context.Context, id, reason, actor string) (schema.Message, error) {
+func (m *mockHandoffRepo) Reject(ctx context.Context, id, reason, actor string) (schema.RejectMessageResponse, error) {
 	if m.rejectFn != nil {
 		return m.rejectFn(ctx, id, reason, actor)
 	}
-	return schema.Message{ID: id, Status: "rejected", RejectReason: reason}, nil
+	return schema.RejectMessageResponse{Message: schema.Message{ID: id, Status: "rejected", RejectReason: reason}}, nil
 }
 
 func (m *mockHandoffRepo) ListThreadStates(_ context.Context) (map[string]schema.ThreadStateResponse, error) {

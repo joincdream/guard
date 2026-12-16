@@ -9,6 +9,7 @@ import type {
   FileContentResponse,
   Message,
   OverviewResponse,
+  RejectMessageResponse,
   ResetViolationsResponse,
   SessionListResponse,
   SessionPolicyResponse,
@@ -110,6 +111,11 @@ describe('createGuardApi (REST Transport)', () => {
       buffered: false,
       pushed: true,
     };
+    const rejectResp: RejectMessageResponse = {
+      message: makeMessage({ status: 'rejected', reject_reason: 'bad scope' }),
+      session_id: 'plan-1',
+      pushed: true,
+    };
     const closedState: ThreadStateResponse = {
       root_id: 'hnd-001',
       status: 'closed',
@@ -129,7 +135,7 @@ describe('createGuardApi (REST Transport)', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse(msg, 201))
       .mockResolvedValueOnce(jsonResponse(approveResp, 200))
-      .mockResolvedValueOnce(jsonResponse(makeMessage({ status: 'rejected' }), 200))
+      .mockResolvedValueOnce(jsonResponse(rejectResp, 200))
       .mockResolvedValueOnce(jsonResponse(closedState, 200))
       .mockResolvedValueOnce(jsonResponse(openState, 200))
       .mockResolvedValueOnce(jsonResponse(delThreadResp, 200))
@@ -141,7 +147,7 @@ describe('createGuardApi (REST Transport)', () => {
       api.sendMessage({ type: 'task', from: { mode: 'plan' }, to: { mode: 'dev' }, summary: 'do work' }),
     ).resolves.toEqual(msg);
     await expect(api.approveMessage('hnd-001')).resolves.toEqual(approveResp);
-    await expect(api.rejectMessage('hnd-001', { reason: 'bad scope' })).resolves.toMatchObject({ status: 'rejected' });
+    await expect(api.rejectMessage('hnd-001', { reason: 'bad scope' })).resolves.toEqual(rejectResp);
     await expect(api.closeThread('hnd-001')).resolves.toEqual(closedState);
     await expect(api.reopenThread('hnd-001')).resolves.toEqual(openState);
     await expect(api.deleteThread('hnd-001')).resolves.toEqual(delThreadResp);

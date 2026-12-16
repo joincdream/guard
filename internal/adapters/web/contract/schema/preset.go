@@ -16,6 +16,7 @@ type ApprovePreset struct {
 	FromMode  string    `json:"from_mode"`
 	ToMode    string    `json:"to_mode"`
 	Comment   string    `json:"comment"`
+	AutoApply bool      `json:"auto_apply"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -33,9 +34,10 @@ type ApprovePresetListResponse struct {
 
 // SaveApprovePresetRequest is the payload for POST /api/approve-presets.
 type SaveApprovePresetRequest struct {
-	FromMode string `json:"from_mode,omitempty"`
-	ToMode   string `json:"to_mode,omitempty"`
-	Comment  string `json:"comment"`
+	FromMode  string `json:"from_mode,omitempty"`
+	ToMode    string `json:"to_mode,omitempty"`
+	Comment   string `json:"comment"`
+	AutoApply *bool  `json:"auto_apply,omitempty"`
 }
 
 // NormalizePresetMode trims and lowercases a mode scope, defaulting empty values to "*".

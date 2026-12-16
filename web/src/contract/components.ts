@@ -79,6 +79,8 @@ export interface ThreadDetailPaneProps {
   loading: boolean;
   actionPendingId: string | null;
   error: string | null;
+  sessions: SessionView[];
+  presets: ApprovePreset[];
   backLabel?: string;
   prevRootId?: string | null;
   nextRootId?: string | null;
@@ -87,8 +89,8 @@ export interface ThreadDetailPaneProps {
 export interface ThreadDetailPaneEmits {
   back: [];
   navigate: [rootId: string];
-  approve: [id: string];
-  approveWithComment: [message: Message];
+  approve: [id: string, comment?: string, savePreset?: SaveApprovePresetRequest];
+  managePresets: [message: Message];
   reject: [message: Message];
   closeThread: [rootId: string];
   reopenThread: [rootId: string];

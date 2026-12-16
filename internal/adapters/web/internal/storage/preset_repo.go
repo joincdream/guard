@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	approvePresetFileVersion = 1
+	approvePresetFileVersion = 2
 	maxApprovePresets        = 50
 )
 
@@ -61,6 +61,10 @@ func (r *presetRepo) Save(ctx context.Context, req schema.SaveApprovePresetReque
 	fromMode := schema.NormalizePresetMode(req.FromMode)
 	toMode := schema.NormalizePresetMode(req.ToMode)
 	comment := strings.TrimSpace(req.Comment)
+	autoApply := true
+	if req.AutoApply != nil {
+		autoApply = *req.AutoApply
+	}
 	now := time.Now().UTC()
 
 	r.mu.Lock()
@@ -71,29 +75,13 @@ func (r *presetRepo) Save(ctx context.Context, req schema.SaveApprovePresetReque
 		return schema.ApprovePreset{}, err
 	}
 
-	var saved schema.ApprovePreset
-	found := false
-	for i := range presets {
-		if presets[i].FromMode == fromMode && presets[i].ToMode == toMode && presets[i].Comment == comment {
-			presets[i].UpdatedAt = now
-			saved = presets[i]
-			found = true
-			break
-		}
+	if autoApply {
+		clearScopeAutoApply(presets, fromMode, toMode)
 	}
-	if !found {
-		id, genErr := generatePresetID(now)
-		if genErr != nil {
-			return schema.ApprovePreset{}, fmt.Errorf("generate preset id: %w", genErr)
-		}
-		saved = schema.ApprovePreset{
-			ID:        id,
-			FromMode:  fromMode,
-			ToMode:    toMode,
-			Comment:   comment,
-			UpdatedAt: now,
-		}
-		presets = append(presets, saved)
+
+	presets, saved, err := upsertPreset(presets, fromMode, toMode, comment, autoApply, now)
+	if err != nil {
+		return schema.ApprovePreset{}, err
 	}
 
 	sortPresetsDesc(presets)
@@ -167,7 +155,37 @@ func (r *presetRepo) loadLocked() ([]schema.ApprovePreset, error) {
 	}
 	out := make([]schema.ApprovePreset, len(file.Presets))
 	copy(out, file.Presets)
+	if file.Version < approvePresetFileVersion {
+		normalizeLegacyAutoApply(out)
+	}
 	return out, nil
+}
+
+func normalizeLegacyAutoApply(presets []schema.ApprovePreset) {
+	sortPresetsDesc(presets)
+	scopeHasDefault := make(map[string]bool)
+	for i := range presets {
+		from := schema.NormalizePresetMode(presets[i].FromMode)
+		to := schema.NormalizePresetMode(presets[i].ToMode)
+		if from == "*" && to == "*" {
+			continue
+		}
+		if presets[i].AutoApply {
+			scopeHasDefault[from+"->"+to] = true
+		}
+	}
+	for i := range presets {
+		from := schema.NormalizePresetMode(presets[i].FromMode)
+		to := schema.NormalizePresetMode(presets[i].ToMode)
+		if from == "*" && to == "*" {
+			continue
+		}
+		key := from + "->" + to
+		if !scopeHasDefault[key] {
+			presets[i].AutoApply = true
+			scopeHasDefault[key] = true
+		}
+	}
 }
 
 func (r *presetRepo) writeAtomicLocked(presets []schema.ApprovePreset) (retErr error) {
@@ -241,6 +259,47 @@ func writeTempPresetFile(dir string, payload []byte) (tmpPath string, retErr err
 	}
 	cleanup = false
 	return tmpPath, nil
+}
+
+func clearScopeAutoApply(presets []schema.ApprovePreset, fromMode, toMode string) {
+	for i := range presets {
+		if schema.NormalizePresetMode(presets[i].FromMode) == fromMode &&
+			schema.NormalizePresetMode(presets[i].ToMode) == toMode {
+			presets[i].AutoApply = false
+		}
+	}
+}
+
+func upsertPreset(
+	presets []schema.ApprovePreset,
+	fromMode, toMode, comment string,
+	autoApply bool,
+	now time.Time,
+) ([]schema.ApprovePreset, schema.ApprovePreset, error) {
+	for i := range presets {
+		if schema.NormalizePresetMode(presets[i].FromMode) == fromMode &&
+			schema.NormalizePresetMode(presets[i].ToMode) == toMode &&
+			presets[i].Comment == comment {
+			presets[i].FromMode = fromMode
+			presets[i].ToMode = toMode
+			presets[i].AutoApply = autoApply
+			presets[i].UpdatedAt = now
+			return presets, presets[i], nil
+		}
+	}
+	id, err := generatePresetID(now)
+	if err != nil {
+		return nil, schema.ApprovePreset{}, fmt.Errorf("generate preset id: %w", err)
+	}
+	saved := schema.ApprovePreset{
+		ID:        id,
+		FromMode:  fromMode,
+		ToMode:    toMode,
+		Comment:   comment,
+		AutoApply: autoApply,
+		UpdatedAt: now,
+	}
+	return append(presets, saved), saved, nil
 }
 
 func sortPresetsDesc(presets []schema.ApprovePreset) {

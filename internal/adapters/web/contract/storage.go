@@ -32,7 +32,7 @@ type HandoffRepo interface {
 	Get(ctx context.Context, id string) (*schema.Message, error)
 	Send(ctx context.Context, req schema.SendMessageRequest, actor string) (schema.Message, error)
 	Approve(ctx context.Context, id, comment, actor string) (schema.ApproveMessageResponse, error)
-	Reject(ctx context.Context, id, reason, actor string) (schema.Message, error)
+	Reject(ctx context.Context, id, reason, actor string) (schema.RejectMessageResponse, error)
 	ListThreadStates(ctx context.Context) (map[string]schema.ThreadStateResponse, error)
 	GetThreadState(ctx context.Context, rootID string) (*schema.ThreadStateResponse, error)
 	CloseThread(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)

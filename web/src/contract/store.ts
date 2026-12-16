@@ -20,6 +20,7 @@ import type {
   OverviewResponse,
   RegisterVaultRequest,
   RejectMessageRequest,
+  RejectMessageResponse,
   ResetViolationsResponse,
   SaveApprovePresetRequest,
   SendMessageRequest,
@@ -60,7 +61,7 @@ export interface ThreadStoreContract {
   setModeFilter(mode: string): Promise<void>;
   sendMessage(req: SendMessageRequest): Promise<Message>;
   approveMessage(id: string, req?: ApproveMessageRequest): Promise<ApproveMessageResponse>;
-  rejectMessage(id: string, req: RejectMessageRequest): Promise<Message>;
+  rejectMessage(id: string, req: RejectMessageRequest): Promise<RejectMessageResponse>;
   fetchApprovePresets(): Promise<void>;
   saveApprovePreset(req: SaveApprovePresetRequest): Promise<ApprovePreset>;
   deleteApprovePreset(id: string): Promise<DeleteResponse>;

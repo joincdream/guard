@@ -283,23 +283,41 @@ func (s *threadService) ApproveMessage(ctx context.Context, id string, req schem
 	return res, nil
 }
 
-func (s *threadService) RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.Message, error) {
+func (s *threadService) RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.RejectMessageResponse, error) {
 	if s.handoffs == nil {
-		return schema.Message{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
+		return schema.RejectMessageResponse{}, fmt.Errorf("%w: handoff repository is nil", contract.ErrInvalidInput)
 	}
 	trimmedID := strings.TrimSpace(id)
 	if trimmedID == "" {
-		return schema.Message{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
+		return schema.RejectMessageResponse{}, fmt.Errorf("%w: message id is required", contract.ErrInvalidInput)
 	}
 	if err := req.Validate(); err != nil {
-		return schema.Message{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
+		return schema.RejectMessageResponse{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
 	}
-	msg, err := s.handoffs.Reject(ctx, trimmedID, req.Reason, defaultWebActor)
+	res, err := s.handoffs.Reject(ctx, trimmedID, req.Reason, defaultWebActor)
 	if err != nil {
-		return schema.Message{}, err
+		return schema.RejectMessageResponse{}, err
 	}
 	s.notify()
-	return msg, nil
+	if !res.Pushed && s.events != nil {
+		meta := map[string]any{
+			"message_id":  res.Message.ID,
+			"push_reason": res.PushReason,
+		}
+		if sid := strings.TrimSpace(res.SessionID); sid != "" {
+			meta["session_id"] = sid
+		}
+		s.events.PublishSystemLog(schema.SystemLogEventData{
+			Level:     schema.SystemLogInfo,
+			Category:  schema.SystemLogCategoryHandoff,
+			Title:     "반려 완료 (실시간 Push 미전달)",
+			Detail:    fmt.Sprintf("메시지 %s 반려 후 발신 세션 실시간 Push가 전달되지 않았습니다 (%s)", res.Message.ID, res.PushReason),
+			RequestID: contract.RequestIDFromContext(ctx),
+			Meta:      meta,
+			Timestamp: time.Now(),
+		})
+	}
+	return res, nil
 }
 
 func (s *threadService) CloseThread(ctx context.Context, rootID string) (schema.ThreadStateResponse, error) {

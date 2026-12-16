@@ -10,6 +10,7 @@ import type {
   OverviewResponse,
   RegisterVaultRequest,
   RejectMessageRequest,
+  RejectMessageResponse,
   ResetViolationsResponse,
   SaveApprovePresetRequest,
   SendMessageRequest,
@@ -72,8 +73,8 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
       return http.post<ApproveMessageResponse>(`/api/messages/${encodeURIComponent(id)}/approve`);
     },
 
-    rejectMessage(id: string, req: RejectMessageRequest): Promise<Message> {
-      return http.post<Message>(`/api/messages/${encodeURIComponent(id)}/reject`, req);
+    rejectMessage(id: string, req: RejectMessageRequest): Promise<RejectMessageResponse> {
+      return http.post<RejectMessageResponse>(`/api/messages/${encodeURIComponent(id)}/reject`, req);
     },
 
     listApprovePresets(): Promise<ApprovePresetListResponse> {

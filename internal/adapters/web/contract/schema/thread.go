@@ -288,6 +288,14 @@ func (r RejectMessageRequest) Validate() error {
 	return nil
 }
 
+// RejectMessageResponse is the response for POST /api/messages/{id}/reject.
+type RejectMessageResponse struct {
+	Message    Message `json:"message"`
+	SessionID  string  `json:"session_id,omitempty"`
+	Pushed     bool    `json:"pushed"`
+	PushReason string  `json:"push_reason,omitempty"`
+}
+
 // CancelMessageRequest is the payload for POST /api/messages/{id}/cancel.
 type CancelMessageRequest struct {
 	Reason string `json:"reason,omitempty"`

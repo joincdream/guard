@@ -118,3 +118,56 @@ func TestAG9_CLI_ApproveFlagsAndShowOutput(t *testing.T) {
 		t.Errorf("show3 should not render Approve line when comment is empty:\n%s", show3)
 	}
 }
+
+func TestCLI_RejectAndShowOutput(t *testing.T) {
+	bin := buildGuardBinaryForHandoffTest(t)
+	ws := t.TempDir()
+	home := t.TempDir()
+
+	outSend, errSend, err := runGuardCLI(t, bin, ws, home,
+		"handoff", "send", "--to", "test", "--type", "verify", "-m", "CLI 반려 테스트",
+	)
+	if err != nil {
+		t.Fatalf("handoff send failed: %v\nstdout=%s\nstderr=%s", err, outSend, errSend)
+	}
+	var ticketID string
+	for _, field := range strings.Fields(outSend) {
+		trimmed := strings.Trim(field, "()[],:")
+		if strings.HasPrefix(trimmed, "hnd-") {
+			ticketID = trimmed
+			break
+		}
+	}
+	if ticketID == "" {
+		t.Fatalf("could not extract ticket ID from send output: %q", outSend)
+	}
+
+	const reason = "계약 검증 누락"
+	outRej, errRej, err := runGuardCLI(t, bin, ws, home, "handoff", "reject", ticketID, "-m", reason)
+	if err != nil {
+		t.Fatalf("handoff reject failed: %v\nstdout=%s\nstderr=%s", err, outRej, errRej)
+	}
+	if !strings.Contains(outRej, "Handoff rejected: "+ticketID) {
+		t.Errorf("unexpected reject output:\n%s", outRej)
+	}
+
+	showOut, errShow, err := runGuardCLI(t, bin, ws, home, "handoff", "show", ticketID)
+	if err != nil {
+		t.Fatalf("handoff show failed: %v\nstderr=%s", err, errShow)
+	}
+	if !strings.Contains(showOut, "Reject:  "+reason) {
+		t.Errorf("show output missing Reject line:\n%s", showOut)
+	}
+
+	showJSON, errShowJSON, err := runGuardCLI(t, bin, ws, home, "handoff", "show", "-json", ticketID)
+	if err != nil {
+		t.Fatalf("handoff show -json failed: %v\nstderr=%s", err, errShowJSON)
+	}
+	var item handoff.HandoffItem
+	if err := json.Unmarshal([]byte(showJSON), &item); err != nil {
+		t.Fatalf("unmarshal show -json: %v", err)
+	}
+	if item.Status != handoff.StatusRejected || item.RejectReason != reason {
+		t.Errorf("unexpected rejected item JSON: status=%q reject_reason=%q", item.Status, item.RejectReason)
+	}
+}

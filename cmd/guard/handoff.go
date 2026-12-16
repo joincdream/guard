@@ -563,6 +563,9 @@ func (a *cliApp) runHandoffShow(args []string) int {
 	if it.ApproveComment != "" {
 		fmt.Fprintf(a.stdout, "Approve: %s\n", it.ApproveComment)
 	}
+	if it.RejectReason != "" {
+		fmt.Fprintf(a.stdout, "Reject:  %s\n", it.RejectReason)
+	}
 	if len(it.History) > 0 {
 		fmt.Fprintln(a.stdout, "History:")
 		for _, h := range it.History {
@@ -719,12 +722,21 @@ func (a *cliApp) runHandoffReject(args []string) int {
 	}
 	defer cleanup()
 
-	updated, err := coord.Reject(context.Background(), id, reason, "user")
+	res, err := coord.Reject(context.Background(), id, reason, "user")
 	if err != nil {
 		fmt.Fprintf(a.stderr, "error: reject handoff: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(a.stdout, "Handoff rejected: %s\n", updated.ID)
+	switch {
+	case res.Pushed:
+		fmt.Fprintf(a.stdout, "Handoff rejected: %s -> notified session %s [Pushed]\n",
+			res.Item.ID, session.ShortID(res.SessionID))
+	case res.SessionID != "":
+		fmt.Fprintf(a.stdout, "Handoff rejected: %s (sender session %s push unavailable)\n",
+			res.Item.ID, session.ShortID(res.SessionID))
+	default:
+		fmt.Fprintf(a.stdout, "Handoff rejected: %s\n", res.Item.ID)
+	}
 	return 0
 }
 

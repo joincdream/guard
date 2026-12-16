@@ -1,24 +1,44 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import {
   ArrowRight,
   Check,
+  ChevronDown,
   FileText,
   Lock,
-  MessageSquarePlus,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Settings2,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-vue-next';
-import type { Message } from '../../contract/schema';
+import type {
+  ApprovePreset,
+  Message,
+  SaveApprovePresetRequest,
+  SessionView,
+} from '../../contract/schema';
 import {
   formatNodeLabel,
   formatNodeTooltip,
   normalizeMessageStatus,
 } from '../../utils/format';
+import {
+  findAutoApplyPreset,
+  formatPresetBadge,
+  formatRouteLabel,
+  presetMatchRank,
+  resolveMessageModes,
+  sortPresetsForRoute,
+} from '../../utils/presetMatcher';
 import ActionButton from '../ui/ActionButton.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
+
+const MAX_COMMENT_LENGTH = 2000;
 
 const md = new MarkdownIt({
   html: false,
@@ -26,14 +46,22 @@ const md = new MarkdownIt({
   breaks: true,
 });
 
-const props = defineProps<{
-  message: Message;
-  actionPendingId: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    message: Message;
+    actionPendingId: string | null;
+    sessions?: SessionView[];
+    presets?: ApprovePreset[];
+  }>(),
+  {
+    sessions: () => [],
+    presets: () => [],
+  },
+);
 
 const emit = defineEmits<{
-  approve: [id: string];
-  approveWithComment: [message: Message];
+  approve: [id: string, comment?: string, savePreset?: SaveApprovePresetRequest];
+  managePresets: [message: Message];
   reject: [message: Message];
   deleteMessage: [message: Message];
   openFile: [path: string];
@@ -42,6 +70,168 @@ const emit = defineEmits<{
 const isPending = computed(() => props.actionPendingId === props.message.id);
 const normalizedStatus = computed(() => normalizeMessageStatus(props.message.status));
 const canApproveOrReject = computed(() => normalizedStatus.value === 'pending_approval');
+
+const resolvedModes = computed(() => resolveMessageModes(props.message, props.sessions));
+const routeLabel = computed(() =>
+  formatRouteLabel(resolvedModes.value.fromMode, resolvedModes.value.toMode),
+);
+const sortedPresets = computed(() =>
+  sortPresetsForRoute(props.presets, resolvedModes.value.fromMode, resolvedModes.value.toMode),
+);
+const matchedPresets = computed(() =>
+  sortedPresets.value.filter(
+    (p) => presetMatchRank(p, resolvedModes.value.fromMode, resolvedModes.value.toMode) < 3,
+  ),
+);
+const pickerPresets = computed(() =>
+  matchedPresets.value.length > 0 ? matchedPresets.value : sortedPresets.value,
+);
+const autoApplyPreset = computed(() =>
+  findAutoApplyPreset(props.presets, resolvedModes.value.fromMode, resolvedModes.value.toMode),
+);
+
+const draftComment = ref<string>(autoApplyPreset.value?.comment ?? '');
+const selectedPresetId = ref<string | null>(autoApplyPreset.value?.id ?? null);
+const isEditing = ref(false);
+const isDirty = ref(false);
+const saveAsDefault = ref(false);
+const pickerOpen = ref(false);
+const validationError = ref<string | null>(null);
+const editSnapshot = ref('');
+
+watch(
+  () => props.message.id,
+  () => {
+    draftComment.value = autoApplyPreset.value?.comment ?? '';
+    selectedPresetId.value = autoApplyPreset.value?.id ?? null;
+    isEditing.value = false;
+    isDirty.value = false;
+    saveAsDefault.value = false;
+    pickerOpen.value = false;
+    validationError.value = null;
+  },
+);
+
+watch(autoApplyPreset, (nextPreset) => {
+  if (!isDirty.value && !isEditing.value) {
+    draftComment.value = nextPreset?.comment ?? '';
+    selectedPresetId.value = nextPreset?.id ?? null;
+  }
+});
+
+const trimmedDraft = computed(() => draftComment.value.trim());
+const hasDirective = computed(() => trimmedDraft.value !== '');
+const charCount = computed(() => Array.from(trimmedDraft.value).length);
+
+const activePresetBadge = computed<string>(() => {
+  if (selectedPresetId.value) {
+    const found = props.presets.find((p) => p.id === selectedPresetId.value);
+    if (found) {
+      const scope = formatPresetBadge(found);
+      return found.auto_apply ? `${scope} 기본` : scope;
+    }
+  }
+  if (saveAsDefault.value && hasDirective.value) {
+    return `${routeLabel.value} 기본 저장 예정`;
+  }
+  return '직접 입력';
+});
+
+function startEditing(): void {
+  editSnapshot.value = draftComment.value;
+  pickerOpen.value = false;
+  validationError.value = null;
+  isEditing.value = true;
+}
+
+function cancelEditing(): void {
+  draftComment.value = editSnapshot.value;
+  validationError.value = null;
+  isEditing.value = false;
+}
+
+function applyEditing(): void {
+  if (charCount.value > MAX_COMMENT_LENGTH) {
+    validationError.value = `운영자 지시어는 최대 ${MAX_COMMENT_LENGTH}자까지 입력할 수 있습니다.`;
+    return;
+  }
+  if (draftComment.value !== editSnapshot.value) {
+    selectedPresetId.value = null;
+    isDirty.value = true;
+  }
+  if (trimmedDraft.value === '') {
+    saveAsDefault.value = false;
+  }
+  validationError.value = null;
+  isEditing.value = false;
+}
+
+function handleDraftInput(): void {
+  isDirty.value = true;
+  selectedPresetId.value = null;
+  validationError.value = null;
+}
+
+function clearDirectiveOnce(): void {
+  draftComment.value = '';
+  selectedPresetId.value = null;
+  saveAsDefault.value = false;
+  isDirty.value = true;
+  isEditing.value = false;
+  pickerOpen.value = false;
+  validationError.value = null;
+}
+
+function restoreDefaultDirective(): void {
+  if (!autoApplyPreset.value) {
+    return;
+  }
+  draftComment.value = autoApplyPreset.value.comment;
+  selectedPresetId.value = autoApplyPreset.value.id;
+  saveAsDefault.value = false;
+  isDirty.value = false;
+  isEditing.value = false;
+  pickerOpen.value = false;
+  validationError.value = null;
+}
+
+function selectPresetFromPicker(preset: ApprovePreset): void {
+  draftComment.value = preset.comment;
+  selectedPresetId.value = preset.id;
+  saveAsDefault.value = false;
+  isDirty.value = true;
+  isEditing.value = false;
+  pickerOpen.value = false;
+  validationError.value = null;
+}
+
+function openPresetManager(): void {
+  pickerOpen.value = false;
+  emit('managePresets', props.message);
+}
+
+function handleApproveClick(): void {
+  if (charCount.value > MAX_COMMENT_LENGTH) {
+    validationError.value = `운영자 지시어는 최대 ${MAX_COMMENT_LENGTH}자까지 입력할 수 있습니다.`;
+    isEditing.value = true;
+    return;
+  }
+  validationError.value = null;
+  pickerOpen.value = false;
+
+  const comment = trimmedDraft.value !== '' ? trimmedDraft.value : undefined;
+  const savePreset: SaveApprovePresetRequest | undefined =
+    saveAsDefault.value && comment !== undefined
+      ? {
+          from_mode: resolvedModes.value.fromMode,
+          to_mode: resolvedModes.value.toMode,
+          comment,
+          auto_apply: true,
+        }
+      : undefined;
+
+  emit('approve', props.message.id, comment, savePreset);
+}
 
 const statusBadge = computed<{ label: string; tone: 'wait' | 'active' | 'blocked' | 'idle' }>(() => {
   switch (normalizedStatus.value) {
@@ -259,6 +449,239 @@ const isLongLegacySummary = computed<boolean>(() => {
       </ul>
     </details>
 
+    <section
+      v-if="canApproveOrReject"
+      class="flex flex-col gap-2"
+      aria-label="운영자 지시어"
+    >
+      <div
+        v-if="isEditing"
+        class="flex flex-col gap-2.5 rounded-control border border-status-info-border bg-canvas p-3"
+      >
+        <div class="flex items-center justify-between gap-2 text-meta">
+          <span class="font-semibold text-fg-primary">운영자 지시어 편집</span>
+          <span
+            class="font-mono text-code"
+            :class="charCount > MAX_COMMENT_LENGTH ? 'text-status-blocked' : 'text-fg-muted'"
+          >
+            {{ charCount }} / {{ MAX_COMMENT_LENGTH }}
+          </span>
+        </div>
+
+        <div
+          v-if="validationError"
+          class="rounded-control border border-status-blocked-border bg-status-blocked-bg px-2.5 py-1.5 text-meta text-status-blocked"
+        >
+          {{ validationError }}
+        </div>
+
+        <textarea
+          v-model="draftComment"
+          rows="3"
+          placeholder="승인 시 다음 에이전트에게 전달할 운영자 지시어를 입력하세요"
+          class="w-full rounded-control border border-border-strong bg-surface px-3 py-2 text-body text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
+          @input="handleDraftInput"
+        />
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label class="flex cursor-pointer items-center gap-2 text-meta text-fg-secondary">
+            <input
+              v-model="saveAsDefault"
+              type="checkbox"
+              :disabled="!hasDirective"
+              class="rounded-control border border-border-strong"
+            >
+            <span>이 경로({{ routeLabel }}) 기본 지시어로 저장</span>
+          </label>
+
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="rounded-control border border-border-subtle px-2.5 py-1 text-meta font-medium text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
+              @click="cancelEditing"
+            >
+              취소
+            </button>
+            <button
+              type="button"
+              class="rounded-control bg-action-primary px-2.5 py-1 text-meta font-medium text-fg-primary transition-colors hover:bg-action-primary-hover"
+              @click="applyEditing"
+            >
+              적용
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-else-if="hasDirective"
+        class="relative flex flex-col gap-2 rounded-control border border-status-active-border bg-status-active-bg p-3"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5 text-meta">
+            <span class="font-semibold text-status-active">운영자 지시어</span>
+            <span class="rounded-badge border border-status-active-border bg-canvas px-2 py-0.5 font-mono text-code text-status-active">
+              {{ activePresetBadge }}
+            </span>
+          </div>
+
+          <div class="flex items-center gap-1">
+            <button
+              v-if="sortedPresets.length > 0"
+              type="button"
+              class="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 text-meta text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
+              :disabled="isPending"
+              @click="pickerOpen = !pickerOpen"
+            >
+              <span>변경</span>
+              <ChevronDown class="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 text-meta text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
+              :disabled="isPending"
+              @click="startEditing"
+            >
+              <Pencil class="h-3 w-3" />
+              <span>편집</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-1 text-fg-secondary transition-colors hover:border-status-blocked-border hover:bg-status-blocked-bg hover:text-status-blocked"
+              :disabled="isPending"
+              title="이번 승인 건만 지시어 제외"
+              aria-label="지시어 제외"
+              @click="clearDirectiveOnce"
+            >
+              <X class="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="w-full cursor-pointer rounded-control text-left text-body text-fg-primary whitespace-pre-wrap break-words transition-opacity hover:opacity-85"
+          :disabled="isPending"
+          title="클릭하여 지시어 인라인 편집"
+          @click="startEditing"
+        >
+          {{ draftComment }}
+        </button>
+
+        <div
+          v-if="pickerOpen"
+          class="flex flex-col gap-1 rounded-control border border-border-strong bg-surface p-2"
+        >
+          <div class="flex max-h-40 flex-col gap-1 overflow-y-auto">
+            <button
+              v-for="preset in pickerPresets"
+              :key="preset.id"
+              type="button"
+              class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
+              @click="selectPresetFromPicker(preset)"
+            >
+              <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
+                {{ formatPresetBadge(preset) }}
+              </span>
+              <span
+                v-if="preset.auto_apply"
+                class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+              >
+                기본
+              </span>
+              <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
+            </button>
+          </div>
+          <div class="border-t border-border-subtle pt-1">
+            <button
+              type="button"
+              class="flex w-full items-center gap-1.5 rounded-control px-2 py-1 text-meta text-status-info transition-colors hover:bg-surface-hover"
+              @click="openPresetManager"
+            >
+              <Settings2 class="h-3.5 w-3.5" />
+              <span>프리셋 관리...</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-else
+        class="flex flex-col gap-1.5"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-dashed border-border-strong bg-canvas px-3 py-2">
+          <button
+            type="button"
+            class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-meta text-fg-secondary transition-colors hover:text-fg-primary"
+            :disabled="isPending"
+            @click="startEditing"
+          >
+            <Plus class="h-3.5 w-3.5 shrink-0" />
+            <span class="truncate">운영자 지시어 추가 (클릭하여 입력 · 승인 시 함께 전달)</span>
+          </button>
+
+          <div class="flex items-center gap-1.5">
+            <button
+              v-if="autoApplyPreset && isDirty"
+              type="button"
+              class="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 text-meta text-status-info transition-colors hover:bg-surface-hover"
+              :disabled="isPending"
+              @click="restoreDefaultDirective"
+            >
+              <RotateCcw class="h-3 w-3" />
+              <span>기본 복원</span>
+            </button>
+            <button
+              v-if="sortedPresets.length > 0"
+              type="button"
+              class="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 text-meta text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
+              :disabled="isPending"
+              @click="pickerOpen = !pickerOpen"
+            >
+              <span>프리셋</span>
+              <ChevronDown class="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="pickerOpen"
+          class="flex flex-col gap-1 rounded-control border border-border-strong bg-surface p-2"
+        >
+          <div class="flex max-h-40 flex-col gap-1 overflow-y-auto">
+            <button
+              v-for="preset in pickerPresets"
+              :key="preset.id"
+              type="button"
+              class="flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-meta text-fg-primary transition-colors hover:bg-surface-hover"
+              @click="selectPresetFromPicker(preset)"
+            >
+              <span class="shrink-0 rounded-badge border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-secondary">
+                {{ formatPresetBadge(preset) }}
+              </span>
+              <span
+                v-if="preset.auto_apply"
+                class="shrink-0 rounded-badge border border-status-active-border bg-status-active-bg px-1.5 py-0.5 text-meta text-status-active"
+              >
+                기본
+              </span>
+              <span class="min-w-0 flex-1 truncate">{{ preset.comment }}</span>
+            </button>
+          </div>
+          <div class="border-t border-border-subtle pt-1">
+            <button
+              type="button"
+              class="flex w-full items-center gap-1.5 rounded-control px-2 py-1 text-meta text-status-info transition-colors hover:bg-surface-hover"
+              @click="openPresetManager"
+            >
+              <Settings2 class="h-3.5 w-3.5" />
+              <span>프리셋 관리...</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <footer
       v-if="canApproveOrReject"
       class="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3"
@@ -266,18 +689,10 @@ const isLongLegacySummary = computed<boolean>(() => {
       <ActionButton
         variant="approve"
         :loading="isPending"
-        @click="emit('approve', message.id)"
+        @click="handleApproveClick"
       >
         <Check class="h-4 w-4" />
-        <span>승인</span>
-      </ActionButton>
-      <ActionButton
-        variant="ghost"
-        :disabled="isPending"
-        @click="emit('approveWithComment', message)"
-      >
-        <MessageSquarePlus class="h-4 w-4" />
-        <span>코멘트 승인</span>
+        <span>{{ hasDirective ? '승인 (지시어 포함)' : '승인' }}</span>
       </ActionButton>
       <ActionButton
         variant="danger"

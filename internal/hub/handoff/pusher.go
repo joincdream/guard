@@ -63,6 +63,28 @@ func pushWakeupPrompt(
 	return sendPromptOverSocket(ctx, realSock, payload)
 }
 
+// pushRejectPrompt sends a best-effort rejection wakeup prompt to the sender session PTY control socket.
+// Any validation, liveness, dial, or protocol failure returns false without blocking or failing Reject().
+func pushRejectPrompt(
+	ctx context.Context,
+	sessMgr *session.Manager,
+	senderSess *session.Session,
+	item HandoffItem,
+) bool {
+	realSock, ok := resolveLiveControlSocket(sessMgr, senderSess)
+	if !ok {
+		return false
+	}
+
+	prompt := buildRejectPrompt(item)
+	payload, ok := marshalPromptPayload(prompt)
+	if !ok {
+		return false
+	}
+
+	return sendPromptOverSocket(ctx, realSock, payload)
+}
+
 func renderWakeupPromptForPush(renderer TemplateRenderer, item HandoffItem, scopeLocked bool) string {
 	if renderer != nil {
 		rendered, err := renderer.RenderWakeupPrompt(item, scopeLocked)
@@ -221,6 +243,27 @@ func buildWakeupPrompt(item HandoffItem) string {
 	raw := fmt.Sprintf(
 		"[GUARD HANDOFF %s | Thread: %s] %s -> %s: %s.%s `guard handoff show %s`와 인박스를 확인하고 즉시 작업을 진행하세요.",
 		item.ID, rootID, fromLabel, toLabel, summary, directive, item.ID,
+	)
+	return sanitizeTerminalPrompt(raw)
+}
+
+func buildRejectPrompt(item HandoffItem) string {
+	rootID := strings.TrimSpace(item.RootID)
+	if rootID == "" {
+		rootID = strings.TrimSpace(item.ID)
+	}
+	fromLabel := formatNodeLabel(item.From)
+	toLabel := formatNodeLabel(item.To)
+	summary := sanitizeTerminalPrompt(item.Summary)
+
+	reasonClause := ""
+	if reason := strings.TrimSpace(item.RejectReason); reason != "" {
+		reasonClause = fmt.Sprintf(` [REJECT REASON: "%s"]`, truncateRunes(sanitizeDirectiveInline(reason), 200))
+	}
+
+	raw := fmt.Sprintf(
+		"[GUARD HANDOFF REJECTED %s | Thread: %s] %s -> %s: %s.%s `guard handoff show %s`를 확인하고 반려 사유를 반영해 보완 후 다시 진행하세요.",
+		item.ID, rootID, fromLabel, toLabel, summary, reasonClause, item.ID,
 	)
 	return sanitizeTerminalPrompt(raw)
 }

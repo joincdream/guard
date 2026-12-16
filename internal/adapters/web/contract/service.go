@@ -18,7 +18,7 @@ type ThreadService interface {
 	GetThread(ctx context.Context, rootID string) (schema.ThreadDetailResponse, error)
 	SendMessage(ctx context.Context, req schema.SendMessageRequest) (schema.Message, error)
 	ApproveMessage(ctx context.Context, id string, req schema.ApproveMessageRequest) (schema.ApproveMessageResponse, error)
-	RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.Message, error)
+	RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.RejectMessageResponse, error)
 	CloseThread(ctx context.Context, rootID string) (schema.ThreadStateResponse, error)
 	ReopenThread(ctx context.Context, rootID string) (schema.ThreadStateResponse, error)
 	DeleteThread(ctx context.Context, rootID string) (schema.DeleteResponse, error)

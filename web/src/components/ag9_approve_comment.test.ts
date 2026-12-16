@@ -54,7 +54,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     document.body.innerHTML = '';
   });
 
-  it('MessageCard renders 승인, 코멘트 승인, 반려 buttons, emits approve/approveWithComment, and toggles approve_comment banner', async () => {
+  it('MessageCard renders 2-button 승인/반려 footer, emits approve, and toggles approve_comment banner', async () => {
     const pendingMsg = makeMessage({ status: 'pending_approval' });
     const w1 = mount(MessageCard, {
       props: {
@@ -68,17 +68,14 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     const commentApproveBtn = buttons.find((b) => /코멘트 승인/.test(b.text()));
     const rejectBtn = buttons.find((b) => /^\s*반려\s*$/.test(b.text()));
     expect(approveBtn).toBeDefined();
-    expect(commentApproveBtn).toBeDefined();
+    expect(commentApproveBtn).toBeUndefined();
     expect(rejectBtn).toBeDefined();
 
     // Without approve_comment -> banner not rendered
     expect(w1.text()).not.toContain('승인 코멘트');
 
     await approveBtn!.trigger('click');
-    expect(w1.emitted('approve')).toEqual([[pendingMsg.id]]);
-
-    await commentApproveBtn!.trigger('click');
-    expect(w1.emitted('approveWithComment')).toEqual([[pendingMsg]]);
+    expect(w1.emitted('approve')).toEqual([[pendingMsg.id, undefined, undefined]]);
     w1.unmount();
 
     // With approve_comment -> banner rendered
@@ -160,6 +157,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
         from_mode: '*',
         to_mode: '*',
         comment: '공통 지시',
+        auto_apply: false,
         updated_at: '2026-12-11T10:03:00Z',
       },
       {
@@ -167,6 +165,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
         from_mode: '*',
         to_mode: 'dev',
         comment: 'DEV 수신 지시',
+        auto_apply: false,
         updated_at: '2026-12-11T10:02:00Z',
       },
       {
@@ -174,6 +173,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
         from_mode: 'plan',
         to_mode: 'dev',
         comment: 'PLAN->DEV 정확 일치 지시',
+        auto_apply: true,
         updated_at: '2026-12-11T10:01:00Z',
       },
       {
@@ -181,6 +181,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
         from_mode: 'test',
         to_mode: 'review',
         comment: '다른 경로 프리셋',
+        auto_apply: false,
         updated_at: '2026-12-11T10:04:00Z',
       },
     ];
@@ -250,7 +251,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     expect(emitted).toBeDefined();
     expect(emitted?.[0]).toBe(sessionTargetedMsg.id);
     expect(emitted?.[1]).toBe('PLAN->DEV 정확 일치 지시\nDEV 수신 지시');
-    expect(emitted?.[2]).toEqual({
+    expect(emitted?.[2]).toMatchObject({
       from_mode: 'plan',
       to_mode: 'dev',
       comment: 'PLAN->DEV 정확 일치 지시\nDEV 수신 지시',
@@ -323,6 +324,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
         from_mode: 'plan',
         to_mode: 'dev',
         comment: '통합 테스트 통과 후 머지',
+        auto_apply: true,
         updated_at: '2026-12-11T10:05:00Z',
       }),
       deleteApprovePreset: vi.fn().mockResolvedValue({ deleted_id: 'preset-new' }),
@@ -360,33 +362,38 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     await threadRow!.trigger('click');
     await flushPromises();
 
-    // Open ApproveModal via "코멘트 승인"
-    const commentApproveBtn = wrapper.find('main').findAll('button').find((b) => /코멘트 승인/.test(b.text()));
-    expect(commentApproveBtn).toBeDefined();
-    await commentApproveBtn!.trigger('click');
+    // Open inline directive editor in MessageCard
+    const addDirectiveBtn = wrapper
+      .find('main')
+      .findAll('button')
+      .find((b) => b.text().includes('운영자 지시어 추가'));
+    expect(addDirectiveBtn).toBeDefined();
+    await addDirectiveBtn!.trigger('click');
     await flushPromises();
 
-    // Enter comment & check save preset
-    const textarea = document.body.querySelector('textarea') as HTMLTextAreaElement;
+    // Enter comment & check save as default preset
+    const textarea = wrapper.find('main textarea').element as HTMLTextAreaElement;
     expect(textarea).not.toBeNull();
     textarea.value = '통합 테스트 통과 후 머지';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    const checkbox = document.body.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const checkbox = wrapper.find('main input[type="checkbox"]').element as HTMLInputElement;
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event('change', { bubbles: true }));
     await flushPromises();
 
-    const submitBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      /승인 확정/.test(b.textContent ?? ''),
-    );
-    expect(submitBtn).toBeDefined();
-    submitBtn!.click();
+    const approveBtn = wrapper
+      .find('main')
+      .findAll('button')
+      .find((b) => /승인 \(지시어 포함\)/.test(b.text()));
+    expect(approveBtn).toBeDefined();
+    await approveBtn!.trigger('click');
     await flushPromises();
 
     expect(api.saveApprovePreset).toHaveBeenCalledWith({
       from_mode: 'plan',
       to_mode: 'dev',
       comment: '통합 테스트 통과 후 머지',
+      auto_apply: true,
     });
     expect(api.approveMessage).toHaveBeenCalledWith(pendingMsg.id, {
       comment: '통합 테스트 통과 후 머지',

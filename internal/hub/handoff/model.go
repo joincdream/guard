@@ -214,6 +214,13 @@ type ApproveResult struct {
 	Pushed      bool // true when wakeup prompt was pushed to target session PTY socket
 }
 
+// RejectResult describes the outcome of Coordinator.Reject including sender wakeup push status.
+type RejectResult struct {
+	Item      HandoffItem
+	SessionID string // resolved sender session ID (if any)
+	Pushed    bool   // true when rejection wakeup prompt was pushed to sender session PTY socket
+}
+
 // AskResult describes the atomic outcome of Coordinator.Ask.
 type AskResult struct {
 	Parent HandoffItem
