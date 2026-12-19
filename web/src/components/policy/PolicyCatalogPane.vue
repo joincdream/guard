@@ -24,6 +24,7 @@ import type {
 import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
+import WorkflowGuardPane from './WorkflowGuardPane.vue';
 
 const props = defineProps<PolicyCatalogPaneProps>();
 
@@ -254,6 +255,29 @@ function isHighlighted(rule: PolicyRuleView): boolean {
         {{ policies.policy_source }}
       </span>
     </div>
+
+    <WorkflowGuardPane
+      v-if="workflow !== undefined"
+      :workflow="workflow ?? null"
+      :revisions="workflowRevisions ?? []"
+      :audits="workflowAudits ?? []"
+      :simulation-result="workflowSimulation ?? null"
+      :exported-y-a-m-l="workflowExportedYAML ?? null"
+      :threads="threads ?? []"
+      :loading="workflowLoading"
+      :saving="workflowSaving"
+      :simulating="workflowSimulating"
+      :error="workflowError"
+      @save-workflow="emit('saveWorkflow', $event)"
+      @apply-preset="emit('applyWorkflowPreset', $event)"
+      @reset-workflow-to-y-a-m-l="emit('resetWorkflowToYAML')"
+      @import-workflow-from-y-a-m-l="emit('importWorkflowFromYAML', $event)"
+      @export-workflow-y-a-m-l="emit('exportWorkflowYAML')"
+      @simulate-workflow="emit('simulateWorkflow', $event)"
+      @rollback-workflow="emit('rollbackWorkflow', $event)"
+      @refresh-audits="emit('refreshWorkflowAudits', $event)"
+      @refresh-revisions="emit('refreshWorkflowRevisions')"
+    />
 
     <section
       v-if="trustPolicy"

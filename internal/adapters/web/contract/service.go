@@ -44,6 +44,21 @@ type TrustPolicyService interface {
 	ResetTrustPolicyOverride(ctx context.Context) (schema.TrustPolicyResponse, error)
 }
 
+// WorkflowService manages workspace-scoped Workflow Guard policies, presets, simulation,
+// revisions, rollback, and audit logs.
+type WorkflowService interface {
+	GetWorkflow(ctx context.Context) (schema.WorkflowPolicyResponse, error)
+	UpdateWorkflow(ctx context.Context, req schema.UpdateWorkflowPolicyRequest) (schema.WorkflowPolicyResponse, error)
+	ApplyPreset(ctx context.Context, req schema.ApplyWorkflowPresetRequest) (schema.WorkflowPolicyResponse, error)
+	ResetToYAML(ctx context.Context) (schema.WorkflowPolicyResponse, error)
+	ImportFromYAML(ctx context.Context, req schema.ImportWorkflowYAMLRequest) (schema.WorkflowPolicyResponse, error)
+	ExportYAML(ctx context.Context) (schema.WorkflowExportResponse, error)
+	Simulate(ctx context.Context, req schema.WorkflowSimulateRequest) (schema.WorkflowSimulateResponse, error)
+	ListRevisions(ctx context.Context, limit int) (schema.WorkflowRevisionsResponse, error)
+	Rollback(ctx context.Context, req schema.RollbackWorkflowRequest) (schema.WorkflowPolicyResponse, error)
+	ListAudits(ctx context.Context, decision string, limit int) (schema.WorkflowAuditsResponse, error)
+}
+
 // FileService exposes safe read-only access to workspace reference files.
 type FileService interface {
 	ReadFile(ctx context.Context, relPath string) (schema.FileContentResponse, error)
@@ -74,6 +89,7 @@ type VaultRepos struct {
 	Sessions    SessionRepo
 	Policies    PolicyRepo
 	TrustPolicy TrustPolicyRepo
+	Workflow    WorkflowRepo
 	Files       FileReader
 	Git         GitInspector
 }
@@ -85,6 +101,7 @@ type VaultRuntime interface {
 	Threads() ThreadService
 	Sessions() SessionService
 	TrustPolicy() TrustPolicyService
+	Workflow() WorkflowService
 	Files() FileService
 	Events() EventBroker
 }
@@ -118,17 +135,26 @@ type VaultManager interface {
 // NewThreadServiceFunc is the constructor contract for service.NewThreadService.
 type NewThreadServiceFunc func(workspaceRoot string, handoffs HandoffRepo, sessions SessionRepo, files FileReader, git GitInspector, events EventBroker) ThreadService
 
+// NewThreadServiceWithWorkflowFunc constructs a ThreadService enriched with Workflow Guard overview & gate evaluations.
+type NewThreadServiceWithWorkflowFunc func(workspaceRoot string, handoffs HandoffRepo, sessions SessionRepo, files FileReader, git GitInspector, workflow WorkflowRepo, events EventBroker) ThreadService
+
 // NewSessionServiceFunc is the constructor contract for service.NewSessionService.
 type NewSessionServiceFunc func(workspaceRoot string, sessions SessionRepo, handoffs HandoffRepo, policies PolicyRepo, events EventBroker) SessionService
 
 // NewTrustPolicyServiceFunc is the constructor contract for service.NewTrustPolicyService.
 type NewTrustPolicyServiceFunc func(repo TrustPolicyRepo, events EventBroker) TrustPolicyService
 
+// NewWorkflowServiceFunc is the constructor contract for service.NewWorkflowService.
+type NewWorkflowServiceFunc func(repo WorkflowRepo, events EventBroker) WorkflowService
+
 // NewFileServiceFunc is the constructor contract for service.NewFileService.
 type NewFileServiceFunc func(files FileReader) FileService
 
 // NewEventBrokerFunc is the constructor contract for service.NewEventBroker.
 type NewEventBrokerFunc func(handoffs HandoffRepo, sessions SessionRepo, pollInterval time.Duration, logger *slog.Logger) EventBroker
+
+// NewEventBrokerWithWorkflowFunc constructs an EventBroker whose polling digest tracks Workflow Guard audit changes.
+type NewEventBrokerWithWorkflowFunc func(handoffs HandoffRepo, sessions SessionRepo, workflow WorkflowRepo, pollInterval time.Duration, logger *slog.Logger) EventBroker
 
 // NewPresetServiceFunc is the constructor contract for service.NewPresetService.
 type NewPresetServiceFunc func(presets PresetRepo) PresetService

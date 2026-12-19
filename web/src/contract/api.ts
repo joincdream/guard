@@ -2,6 +2,7 @@
 // DEV/TEST read-only.
 
 import type {
+  ApplyWorkflowPresetRequest,
   ApproveMessageRequest,
   ApproveMessageResponse,
   ApprovePreset,
@@ -11,6 +12,7 @@ import type {
   ErrorCode,
   FileContentResponse,
   HandoffsUpdatedEventData,
+  ImportWorkflowYAMLRequest,
   Message,
   OverviewResponse,
   PauseSessionRequest,
@@ -20,6 +22,7 @@ import type {
   ResetViolationsResponse,
   ResumeSessionRequest,
   ResumeSessionResponse,
+  RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
   SessionListResponse,
@@ -37,8 +40,15 @@ import type {
   UpdateSessionScopeRequest,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
+  UpdateWorkflowPolicyRequest,
   VaultListResponse,
   VaultSummary,
+  WorkflowAuditsResponse,
+  WorkflowExportResponse,
+  WorkflowPolicyResponse,
+  WorkflowRevisionsResponse,
+  WorkflowSimulateRequest,
+  WorkflowSimulateResponse,
   WorkspacePoliciesResponse,
 } from './schema';
 
@@ -50,7 +60,20 @@ export interface ApiErrorShape {
   readonly details?: Record<string, unknown>;
 }
 
-export interface ApiClient {
+export interface WorkflowApiClient {
+  getWorkflow(): Promise<WorkflowPolicyResponse>;
+  updateWorkflow(req: UpdateWorkflowPolicyRequest): Promise<WorkflowPolicyResponse>;
+  applyWorkflowPreset(req: ApplyWorkflowPresetRequest): Promise<WorkflowPolicyResponse>;
+  resetWorkflowToYAML(): Promise<WorkflowPolicyResponse>;
+  importWorkflowFromYAML(req?: ImportWorkflowYAMLRequest): Promise<WorkflowPolicyResponse>;
+  exportWorkflowYAML(): Promise<WorkflowExportResponse>;
+  simulateWorkflow(req: WorkflowSimulateRequest): Promise<WorkflowSimulateResponse>;
+  listWorkflowRevisions(limit?: number): Promise<WorkflowRevisionsResponse>;
+  rollbackWorkflow(req: RollbackWorkflowRequest): Promise<WorkflowPolicyResponse>;
+  listWorkflowAudits(params?: { decision?: string; limit?: number }): Promise<WorkflowAuditsResponse>;
+}
+
+export interface ApiClient extends Partial<WorkflowApiClient> {
   getOverview(): Promise<OverviewResponse>;
   listThreads(filter?: ThreadFilter): Promise<ThreadListResponse>;
   getThread(rootId: string): Promise<ThreadDetailResponse>;

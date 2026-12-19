@@ -40,6 +40,8 @@ type MessageDetails struct {
 	// review
 	Questions []string `json:"questions,omitempty"`
 	Options   []string `json:"options,omitempty"`
+	// escalation
+	Escalation bool `json:"escalation,omitempty"`
 }
 
 // MessageResolution holds the outcome recorded when a message is resolved.
@@ -78,13 +80,14 @@ type Message struct {
 
 // OverviewResponse summarizes workspace sessions and mailbox counts for the dashboard header.
 type OverviewResponse struct {
-	WorkspaceRoot        string         `json:"workspace_root"`
-	ActiveSessions       int            `json:"active_sessions"`
-	BlockedSessions      int            `json:"blocked_sessions"`
-	PendingApprovalCount int            `json:"pending_approval_count"`
-	ActiveThreadsCount   int            `json:"active_threads_count"` // Count of open threads in v3
-	ClosedThreadsCount   int            `json:"closed_threads_count"` // Count of closed threads in v3
-	StatusCounts         map[string]int `json:"status_counts"`
+	WorkspaceRoot        string                 `json:"workspace_root"`
+	ActiveSessions       int                    `json:"active_sessions"`
+	BlockedSessions      int                    `json:"blocked_sessions"`
+	PendingApprovalCount int                    `json:"pending_approval_count"`
+	ActiveThreadsCount   int                    `json:"active_threads_count"` // Count of open threads in v3
+	ClosedThreadsCount   int                    `json:"closed_threads_count"` // Count of closed threads in v3
+	StatusCounts         map[string]int         `json:"status_counts"`
+	Workflow             *WorkflowOverviewBadge `json:"workflow,omitempty"`
 }
 
 // ThreadFilter narrows the mailbox thread listing.
@@ -127,16 +130,17 @@ type GitDiffStat struct {
 
 // ThreadDetailResponse returns all messages in a thread together with review context.
 type ThreadDetailResponse struct {
-	RootID           string         `json:"root_id"`
-	Subject          string         `json:"subject"`
-	ThreadStatus     string         `json:"thread_status"` // "open" | "closed"
-	ClosedBy         string         `json:"closed_by,omitempty"`
-	ClosedAt         *time.Time     `json:"closed_at,omitempty"`
-	BoardPath        string         `json:"board_path"`
-	BoardMarkdown    string         `json:"board_markdown"`
-	GitDiffStat      GitDiffStat    `json:"git_diff_stat"`
-	SenderViolations map[string]int `json:"sender_violations"`
-	Messages         []Message      `json:"messages"`
+	RootID           string                    `json:"root_id"`
+	Subject          string                    `json:"subject"`
+	ThreadStatus     string                    `json:"thread_status"` // "open" | "closed"
+	ClosedBy         string                    `json:"closed_by,omitempty"`
+	ClosedAt         *time.Time                `json:"closed_at,omitempty"`
+	BoardPath        string                    `json:"board_path"`
+	BoardMarkdown    string                    `json:"board_markdown"`
+	GitDiffStat      GitDiffStat               `json:"git_diff_stat"`
+	SenderViolations map[string]int            `json:"sender_violations"`
+	WorkflowGates    *ThreadGateStatusResponse `json:"workflow_gates,omitempty"`
+	Messages         []Message                 `json:"messages"`
 }
 
 // ThreadStateResponse is returned when toggling a thread's open/closed state.

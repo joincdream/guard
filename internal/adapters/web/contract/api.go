@@ -8,6 +8,7 @@ type RouterConfig struct {
 	Threads       ThreadService
 	Sessions      SessionService
 	TrustPolicy   TrustPolicyService
+	Workflow      WorkflowService
 	Files         FileService
 	Presets       PresetService
 	Events        EventBroker

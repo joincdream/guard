@@ -18,6 +18,7 @@ import StatusBadge from '../ui/StatusBadge.vue';
 import BoardViewer from './BoardViewer.vue';
 import GitDiffPanel from './GitDiffPanel.vue';
 import MessageCard from './MessageCard.vue';
+import WorkflowGateStrip from './WorkflowGateStrip.vue';
 
 const props = defineProps<ThreadDetailPaneProps>();
 
@@ -174,6 +175,8 @@ const violationEntries = computed(() => {
             Session {{ sid.slice(0, 8) }} DENY: {{ count }}
           </button>
         </div>
+
+        <WorkflowGateStrip :workflow-gates="thread.workflow_gates" />
 
         <nav class="mt-1 flex items-center gap-2">
           <button

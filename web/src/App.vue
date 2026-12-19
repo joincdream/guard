@@ -2,12 +2,17 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { DEFAULT_LABEL_MODES, type MainViewMode } from './contract/components';
 import type {
+  ApplyWorkflowPresetRequest,
+  ImportWorkflowYAMLRequest,
   Message,
   RegisterVaultRequest,
+  RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   ThreadBoxFilter,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
+  UpdateWorkflowPolicyRequest,
+  WorkflowSimulateRequest,
 } from './contract/schema';
 import FilePreviewDrawer from './components/file/FilePreviewDrawer.vue';
 import AddVaultModal from './components/layout/AddVaultModal.vue';
@@ -32,6 +37,7 @@ import { usePolicyStore } from './stores/usePolicyStore';
 import { useSessionStore } from './stores/useSessionStore';
 import { useThreadStore } from './stores/useThreadStore';
 import { useVaultStore } from './stores/useVaultStore';
+import { useWorkflowStore } from './stores/useWorkflowStore';
 
 const threadStore = useThreadStore();
 const sessionStore = useSessionStore();
@@ -40,6 +46,7 @@ const fileStore = useFileStore();
 const eventSync = useEventSync();
 const logStore = useLogStore();
 const vaultStore = useVaultStore();
+const workflowStore = useWorkflowStore();
 
 const activeView = ref<MainViewMode>('thread_list');
 const policyActiveMode = ref<string>('dev');
@@ -221,11 +228,18 @@ async function handleSelectPolicies(): Promise<void> {
   await Promise.all([
     policyStore.fetchPolicies(),
     policyStore.fetchTrustPolicy(),
+    workflowStore.fetchWorkflow(),
+    workflowStore.fetchRevisions(),
+    workflowStore.fetchAudits(),
   ]);
 }
 
 async function handleJumpPending(): Promise<void> {
   await handleSelectBox('pending_approval');
+}
+
+async function handleJumpWorkflow(): Promise<void> {
+  await handleSelectPolicies();
 }
 
 async function handleOpenPolicyRule(mode: string, ruleName: string): Promise<void> {
@@ -574,6 +588,103 @@ async function handleResetTrustPolicyOverride(): Promise<void> {
   }
 }
 
+async function handleSaveWorkflow(req: UpdateWorkflowPolicyRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await workflowStore.updateWorkflow(req);
+    await Promise.all([
+      workflowStore.fetchRevisions(),
+      threadStore.fetchOverview(),
+    ]);
+    logger?.success('action', `워크플로우 가드 v${resp.version} 저장 완료`, { toast: true });
+  } catch (err: unknown) {
+    logActionError(err, '워크플로우 가드 저장에 실패했습니다');
+  }
+}
+
+async function handleApplyWorkflowPreset(req: ApplyWorkflowPresetRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await workflowStore.applyPreset(req);
+    await Promise.all([
+      workflowStore.fetchRevisions(),
+      threadStore.fetchOverview(),
+    ]);
+    logger?.success('action', `워크플로우 프리셋 '${resp.preset_id}' 적용 완료 (v${resp.version})`, {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '워크플로우 프리셋 적용에 실패했습니다');
+  }
+}
+
+async function handleResetWorkflowToYAML(): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    await workflowStore.resetToYAML();
+    await threadStore.fetchOverview();
+    logger?.info('action', '워크플로우 가드를 YAML 기본값으로 복원했습니다', { toast: true });
+  } catch (err: unknown) {
+    logActionError(err, '워크플로우 YAML 복원에 실패했습니다');
+  }
+}
+
+async function handleImportWorkflowFromYAML(req?: ImportWorkflowYAMLRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await workflowStore.importFromYAML(req);
+    await Promise.all([
+      workflowStore.fetchRevisions(),
+      threadStore.fetchOverview(),
+    ]);
+    logger?.success('action', `guard-policy.yaml을 DB v${resp.version}로 불러왔습니다`, {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, 'YAML 불러오기에 실패했습니다');
+  }
+}
+
+async function handleExportWorkflowYAML(): Promise<void> {
+  try {
+    await workflowStore.exportYAML();
+  } catch (err: unknown) {
+    logActionError(err, 'YAML 내보내기에 실패했습니다');
+  }
+}
+
+async function handleSimulateWorkflow(req: WorkflowSimulateRequest): Promise<void> {
+  try {
+    await workflowStore.simulate(req);
+  } catch (err: unknown) {
+    logActionError(err, '시뮬레이션 실행에 실패했습니다');
+  }
+}
+
+async function handleRollbackWorkflow(req: RollbackWorkflowRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await workflowStore.rollback(req);
+    await Promise.all([
+      workflowStore.fetchRevisions(),
+      threadStore.fetchOverview(),
+    ]);
+    logger?.success('action', `v${req.version}로 롤백 완료 (활성 v${resp.version})`, {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '워크플로우 롤백에 실패했습니다');
+  }
+}
+
+async function handleRefreshWorkflowAudits(decision?: string): Promise<void> {
+  await workflowStore.fetchAudits(decision ? { decision } : undefined);
+}
+
+async function handleRefreshWorkflowRevisions(): Promise<void> {
+  await workflowStore.fetchRevisions();
+}
+
 async function handleUpdateSessionMode(sessionId: string, mode: string): Promise<void> {
   const logger = getOptionalLogger();
   mutatingSession.value = true;
@@ -651,6 +762,13 @@ function resetVaultScopedUiState(): void {
   activeTargetMessage.value = null;
   modalError.value = null;
   highlightRuleName.value = null;
+  workflowStore.workflow = null;
+  workflowStore.revisions = [];
+  workflowStore.audits = [];
+  workflowStore.recentDenyCount = 0;
+  workflowStore.clearSimulation();
+  workflowStore.exportedYAML = null;
+  workflowStore.error = null;
   if (activeView.value === 'thread_detail' || activeView.value === 'session_detail') {
     activeView.value = 'thread_list';
   }
@@ -661,6 +779,13 @@ watch(
   (next, prev) => {
     if (prev && next !== prev) {
       resetVaultScopedUiState();
+      if (next && activeView.value === 'policy_catalog') {
+        void Promise.all([
+          workflowStore.fetchWorkflow(),
+          workflowStore.fetchRevisions(),
+          workflowStore.fetchAudits(),
+        ]);
+      }
     }
   },
 );
@@ -668,6 +793,11 @@ watch(
 async function handleSelectVault(id: string): Promise<void> {
   resetVaultScopedUiState();
   await vaultStore.selectVault(id);
+  await Promise.all([
+    workflowStore.fetchWorkflow(),
+    workflowStore.fetchRevisions(),
+    workflowStore.fetchAudits(),
+  ]);
 }
 
 function handleOpenAddVault(): void {
@@ -752,6 +882,7 @@ onBeforeUnmount(() => {
     @request-notification="handleRequestNotification"
     @toggle-log-drawer="logStore.toggleDrawer"
     @jump-pending="handleJumpPending"
+    @jump-workflow="handleJumpWorkflow"
     @toggle-strict-hitl="handleToggleStrictHitl"
     @select-vault="handleSelectVault"
     @open-add-vault="handleOpenAddVault"
@@ -803,6 +934,16 @@ onBeforeUnmount(() => {
         :policies="policyStore.policies"
         :trust-policy="policyStore.trustPolicy"
         :saving-trust-policy="policyStore.savingTrustPolicy"
+        :workflow="workflowStore.workflow"
+        :workflow-revisions="workflowStore.revisions"
+        :workflow-audits="workflowStore.audits"
+        :workflow-simulation="workflowStore.simulationResult"
+        :workflow-exported-y-a-m-l="workflowStore.exportedYAML"
+        :workflow-loading="workflowStore.loading"
+        :workflow-saving="workflowStore.saving"
+        :workflow-simulating="workflowStore.simulating"
+        :workflow-error="workflowStore.error"
+        :threads="threadStore.threads"
         :active-mode="policyActiveMode"
         :highlight-rule-name="highlightRuleName"
         :loading="policyStore.loading"
@@ -811,6 +952,15 @@ onBeforeUnmount(() => {
         @select-mode="handleSelectPolicyMode"
         @update-trust-policy="handleUpdateTrustPolicy"
         @reset-trust-policy-override="handleResetTrustPolicyOverride"
+        @save-workflow="handleSaveWorkflow"
+        @apply-workflow-preset="handleApplyWorkflowPreset"
+        @reset-workflow-to-y-a-m-l="handleResetWorkflowToYAML"
+        @import-workflow-from-y-a-m-l="handleImportWorkflowFromYAML"
+        @export-workflow-y-a-m-l="handleExportWorkflowYAML"
+        @simulate-workflow="handleSimulateWorkflow"
+        @rollback-workflow="handleRollbackWorkflow"
+        @refresh-workflow-audits="handleRefreshWorkflowAudits"
+        @refresh-workflow-revisions="handleRefreshWorkflowRevisions"
       />
       <ThreadDetailPane
         v-else-if="activeView === 'thread_detail'"

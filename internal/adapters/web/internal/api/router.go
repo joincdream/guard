@@ -26,6 +26,9 @@ func NewRouter(cfg contract.RouterConfig) http.Handler {
 	trustPolicy := &trustPolicyHandler{svc: cfg.TrustPolicy, vaults: cfg.Vaults}
 	trustPolicy.register(mux)
 
+	workflow := &workflowHandler{svc: cfg.Workflow, vaults: cfg.Vaults}
+	workflow.register(mux)
+
 	files := &fileHandler{svc: cfg.Files, vaults: cfg.Vaults}
 	files.register(mux)
 

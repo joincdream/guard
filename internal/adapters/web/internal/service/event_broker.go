@@ -23,6 +23,7 @@ const (
 type eventBroker struct {
 	handoffs     contract.HandoffRepo
 	sessions     contract.SessionRepo
+	workflow     contract.WorkflowRepo
 	pollInterval time.Duration
 	logger       *slog.Logger
 	notifyCh     chan struct{}
@@ -37,6 +38,7 @@ type eventBroker struct {
 	prevThreads  map[string]string
 	prevPending  map[string]struct{}
 	prevSessions map[string]string
+	prevAuditID  int64
 	pollErrState map[string]pollErrorRecord
 }
 
@@ -60,6 +62,18 @@ func NewEventBroker(
 	pollInterval time.Duration,
 	logger *slog.Logger,
 ) contract.EventBroker {
+	return NewEventBrokerWithWorkflow(handoffs, sessions, nil, pollInterval, logger)
+}
+
+// NewEventBrokerWithWorkflow creates a contract.EventBroker whose polling digest also tracks
+// Workflow Guard audit log changes so CLI denials update connected dashboards within 500ms.
+func NewEventBrokerWithWorkflow(
+	handoffs contract.HandoffRepo,
+	sessions contract.SessionRepo,
+	workflow contract.WorkflowRepo,
+	pollInterval time.Duration,
+	logger *slog.Logger,
+) contract.EventBroker {
 	if pollInterval <= 0 {
 		pollInterval = defaultBrokerPollInterval
 	}
@@ -69,6 +83,7 @@ func NewEventBroker(
 	b := &eventBroker{
 		handoffs:     handoffs,
 		sessions:     sessions,
+		workflow:     workflow,
 		pollInterval: pollInterval,
 		logger:       logger,
 		notifyCh:     make(chan struct{}, 1),
@@ -234,6 +249,11 @@ func (b *eventBroker) seedBaseline(ctx context.Context) {
 	if sessOK && msgOK {
 		b.prevSessions = snapshotSessionFingerprints(sessions, msgs, time.Now())
 	}
+	if b.workflow != nil {
+		if latestID, err := b.workflow.LatestAuditID(ctx); err == nil {
+			b.prevAuditID = latestID
+		}
+	}
 }
 
 func (b *eventBroker) pollOnce(ctx context.Context) {
@@ -254,6 +274,33 @@ func (b *eventBroker) pollOnce(ctx context.Context) {
 	if sessOK && msgOK {
 		b.diffAndBroadcastSessions(sessions, msgs, now)
 	}
+
+	b.diffAndBroadcastWorkflowAudit(ctx, now)
+}
+
+func (b *eventBroker) diffAndBroadcastWorkflowAudit(ctx context.Context, now time.Time) {
+	if b.workflow == nil {
+		return
+	}
+	latestID, err := b.workflow.LatestAuditID(ctx)
+	if err != nil {
+		b.logger.Warn("event broker failed to query latest workflow audit id", "error", err)
+		b.emitPollError("workflow_audit", err)
+		return
+	}
+	delete(b.pollErrState, "workflow_audit")
+	if latestID == b.prevAuditID {
+		return
+	}
+	b.prevAuditID = latestID
+	b.broadcast(schema.SSEEvent{
+		Type: schema.SSEEventHandoffsUpdated,
+		Data: schema.HandoffsUpdatedEventData{
+			PendingApprovalCount: len(b.prevPending),
+			UpdatedRootIDs:       []string{},
+			Timestamp:            now,
+		},
+	})
 }
 
 func (b *eventBroker) fetchMessages(ctx context.Context, emitLog bool) ([]schema.Message, bool) {

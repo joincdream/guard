@@ -31,6 +31,7 @@ type threadService struct {
 	sessions      contract.SessionRepo
 	files         contract.FileReader
 	git           contract.GitInspector
+	workflow      contract.WorkflowRepo
 	events        contract.EventBroker
 }
 
@@ -45,12 +46,27 @@ func NewThreadService(
 	git contract.GitInspector,
 	events contract.EventBroker,
 ) contract.ThreadService {
+	return NewThreadServiceWithWorkflow(workspaceRoot, handoffs, sessions, files, git, nil, events)
+}
+
+// NewThreadServiceWithWorkflow creates a contract.ThreadService enriched with Workflow Guard
+// overview badge and per-thread gate evaluations.
+func NewThreadServiceWithWorkflow(
+	workspaceRoot string,
+	handoffs contract.HandoffRepo,
+	sessions contract.SessionRepo,
+	files contract.FileReader,
+	git contract.GitInspector,
+	workflow contract.WorkflowRepo,
+	events contract.EventBroker,
+) contract.ThreadService {
 	return &threadService{
 		workspaceRoot: workspaceRoot,
 		handoffs:      handoffs,
 		sessions:      sessions,
 		files:         files,
 		git:           git,
+		workflow:      workflow,
 		events:        events,
 	}
 }
@@ -96,6 +112,13 @@ func (s *threadService) Overview(ctx context.Context) (schema.OverviewResponse, 
 		}
 	}
 
+	var wfBadge *schema.WorkflowOverviewBadge
+	if s.workflow != nil {
+		if badge, wfErr := s.workflow.OverviewBadge(ctx); wfErr == nil {
+			wfBadge = badge
+		}
+	}
+
 	return schema.OverviewResponse{
 		WorkspaceRoot:        s.workspaceRoot,
 		ActiveSessions:       len(activeSessions),
@@ -104,6 +127,7 @@ func (s *threadService) Overview(ctx context.Context) (schema.OverviewResponse, 
 		ActiveThreadsCount:   openCount,
 		ClosedThreadsCount:   closedCount,
 		StatusCounts:         statusCounts,
+		Workflow:             wfBadge,
 	}, nil
 }
 
@@ -227,8 +251,20 @@ func (s *threadService) GetThread(ctx context.Context, rootID string) (schema.Th
 		BoardMarkdown:    boardMarkdown,
 		GitDiffStat:      gitDiff,
 		SenderViolations: senderViolations,
+		WorkflowGates:    s.evaluateWorkflowGates(ctx, trimmedRoot),
 		Messages:         msgs,
 	}, nil
+}
+
+func (s *threadService) evaluateWorkflowGates(ctx context.Context, rootID string) *schema.ThreadGateStatusResponse {
+	if s.workflow == nil {
+		return nil
+	}
+	gates, wfErr := s.workflow.EvaluateThreadGates(ctx, rootID)
+	if wfErr != nil {
+		return nil
+	}
+	return gates
 }
 
 func (s *threadService) SendMessage(ctx context.Context, req schema.SendMessageRequest) (schema.Message, error) {

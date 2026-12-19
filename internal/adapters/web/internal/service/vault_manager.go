@@ -28,6 +28,7 @@ type vaultRuntime struct {
 	threads       contract.ThreadService
 	sessions      contract.SessionService
 	trustPolicy   contract.TrustPolicyService
+	workflow      contract.WorkflowService
 	files         contract.FileService
 	events        contract.EventBroker
 
@@ -44,6 +45,7 @@ func (rt *vaultRuntime) WorkspaceRoot() string                    { return rt.wo
 func (rt *vaultRuntime) Threads() contract.ThreadService          { return rt.threads }
 func (rt *vaultRuntime) Sessions() contract.SessionService        { return rt.sessions }
 func (rt *vaultRuntime) TrustPolicy() contract.TrustPolicyService { return rt.trustPolicy }
+func (rt *vaultRuntime) Workflow() contract.WorkflowService       { return rt.workflow }
 func (rt *vaultRuntime) Files() contract.FileService              { return rt.files }
 func (rt *vaultRuntime) Events() contract.EventBroker             { return rt.events }
 
@@ -385,10 +387,11 @@ func (m *vaultManager) Resolve(ctx context.Context, vaultID string) (contract.Va
 		return nil, err
 	}
 
-	broker := NewEventBroker(repos.Handoffs, repos.Sessions, m.pollInterval, m.logger)
-	threads := NewThreadService(wsPath, repos.Handoffs, repos.Sessions, repos.Files, repos.Git, broker)
+	broker := NewEventBrokerWithWorkflow(repos.Handoffs, repos.Sessions, repos.Workflow, m.pollInterval, m.logger)
+	threads := NewThreadServiceWithWorkflow(wsPath, repos.Handoffs, repos.Sessions, repos.Files, repos.Git, repos.Workflow, broker)
 	sessions := NewSessionService(wsPath, repos.Sessions, repos.Handoffs, repos.Policies, broker)
 	trustPolicy := NewTrustPolicyService(repos.TrustPolicy, broker)
+	workflow := NewWorkflowService(repos.Workflow, broker)
 	files := NewFileService(repos.Files)
 
 	rt := &vaultRuntime{
@@ -398,6 +401,7 @@ func (m *vaultManager) Resolve(ctx context.Context, vaultID string) (contract.Va
 		threads:       threads,
 		sessions:      sessions,
 		trustPolicy:   trustPolicy,
+		workflow:      workflow,
 		files:         files,
 		events:        broker,
 		closeRepos:    closeRepos,

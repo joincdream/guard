@@ -68,6 +68,7 @@ func (r *handoffRepo) Send(ctx context.Context, req schema.SendMessageRequest, a
 		Targets:    cloneStrings(req.Targets),
 		Payload:    req.Payload,
 		Actor:      actor,
+		Escalate:   req.Details != nil && req.Details.Escalation,
 	})
 	if err != nil {
 		return schema.Message{}, mapHandoffErr(err)
@@ -278,6 +279,7 @@ func toHandoffDetails(d *schema.MessageDetails) *handoff.HandoffDetails {
 		Actual:             d.Actual,
 		Questions:          cloneStrings(d.Questions),
 		Options:            cloneStrings(d.Options),
+		Escalation:         d.Escalation,
 	}
 }
 
@@ -299,6 +301,7 @@ func toSchemaDetails(d *handoff.HandoffDetails) *schema.MessageDetails {
 		Actual:             d.Actual,
 		Questions:          cloneStrings(d.Questions),
 		Options:            cloneStrings(d.Options),
+		Escalation:         d.Escalation,
 	}
 }
 

@@ -305,6 +305,11 @@ const isLongLegacySummary = computed<boolean>(() => {
           :label="statusBadge.label"
           :tone="statusBadge.tone"
         />
+        <StatusBadge
+          v-if="message.details?.escalation"
+          label="ESCALATION"
+          tone="wait"
+        />
         <StatusBadge :label="message.type" />
         <span class="flex items-center gap-1 font-mono text-code font-semibold text-fg-primary">
           <span :title="formatNodeTooltip(message.from)">

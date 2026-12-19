@@ -29,19 +29,23 @@ var (
 	_ contract.NewSessionRepoFunc     = storage.NewSessionRepo
 	_ contract.NewPolicyRepoFunc      = storage.NewPolicyRepo
 	_ contract.NewTrustPolicyRepoFunc = storage.NewTrustPolicyRepo
+	_ contract.NewWorkflowRepoFunc    = storage.NewWorkflowRepo
 	_ contract.NewFileReaderFunc      = storage.NewFileReader
 	_ contract.NewGitInspectorFunc    = storage.NewGitInspector
 	_ contract.NewPresetRepoFunc      = storage.NewPresetRepo
 	_ contract.NewVaultRepoFunc       = storage.NewVaultRepo
 
 	// Service constructors
-	_ contract.NewThreadServiceFunc      = service.NewThreadService
-	_ contract.NewSessionServiceFunc     = service.NewSessionService
-	_ contract.NewTrustPolicyServiceFunc = service.NewTrustPolicyService
-	_ contract.NewFileServiceFunc        = service.NewFileService
-	_ contract.NewEventBrokerFunc        = service.NewEventBroker
-	_ contract.NewPresetServiceFunc      = service.NewPresetService
-	_ contract.NewVaultManagerFunc       = service.NewVaultManager
+	_ contract.NewThreadServiceFunc             = service.NewThreadService
+	_ contract.NewThreadServiceWithWorkflowFunc = service.NewThreadServiceWithWorkflow
+	_ contract.NewSessionServiceFunc            = service.NewSessionService
+	_ contract.NewTrustPolicyServiceFunc        = service.NewTrustPolicyService
+	_ contract.NewWorkflowServiceFunc           = service.NewWorkflowService
+	_ contract.NewFileServiceFunc               = service.NewFileService
+	_ contract.NewEventBrokerFunc               = service.NewEventBroker
+	_ contract.NewEventBrokerWithWorkflowFunc   = service.NewEventBrokerWithWorkflow
+	_ contract.NewPresetServiceFunc             = service.NewPresetService
+	_ contract.NewVaultManagerFunc              = service.NewVaultManager
 
 	// Middleware constructor
 	_ contract.NewMiddlewareSetFunc = middleware.NewMiddlewareSet
@@ -65,19 +69,23 @@ func TestWebInternalContractSurface(t *testing.T) {
 			"NewSessionRepo":     true,
 			"NewPolicyRepo":      true,
 			"NewTrustPolicyRepo": true,
+			"NewWorkflowRepo":    true,
 			"NewFileReader":      true,
 			"NewGitInspector":    true,
 			"NewPresetRepo":      true,
 			"NewVaultRepo":       true,
 		},
 		"service": {
-			"NewThreadService":      true,
-			"NewSessionService":     true,
-			"NewTrustPolicyService": true,
-			"NewFileService":        true,
-			"NewEventBroker":        true,
-			"NewPresetService":      true,
-			"NewVaultManager":       true,
+			"NewThreadService":             true,
+			"NewThreadServiceWithWorkflow": true,
+			"NewSessionService":            true,
+			"NewTrustPolicyService":        true,
+			"NewWorkflowService":           true,
+			"NewFileService":               true,
+			"NewEventBroker":               true,
+			"NewEventBrokerWithWorkflow":   true,
+			"NewPresetService":             true,
+			"NewVaultManager":              true,
 		},
 		"middleware": {
 			"NewMiddlewareSet": true,

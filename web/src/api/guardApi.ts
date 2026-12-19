@@ -1,11 +1,13 @@
-import type { ApiClient } from '../contract/api';
+import type { ApiClient, WorkflowApiClient } from '../contract/api';
 import type {
+  ApplyWorkflowPresetRequest,
   ApproveMessageRequest,
   ApproveMessageResponse,
   ApprovePreset,
   ApprovePresetListResponse,
   DeleteResponse,
   FileContentResponse,
+  ImportWorkflowYAMLRequest,
   Message,
   OverviewResponse,
   PauseSessionRequest,
@@ -15,6 +17,7 @@ import type {
   ResetViolationsResponse,
   ResumeSessionRequest,
   ResumeSessionResponse,
+  RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
   SessionListResponse,
@@ -29,13 +32,20 @@ import type {
   UpdateSessionScopeRequest,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
+  UpdateWorkflowPolicyRequest,
   VaultListResponse,
   VaultSummary,
+  WorkflowAuditsResponse,
+  WorkflowExportResponse,
+  WorkflowPolicyResponse,
+  WorkflowRevisionsResponse,
+  WorkflowSimulateRequest,
+  WorkflowSimulateResponse,
   WorkspacePoliciesResponse,
 } from '../contract/schema';
 import { createHttpClient, type HttpClientOptions } from './httpClient';
 
-export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
+export function createGuardApi(options: HttpClientOptions = {}): ApiClient & WorkflowApiClient {
   const http = createHttpClient(options);
 
   return {
@@ -187,6 +197,58 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
 
     unregisterVault(id: string): Promise<DeleteResponse> {
       return http.del<DeleteResponse>(`/api/vaults/${encodeURIComponent(id)}`);
+    },
+
+    getWorkflow(): Promise<WorkflowPolicyResponse> {
+      return http.get<WorkflowPolicyResponse>('/api/workflow');
+    },
+
+    updateWorkflow(req: UpdateWorkflowPolicyRequest): Promise<WorkflowPolicyResponse> {
+      return http.put<WorkflowPolicyResponse>('/api/workflow', req);
+    },
+
+    applyWorkflowPreset(req: ApplyWorkflowPresetRequest): Promise<WorkflowPolicyResponse> {
+      return http.post<WorkflowPolicyResponse>('/api/workflow/preset', req);
+    },
+
+    resetWorkflowToYAML(): Promise<WorkflowPolicyResponse> {
+      return http.del<WorkflowPolicyResponse>('/api/workflow');
+    },
+
+    importWorkflowFromYAML(req?: ImportWorkflowYAMLRequest): Promise<WorkflowPolicyResponse> {
+      return http.post<WorkflowPolicyResponse>('/api/workflow/import', req ?? {});
+    },
+
+    exportWorkflowYAML(): Promise<WorkflowExportResponse> {
+      return http.get<WorkflowExportResponse>('/api/workflow/export');
+    },
+
+    simulateWorkflow(req: WorkflowSimulateRequest): Promise<WorkflowSimulateResponse> {
+      return http.post<WorkflowSimulateResponse>('/api/workflow/simulate', req);
+    },
+
+    listWorkflowRevisions(limit?: number): Promise<WorkflowRevisionsResponse> {
+      const path = limit && limit > 0
+        ? `/api/workflow/revisions?limit=${encodeURIComponent(String(limit))}`
+        : '/api/workflow/revisions';
+      return http.get<WorkflowRevisionsResponse>(path);
+    },
+
+    rollbackWorkflow(req: RollbackWorkflowRequest): Promise<WorkflowPolicyResponse> {
+      return http.post<WorkflowPolicyResponse>('/api/workflow/rollback', req);
+    },
+
+    listWorkflowAudits(params?: { decision?: string; limit?: number }): Promise<WorkflowAuditsResponse> {
+      const qs = new URLSearchParams();
+      if (params?.decision) {
+        qs.set('decision', params.decision);
+      }
+      if (params?.limit && params.limit > 0) {
+        qs.set('limit', String(params.limit));
+      }
+      const query = qs.toString();
+      const path = query ? `/api/workflow/audit?${query}` : '/api/workflow/audit';
+      return http.get<WorkflowAuditsResponse>(path);
     },
   };
 }

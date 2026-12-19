@@ -56,6 +56,8 @@ export interface MessageDetails {
   // review
   questions?: string[];
   options?: string[];
+  // escalation
+  escalation?: boolean;
 }
 
 export interface MessageResolution {
@@ -104,6 +106,7 @@ export interface OverviewResponse {
   active_threads_count: number; // Count of open threads in v3
   closed_threads_count: number; // Count of closed threads in v3
   status_counts: Record<string, number>;
+  workflow?: WorkflowOverviewBadge;
 }
 
 export type ThreadBoxFilter = 'open' | 'pending_approval' | 'closed';
@@ -153,6 +156,7 @@ export interface ThreadDetailResponse {
   board_markdown: string;
   git_diff_stat: GitDiffStat;
   sender_violations: Record<string, number>;
+  workflow_gates?: ThreadGateStatusResponse;
   messages: Message[];
 }
 
@@ -489,4 +493,173 @@ export interface RegisterVaultRequest {
 export interface UpdateVaultRequest {
   name?: string;
   pinned?: boolean;
+}
+
+export type WorkflowSource = 'db' | 'yaml' | 'none';
+
+export interface WorkflowTransitionRuleView {
+  from: string;
+  to: string[];
+  types?: string[];
+  hint?: string;
+}
+
+export interface WorkflowGateRuleView {
+  name: string;
+  from: string;
+  to?: string;
+  types?: string[];
+  when_participated?: string[];
+  invalidated_by_types: string[];
+  hint?: string;
+}
+
+export interface WorkflowFinalReportPolicyView {
+  allowed_from?: string[];
+  allow_escalation_from?: string[];
+  required_gates?: WorkflowGateRuleView[];
+}
+
+export interface WorkflowPolicyView {
+  strict_transitions: boolean;
+  allowed_transitions: WorkflowTransitionRuleView[];
+  final_report: WorkflowFinalReportPolicyView;
+}
+
+export interface WorkflowPresetView {
+  id: string;
+  name: string;
+  description: string;
+  policy: WorkflowPolicyView;
+}
+
+export interface WorkflowOverviewBadge {
+  enabled: boolean;
+  source: WorkflowSource;
+  preset_id?: string;
+  version: number;
+  yaml_drift: boolean;
+  recent_deny_count: number;
+}
+
+export interface WorkflowGateStatusView {
+  name: string;
+  from: string;
+  to?: string;
+  types?: string[];
+  when_participated?: string[];
+  hint?: string;
+  applicable: boolean;
+  satisfied: boolean;
+  invalidated: boolean;
+  satisfied_by_ticket_id?: string;
+  satisfied_at?: string;
+  invalidated_by_ticket_id?: string;
+  invalidated_at?: string;
+}
+
+export interface ThreadGateStatusResponse {
+  enabled: boolean;
+  source: WorkflowSource;
+  preset_id?: string;
+  version: number;
+  all_satisfied: boolean;
+  final_report_modes?: string[];
+  gates: WorkflowGateStatusView[];
+}
+
+export interface WorkflowPolicyResponse {
+  workspace_root: string;
+  source: WorkflowSource;
+  version: number;
+  preset_id?: string;
+  yaml_drift: boolean;
+  effective: WorkflowPolicyView;
+  has_yaml_base: boolean;
+  yaml_base?: WorkflowPolicyView;
+  presets: WorkflowPresetView[];
+  available_modes: string[];
+  recent_deny_count: number;
+  updated_by?: string;
+  note?: string;
+  updated_at?: string;
+}
+
+export interface UpdateWorkflowPolicyRequest {
+  preset_id?: string;
+  policy: WorkflowPolicyView;
+  note?: string;
+}
+
+export interface ApplyWorkflowPresetRequest {
+  preset_id: string;
+  note?: string;
+}
+
+export interface ImportWorkflowYAMLRequest {
+  note?: string;
+}
+
+export interface WorkflowExportResponse {
+  yaml: string;
+  source: WorkflowSource;
+  version: number;
+  preset_id?: string;
+}
+
+export interface WorkflowSimulateRequest {
+  from_mode: string;
+  to_mode: string;
+  type: string;
+  thread_id?: string;
+  escalate?: boolean;
+}
+
+export interface WorkflowSimulateResponse {
+  allowed: boolean;
+  violation_code?: string;
+  reason?: string;
+  suggested_routes?: string[];
+  gates?: WorkflowGateStatusView[];
+  policy_source: WorkflowSource;
+  policy_version: number;
+  preset_id?: string;
+}
+
+export interface WorkflowRevisionView {
+  version: number;
+  preset_id: string;
+  policy: WorkflowPolicyView;
+  actor: string;
+  note?: string;
+  created_at: string;
+}
+
+export interface WorkflowRevisionsResponse {
+  revisions: WorkflowRevisionView[];
+}
+
+export interface RollbackWorkflowRequest {
+  version: number;
+  note?: string;
+}
+
+export interface WorkflowAuditView {
+  id: number;
+  thread_id?: string;
+  from_mode: string;
+  to_mode: string;
+  handoff_type: string;
+  escalate: boolean;
+  decision: string;
+  violation_code?: string;
+  reason?: string;
+  policy_version: number;
+  policy_source: WorkflowSource;
+  created_at: string;
+}
+
+export interface WorkflowAuditsResponse {
+  audits: WorkflowAuditView[];
+  recent_deny_count: number;
 }

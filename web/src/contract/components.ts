@@ -8,19 +8,30 @@
 import type { SSEConnectionState } from './api';
 import type { LogCategoryFilter, LogEntry, LogLevelFilter } from './logging';
 import type {
+  ApplyWorkflowPresetRequest,
   ApprovePreset,
+  ImportWorkflowYAMLRequest,
   Message,
   OverviewResponse,
   RegisterVaultRequest,
+  RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
+  ThreadGateStatusResponse,
   ThreadSummary,
   TrustPolicyResponse,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
+  UpdateWorkflowPolicyRequest,
   VaultSummary,
+  WorkflowAuditView,
+  WorkflowExportResponse,
+  WorkflowPolicyResponse,
+  WorkflowRevisionView,
+  WorkflowSimulateRequest,
+  WorkflowSimulateResponse,
   WorkspacePoliciesResponse,
 } from './schema';
 import type { ToastItem } from './store';
@@ -149,10 +160,50 @@ export interface SessionDetailPaneEmits {
   openPolicyRule: [mode: string, ruleName: string];
 }
 
+export interface WorkflowGateStripProps {
+  workflowGates: ThreadGateStatusResponse | null | undefined;
+}
+
+export interface WorkflowGuardPaneProps {
+  workflow: WorkflowPolicyResponse | null;
+  revisions: WorkflowRevisionView[];
+  audits: WorkflowAuditView[];
+  simulationResult?: WorkflowSimulateResponse | null;
+  exportedYAML?: WorkflowExportResponse | null;
+  threads?: ThreadSummary[];
+  loading?: boolean;
+  saving?: boolean;
+  simulating?: boolean;
+  error?: string | null;
+}
+
+export interface WorkflowGuardPaneEmits {
+  saveWorkflow: [req: UpdateWorkflowPolicyRequest];
+  applyPreset: [req: ApplyWorkflowPresetRequest];
+  resetWorkflowToYAML: [];
+  importWorkflowFromYAML: [req?: ImportWorkflowYAMLRequest];
+  exportWorkflowYAML: [];
+  simulateWorkflow: [req: WorkflowSimulateRequest];
+  rollbackWorkflow: [req: RollbackWorkflowRequest];
+  refreshAudits: [decision?: string];
+  refreshRevisions: [];
+}
+
 export interface PolicyCatalogPaneProps {
   policies: WorkspacePoliciesResponse | null;
   trustPolicy?: TrustPolicyResponse | null;
   savingTrustPolicy?: boolean;
+  workflow?: WorkflowPolicyResponse | null;
+  workflowRevisions?: WorkflowRevisionView[];
+  workflowAudits?: WorkflowAuditView[];
+  workflowSimulation?: WorkflowSimulateResponse | null;
+  workflowExportedYAML?: WorkflowExportResponse | null;
+  workflowLoading?: boolean;
+  workflowSaving?: boolean;
+  workflowSimulating?: boolean;
+  workflowError?: string | null;
+  threads?: ThreadSummary[];
+  initialFocusSection?: 'workflow' | 'trust' | 'rules' | null;
   activeMode: string;
   highlightRuleName?: string | null;
   loading: boolean;
@@ -164,6 +215,15 @@ export interface PolicyCatalogPaneEmits {
   selectMode: [mode: string];
   updateTrustPolicy: [req: UpdateTrustPolicyRequest];
   resetTrustPolicyOverride: [];
+  saveWorkflow: [req: UpdateWorkflowPolicyRequest];
+  applyWorkflowPreset: [req: ApplyWorkflowPresetRequest];
+  resetWorkflowToYAML: [];
+  importWorkflowFromYAML: [req?: ImportWorkflowYAMLRequest];
+  exportWorkflowYAML: [];
+  simulateWorkflow: [req: WorkflowSimulateRequest];
+  rollbackWorkflow: [req: RollbackWorkflowRequest];
+  refreshWorkflowAudits: [decision?: string];
+  refreshWorkflowRevisions: [];
 }
 
 export interface AppShellProps {
@@ -183,6 +243,7 @@ export interface AppShellEmits {
   requestNotification: [];
   toggleLogDrawer: [];
   jumpPending: [];
+  jumpWorkflow: [];
   toggleStrictHitl: [];
   selectVault: [id: string];
   openAddVault: [];

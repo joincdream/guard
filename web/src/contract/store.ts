@@ -11,11 +11,13 @@ import type {
   LogLevelFilter,
 } from './logging';
 import type {
+  ApplyWorkflowPresetRequest,
   ApproveMessageRequest,
   ApproveMessageResponse,
   ApprovePreset,
   DeleteResponse,
   FileContentResponse,
+  ImportWorkflowYAMLRequest,
   Message,
   OverviewResponse,
   RegisterVaultRequest,
@@ -23,6 +25,7 @@ import type {
   RejectMessageResponse,
   ResetViolationsResponse,
   ResumeSessionResponse,
+  RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
   SessionView,
@@ -33,8 +36,15 @@ import type {
   TrustPolicyResponse,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
+  UpdateWorkflowPolicyRequest,
   VaultListResponse,
   VaultSummary,
+  WorkflowAuditView,
+  WorkflowExportResponse,
+  WorkflowPolicyResponse,
+  WorkflowRevisionView,
+  WorkflowSimulateRequest,
+  WorkflowSimulateResponse,
   WorkspacePoliciesResponse,
 } from './schema';
 
@@ -101,6 +111,31 @@ export interface PolicyStoreContract {
   fetchTrustPolicy(): Promise<void>;
   updateTrustPolicy(req: UpdateTrustPolicyRequest): Promise<TrustPolicyResponse>;
   resetTrustPolicyOverride(): Promise<TrustPolicyResponse>;
+}
+
+export interface WorkflowStoreContract {
+  workflow: WorkflowPolicyResponse | null;
+  revisions: WorkflowRevisionView[];
+  audits: WorkflowAuditView[];
+  recentDenyCount: number;
+  simulationResult: WorkflowSimulateResponse | null;
+  exportedYAML: WorkflowExportResponse | null;
+  loading: boolean;
+  saving: boolean;
+  simulating: boolean;
+  error: string | null;
+
+  fetchWorkflow(): Promise<void>;
+  updateWorkflow(req: UpdateWorkflowPolicyRequest): Promise<WorkflowPolicyResponse>;
+  applyPreset(req: ApplyWorkflowPresetRequest): Promise<WorkflowPolicyResponse>;
+  resetToYAML(): Promise<WorkflowPolicyResponse>;
+  importFromYAML(req?: ImportWorkflowYAMLRequest): Promise<WorkflowPolicyResponse>;
+  exportYAML(): Promise<WorkflowExportResponse>;
+  simulate(req: WorkflowSimulateRequest): Promise<WorkflowSimulateResponse>;
+  fetchRevisions(limit?: number): Promise<void>;
+  rollback(req: RollbackWorkflowRequest): Promise<WorkflowPolicyResponse>;
+  fetchAudits(params?: { decision?: string; limit?: number }): Promise<void>;
+  clearSimulation(): void;
 }
 
 export interface FileStoreContract {

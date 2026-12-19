@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Bell, Lock, ScrollText, Shield, ShieldAlert, Zap } from 'lucide-vue-next';
+import { AlertTriangle, Bell, GitBranch, Lock, ScrollText, Shield, ShieldAlert, Zap } from 'lucide-vue-next';
 import type { AppShellEmits, AppShellProps } from '../../contract/components';
 import ActionButton from '../ui/ActionButton.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
@@ -30,6 +30,23 @@ const controlModeLabel = computed<string>(() => {
     return `HOTL (${props.trustPolicy?.effective.auto_approve_rules.length ?? 0})`;
   }
   return 'HITL';
+});
+
+const workflowBadge = computed(() => props.overview?.workflow ?? null);
+
+const workflowBadgeLabel = computed<string>(() => {
+  const wf = workflowBadge.value;
+  if (!wf || !wf.enabled) {
+    return 'WF: OFF';
+  }
+  const preset = wf.preset_id ? wf.preset_id : 'CUSTOM';
+  if (wf.source === 'db') {
+    return `WF: ${preset} v${wf.version}`;
+  }
+  if (wf.source === 'yaml') {
+    return `WF: ${preset} (YAML)`;
+  }
+  return 'WF: OFF';
 });
 </script>
 
@@ -97,6 +114,37 @@ const controlModeLabel = computed<string>(() => {
             <span>{{ isStrictHitl ? 'Strict HITL 해제' : 'Strict HITL' }}</span>
           </button>
         </div>
+
+        <button
+          v-if="workflowBadge"
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-badge border px-2 py-0.5 font-mono text-meta font-medium tracking-wide transition-opacity hover:opacity-85"
+          :class="
+            workflowBadge.yaml_drift || workflowBadge.recent_deny_count > 0
+              ? 'border-status-wait-border bg-status-wait-bg text-status-wait'
+              : workflowBadge.enabled
+                ? 'border-status-info-border bg-status-info-bg text-status-info'
+                : 'border-status-idle-border bg-status-idle-bg text-status-idle'
+          "
+          title="워크플로우 가드 관리 패널로 이동"
+          @click="emit('jumpWorkflow')"
+        >
+          <AlertTriangle
+            v-if="workflowBadge.yaml_drift"
+            class="h-3 w-3 shrink-0"
+          />
+          <GitBranch
+            v-else
+            class="h-3 w-3 shrink-0"
+          />
+          <span>{{ workflowBadgeLabel }}</span>
+          <span
+            v-if="workflowBadge.recent_deny_count > 0"
+            class="rounded-badge border border-status-blocked-border bg-status-blocked-bg px-1 font-mono text-code text-status-blocked"
+          >
+            {{ workflowBadge.recent_deny_count }}
+          </span>
+        </button>
 
         <div class="flex items-center gap-2">
           <StatusBadge :label="connectionState" />

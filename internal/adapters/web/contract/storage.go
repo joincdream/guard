@@ -60,6 +60,24 @@ type TrustPolicyRepo interface {
 	ResetOverride(ctx context.Context) (schema.TrustPolicyResponse, error)
 }
 
+// WorkflowRepo abstracts workspace-scoped Workflow Guard DB config, revisions, simulation,
+// thread gate evaluation, and enforcement audit queries.
+type WorkflowRepo interface {
+	Get(ctx context.Context) (schema.WorkflowPolicyResponse, error)
+	Save(ctx context.Context, req schema.UpdateWorkflowPolicyRequest, actor string) (schema.WorkflowPolicyResponse, error)
+	ApplyPreset(ctx context.Context, req schema.ApplyWorkflowPresetRequest, actor string) (schema.WorkflowPolicyResponse, error)
+	ResetToYAML(ctx context.Context) (schema.WorkflowPolicyResponse, error)
+	ImportFromYAML(ctx context.Context, req schema.ImportWorkflowYAMLRequest, actor string) (schema.WorkflowPolicyResponse, error)
+	ExportYAML(ctx context.Context) (schema.WorkflowExportResponse, error)
+	Simulate(ctx context.Context, req schema.WorkflowSimulateRequest) (schema.WorkflowSimulateResponse, error)
+	EvaluateThreadGates(ctx context.Context, rootID string) (*schema.ThreadGateStatusResponse, error)
+	OverviewBadge(ctx context.Context) (*schema.WorkflowOverviewBadge, error)
+	ListRevisions(ctx context.Context, limit int) (schema.WorkflowRevisionsResponse, error)
+	Rollback(ctx context.Context, req schema.RollbackWorkflowRequest, actor string) (schema.WorkflowPolicyResponse, error)
+	ListAudits(ctx context.Context, decision string, limit int) (schema.WorkflowAuditsResponse, error)
+	LatestAuditID(ctx context.Context) (int64, error)
+}
+
 // PolicyRepo loads guardrail policy details for a workspace.
 type PolicyRepo interface {
 	LoadForWorkspace(workspaceRoot string) PolicySnapshot
@@ -107,6 +125,9 @@ type NewPolicyRepoFunc func() PolicyRepo
 
 // NewTrustPolicyRepoFunc is the constructor contract for storage.NewTrustPolicyRepo.
 type NewTrustPolicyRepoFunc func(workspaceRoot string) TrustPolicyRepo
+
+// NewWorkflowRepoFunc is the constructor contract for storage.NewWorkflowRepo.
+type NewWorkflowRepoFunc func(workspaceRoot string) WorkflowRepo
 
 // NewFileReaderFunc is the constructor contract for storage.NewFileReader.
 type NewFileReaderFunc func(workspaceRoot string) FileReader

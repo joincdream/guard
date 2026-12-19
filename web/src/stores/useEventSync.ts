@@ -12,6 +12,7 @@ import { getStoreDependencies } from './registry';
 import { useSessionStore } from './useSessionStore';
 import { useThreadStore } from './useThreadStore';
 import { useVaultStore } from './useVaultStore';
+import { useWorkflowStore } from './useWorkflowStore';
 
 export const useEventSync = defineStore('eventSync', () => {
   const connectionState = ref<SSEConnectionState>('disconnected');
@@ -25,6 +26,7 @@ export const useEventSync = defineStore('eventSync', () => {
     const threadStore = useThreadStore();
     const sessionStore = useSessionStore();
     const vaultStore = useVaultStore();
+    const workflowStore = useWorkflowStore();
     let prevState: SSEConnectionState = connectionState.value;
 
     disconnect = events.connect({
@@ -51,6 +53,7 @@ export const useEventSync = defineStore('eventSync', () => {
       onHandoffsUpdated(data: HandoffsUpdatedEventData): void {
         void threadStore.fetchOverview();
         void threadStore.fetchThreads();
+        void workflowStore.fetchAudits();
         if (
           threadStore.selectedRootId !== null &&
           data.updated_root_ids.includes(threadStore.selectedRootId)
