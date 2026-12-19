@@ -3,7 +3,7 @@
 - **Jira 티켓**: `AG-7` (`https://joincdream.atlassian.net/browse/AG-7`) — `[Guard] 멀티 프로젝트(워크스페이스) 동시 실행 시 세션 격리 및 구분 기능`
 - **작성일**: 2026-12-12
 - **아키텍처 목표**: **Obsidian Vault 모델 완성** — 프로젝트 디렉토리 = 독립 Vault로 격리하고, **단일 `guard-web` 앱(포트 1개)**에서 여러 프로젝트의 핸드오프·세션·정책·Git Diff를 자유롭게 전환 관제
-- **상태**: 사전 리뷰(`hnd-20261212-b2add351`) 피드백 반영 완료 · Stage 1 계약 동결 준비 완료
+- **상태**: **Done (Stage 1~5 완료 · `main` 커밋 `f03343e` 반영)**
 
 ---
 
@@ -421,49 +421,49 @@ type UpdateVaultRequest struct {
 - [x] **Frontend 계약 (`PLAN`)**: `web/src/contract/{schema.ts, api.ts, store.ts, components.ts}`
 - [x] **OKF 번들 갱신 (`PLAN`)**: `doc/okf/{architecture.md, routing-map.md, contracts-and-design.md, log.md}`에 신규 Vault/세션 격리 파일 및 계약 목록 반영
 
-### Stage 2: Hub · CLI · TUI · Web Backend 구현 (DEV — Go)
-- [ ] **Session Hub 격리 (`DEV`)**: `internal/hub/session/{workspace.go, manager.go, gc.go}` (`NormalizeWorkspace`, `SameWorkspace`, `ListByWorkspace`, `CleanAndListByWorkspace`, `CleanStaleSessionsByWorkspace`, `DeleteByWorkspace`, `.inbox`/`.inbox.lock` 정리)
-- [ ] **Vault 레지스트리 구현 (`DEV`)**: `internal/hub/vault/registry.go` (`VaultID`, `~/.guard/workspaces.json` CRUD, `~/` 확장 및 시스템 루트 차단)
-- [ ] **Handoff / Launcher 격리 보완 (`DEV`)**: `internal/hub/handoff/coordinator.go`(`Approve` 워크스페이스 검증 + `reconcileWorkspaceScopes`), `internal/adapters/launcher/launcher.go`(`CleanStaleSessionsByWorkspace`)
-- [ ] **Web Storage 격리 (`DEV`)**: `internal/adapters/web/internal/storage/{session_repo.go, vault_repo.go}` (`NewSessionRepo(mgr, workspaceRoot)`, `Get`/`ResetViolations` 404 격리, `NewVaultRepo` + 에러 매핑)
-- [ ] **VaultManager & Runtime Pool (`DEV`)**: `internal/adapters/web/internal/service/vault_manager.go` (`depguard` 준수 순수 계약 기반 + DCL `VaultRuntime` 풀 + `HasHandoffStore` Lazy DB + 안전 종료 + 요약 폴러 `vaults_updated` SSE)
-- [ ] **Web API & Server 와이어링 (`DEV`)**: `internal/adapters/web/internal/api/{vault_handler.go, router.go, thread_handler.go, session_handler.go, file_handler.go, event_handler.go}`, `internal/adapters/web/server.go` (`OpenVaultRepos` 조립), `cmd/guard-web/main.go` (유효 Guard 루트 탐색 + 레거시 `queue.json` 이관 금지)
-- [ ] **TUI 격리 (`DEV`)**: `internal/adapters/tui/control_tower.go` (`CleanAndListByWorkspace`)
-- [ ] **CLI 격리 & i18n (`DEV`)**: `cmd/guard/main.go` (`guard status [--all-workspaces]`, `guard clean [--all] [--all-workspaces]`), `internal/i18n/locales/{ko,en}.json`
+### Stage 2: Hub · CLI · TUI · Web Backend 구현 (DEV — Go — 완료)
+- [x] **Session Hub 격리 (`DEV`)**: `internal/hub/session/{workspace.go, manager.go, gc.go}` (`NormalizeWorkspace`, `SameWorkspace`, `ListByWorkspace`, `CleanAndListByWorkspace`, `CleanStaleSessionsByWorkspace`, `DeleteByWorkspace`, `.inbox`/`.inbox.lock` 정리)
+- [x] **Vault 레지스트리 구현 (`DEV`)**: `internal/hub/vault/registry.go` (`VaultID`, `~/.guard/workspaces.json` CRUD, `~/` 확장 및 시스템 루트 차단)
+- [x] **Handoff / Launcher 격리 보완 (`DEV`)**: `internal/hub/handoff/coordinator.go`(`Approve` 워크스페이스 검증 + `reconcileWorkspaceScopes`), `internal/adapters/launcher/launcher.go`(`CleanStaleSessionsByWorkspace`)
+- [x] **Web Storage 격리 (`DEV`)**: `internal/adapters/web/internal/storage/{session_repo.go, vault_repo.go}` (`NewSessionRepo(mgr, workspaceRoot)`, `Get`/`ResetViolations` 404 격리, `NewVaultRepo` + 에러 매핑)
+- [x] **VaultManager & Runtime Pool (`DEV`)**: `internal/adapters/web/internal/service/vault_manager.go` (`depguard` 준수 순수 계약 기반 + DCL `VaultRuntime` 풀 + `HasHandoffStore` Lazy DB + 안전 종료 + 요약 폴러 `vaults_updated` SSE)
+- [x] **Web API & Server 와이어링 (`DEV`)**: `internal/adapters/web/internal/api/{vault_handler.go, router.go, thread_handler.go, session_handler.go, file_handler.go, event_handler.go}`, `internal/adapters/web/server.go` (`OpenVaultRepos` 조립), `cmd/guard-web/main.go` (유효 Guard 루트 탐색 + 레거시 `queue.json` 이관 금지)
+- [x] **TUI 격리 (`DEV`)**: `internal/adapters/tui/control_tower.go` (`CleanAndListByWorkspace`)
+- [x] **CLI 격리 & i18n (`DEV`)**: `cmd/guard/main.go` (`guard status [--all-workspaces]`, `guard clean [--all] [--all-workspaces]`), `internal/i18n/locales/{ko,en}.json`
 
-### Stage 3: Web Frontend Vault Switcher 구현 (DEV — Vue/TS)
-- [ ] **API/SSE 클라이언트**: `web/src/api/{httpClient.ts, guardApi.ts, sseClient.ts}` (`patch`, `?vault=<id>` 주입, `vaults` CRUD API, `vaults_updated` SSE)
-- [ ] **Pinia 스토어**: `web/src/stores/{useVaultStore.ts, useEventSync.ts, registry.ts}` (`restart()`, 활성 Vault 삭제 폴백, 요약 배지 갱신)
-- [ ] **UI 컴포넌트**: `web/src/components/layout/{VaultSwitcher.vue, AddVaultModal.vue, AppShell.vue}`, `web/src/App.vue`, `web/src/main.ts`
+### Stage 3: Web Frontend Vault Switcher 구현 (DEV — Vue/TS — 완료)
+- [x] **API/SSE 클라이언트**: `web/src/api/{httpClient.ts, guardApi.ts, sseClient.ts}` (`patch`, `?vault=<id>` 주입, `vaults` CRUD API, `vaults_updated` SSE)
+- [x] **Pinia 스토어**: `web/src/stores/{useVaultStore.ts, useEventSync.ts, registry.ts}` (`restart()`, 활성 Vault 삭제 폴백, 요약 배지 갱신)
+- [x] **UI 컴포넌트**: `web/src/components/layout/{VaultSwitcher.vue, AddVaultModal.vue, AppShell.vue}`, `web/src/App.vue`, `web/src/main.ts`
 
-### Stage 4: 테스트 작성 및 검증 (TEST)
-- [ ] `internal/hub/session/` 단위 테스트: `~/`·symlink 정규화, `ListByWorkspace`, `CleanAndListByWorkspace`(타 프로젝트 세션·`*.sock` 보존), `DeleteByWorkspace`(타 프로젝트 세션·소켓 보존 및 대상 `.inbox`/`.inbox.lock` 정리)
-- [ ] `internal/hub/vault/` 단위 테스트: `VaultID` 결정성, `Register`/`Get`/`Update`/`Unregister`/멱등성/시스템 루트 및 비-디렉토리 에러
-- [ ] `internal/hub/handoff/` 테스트: `Approve` 타 워크스페이스 `To.SessionID` 차단 및 `reconcileWorkspaceScopes` 격리
-- [ ] `internal/adapters/web/` 통합 테스트 (`-race`):
+### Stage 4: 테스트 작성 및 검증 (TEST — 완료)
+- [x] `internal/hub/session/` 단위 테스트: `~/`·symlink 정규화, `ListByWorkspace`, `CleanAndListByWorkspace`(타 프로젝트 세션·`*.sock` 보존), `DeleteByWorkspace`(타 프로젝트 세션·소켓 보존 및 대상 `.inbox`/`.inbox.lock` 정리)
+- [x] `internal/hub/vault/` 단위 테스트: `VaultID` 결정성, `Register`/`Get`/`Update`/`Unregister`/멱등성/시스템 루트 및 비-디렉토리 에러
+- [x] `internal/hub/handoff/` 테스트: `Approve` 타 워크스페이스 `To.SessionID` 차단 및 `reconcileWorkspaceScopes` 격리
+- [x] `internal/adapters/web/` 통합 테스트 (`-race`):
   - 단일 `guard-web` 서버에서 프로젝트 A·B 동시 등록/자동 감지, `GET /api/vaults` 배지 집계, 미초기화 Vault `.guard/state.db` 무생성
   - `?vault=A` vs `?vault=B`의 스레드·세션·정책·파일 완전 격리 및 동시 `Resolve` 레이스 없음
   - `?vault=A`로 프로젝트 B 세션 ID 조회/리셋 시 HTTP 404 차단
   - `GET/POST /api/vaults`, `GET/PATCH/DELETE /api/vaults/{id}` 전체 CRUD 동작(`201`/`200`/`400`/`404`) 및 런타임/서버 종료 시 열린 SQLite 스토어 클린업
   - `GET /api/events?vault=A`에서 `vaults_updated` 이벤트 수신 검증
-- [ ] `internal/adapters/tui/` & `cmd/guard/` 테스트: TUI 격리, `guard status [--all-workspaces]`, `guard clean --all` 타 프로젝트 보호
-- [ ] `web/` Vitest 단위 테스트: `useVaultStore` 전환/폴백, `VaultSwitcher` 배지·별칭 렌더링, `httpClient` `?vault=` 부착
+- [x] `internal/adapters/tui/` & `cmd/guard/` 테스트: TUI 격리, `guard status [--all-workspaces]`, `guard clean --all` 타 프로젝트 보호
+- [x] `web/` Vitest 단위 테스트: `useVaultStore` 전환/폴백, `VaultSwitcher` 배지·별칭 렌더링, `httpClient` `?vault=` 부착
 
-### Stage 5: 최종 리뷰 및 품질 게이트 (REVIEW)
-- [ ] `make gate-fast` 통과
-- [ ] `make review-web` 통과 (`go vet` + `lint-web` + `contract-check-web` + `go test -race` + `contract-check-frontend`)
-- [ ] `make test-frontend` 및 `make build-web-full` 통과
-- [ ] `go test -race ./internal/hub/session/... ./internal/hub/vault/... ./internal/hub/handoff/... ./internal/adapters/tui/... ./cmd/guard/...` 통과
+### Stage 5: 최종 리뷰 및 품질 게이트 (REVIEW — 완료)
+- [x] `make gate-fast` 통과
+- [x] `make review-web` 통과 (`go vet` + `lint-web` + `contract-check-web` + `go test -race` + `contract-check-frontend`)
+- [x] `make test-frontend` 및 `make build-web-full` 통과
+- [x] `go test -race ./internal/hub/session/... ./internal/hub/vault/... ./internal/hub/handoff/... ./internal/adapters/tui/... ./cmd/guard/...` 통과
 
 ---
 
 ## 6. 완료 기준 (Acceptance Criteria)
 
-- [ ] **단일 `guard-web`(포트 1개)**으로 프로젝트 A·B를 동시에 관제할 수 있으며, 실행 중인 세션의 프로젝트가 Vault 스위처에 자동 감지된다.
-- [ ] Vault 스위처에서 프로젝트 A ↔ B 전환 시 핸드오프·세션·정책·Git Diff·참조 파일이 즉시 전환되며 타 프로젝트 데이터가 혼입되지 않는다.
-- [ ] 프로젝트 A를 보고 있을 때 프로젝트 B에 승인 대기 핸드오프가 발생하면 Vault 스위처 배지(`+N`)에 실시간 반영된다.
-- [ ] 사용자가 `+ Vault 추가`(`~/` 홈 경로 확장 지원, 시스템 루트 `/` 차단)로 임의의 프로젝트 디렉토리를 등록·수정(별칭/고정)·제거할 수 있으며, 제거 시 디스크 파일은 건드리지 않는다.
-- [ ] 비-Guard 디렉토리(`$HOME` 등) 기동 및 미초기화 Vault 요약 폴링 시 빈 `.guard/state.db`를 디스크에 자동 생성하지 않으며, 레거시 `~/.guard/handoff/queue.json` 이관을 수행하지 않는다.
-- [ ] 프로젝트 A에서 `guard clean --all` 실행 시 프로젝트 B의 활성 세션 JSON 및 PTY 소켓(`*.sock`)이 삭제되지 않는다.
-- [ ] `guard status`·`guard top`은 기본 현재 워크스페이스만 표시하며, `guard status --all-workspaces`·`guard clean [--all] --all-workspaces`로 전역 관리가 가능하다.
-- [ ] `make gate-fast`, `make review-web`, `make test-frontend`, `make build-web-full` 모두 결함 0건으로 통과한다.
+- [x] **단일 `guard-web`(포트 1개)**으로 프로젝트 A·B를 동시에 관제할 수 있으며, 실행 중인 세션의 프로젝트가 Vault 스위처에 자동 감지된다.
+- [x] Vault 스위처에서 프로젝트 A ↔ B 전환 시 핸드오프·세션·정책·Git Diff·참조 파일이 즉시 전환되며 타 프로젝트 데이터가 혼입되지 않는다.
+- [x] 프로젝트 A를 보고 있을 때 프로젝트 B에 승인 대기 핸드오프가 발생하면 Vault 스위처 배지(`+N`)에 실시간 반영된다.
+- [x] 사용자가 `+ Vault 추가`(`~/` 홈 경로 확장 지원, 시스템 루트 `/` 차단)로 임의의 프로젝트 디렉토리를 등록·수정(별칭/고정)·제거할 수 있으며, 제거 시 디스크 파일은 건드리지 않는다.
+- [x] 비-Guard 디렉토리(`$HOME` 등) 기동 및 미초기화 Vault 요약 폴링 시 빈 `.guard/state.db`를 디스크에 자동 생성하지 않으며, 레거시 `~/.guard/handoff/queue.json` 이관을 수행하지 않는다.
+- [x] 프로젝트 A에서 `guard clean --all` 실행 시 프로젝트 B의 활성 세션 JSON 및 PTY 소켓(`*.sock`)이 삭제되지 않는다.
+- [x] `guard status`·`guard top`은 기본 현재 워크스페이스만 표시하며, `guard status --all-workspaces`·`guard clean [--all] --all-workspaces`로 전역 관리가 가능하다.
+- [x] `make gate-fast`, `make review-web`, `make test-frontend`, `make build-web-full` 모두 결함 0건으로 통과한다.

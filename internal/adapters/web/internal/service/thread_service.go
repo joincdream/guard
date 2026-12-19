@@ -262,7 +262,7 @@ func (s *threadService) ApproveMessage(ctx context.Context, id string, req schem
 		return schema.ApproveMessageResponse{}, err
 	}
 	s.notify()
-	if !res.Pushed && !res.Buffered && s.events != nil {
+	if !res.Pushed && !res.Buffered && res.PushReason != "human_ack_only" && s.events != nil {
 		meta := map[string]any{
 			"message_id":  res.Message.ID,
 			"push_reason": res.PushReason,

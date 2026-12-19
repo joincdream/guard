@@ -54,26 +54,26 @@ type MessageResolution struct {
 
 // Message represents a single email-style handoff message inside a thread.
 type Message struct {
-	ID           string             `json:"id"`
-	RootID       string             `json:"root_id"`
-	ParentID     string             `json:"parent_id,omitempty"`
-	WaitingForID string             `json:"waiting_for_id,omitempty"`
-	BoardPath    string             `json:"board_path"`
-	Type         string             `json:"type"`
-	From         NodeRef            `json:"from"`
-	To           NodeRef            `json:"to"`
-	Summary      string             `json:"summary"`
-	Details      *MessageDetails    `json:"details,omitempty"`
-	References   []string           `json:"references,omitempty"`
-	Targets      []string           `json:"targets,omitempty"`
-	Payload      string             `json:"payload,omitempty"`
+	ID             string             `json:"id"`
+	RootID         string             `json:"root_id"`
+	ParentID       string             `json:"parent_id,omitempty"`
+	WaitingForID   string             `json:"waiting_for_id,omitempty"`
+	BoardPath      string             `json:"board_path"`
+	Type           string             `json:"type"`
+	From           NodeRef            `json:"from"`
+	To             NodeRef            `json:"to"`
+	Summary        string             `json:"summary"`
+	Details        *MessageDetails    `json:"details,omitempty"`
+	References     []string           `json:"references,omitempty"`
+	Targets        []string           `json:"targets,omitempty"`
+	Payload        string             `json:"payload,omitempty"`
 	Status         string             `json:"status"`
 	Resolution     *MessageResolution `json:"resolution,omitempty"`
 	ApproveComment string             `json:"approve_comment,omitempty"`
 	RejectReason   string             `json:"reject_reason,omitempty"`
 	History        []StatusTransition `json:"history,omitempty"`
-	CreatedAt    time.Time          `json:"created_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 // OverviewResponse summarizes workspace sessions and mailbox counts for the dashboard header.

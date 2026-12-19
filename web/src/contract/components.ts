@@ -17,6 +17,8 @@ import type {
   ThreadBoxFilter,
   ThreadDetailResponse,
   ThreadSummary,
+  TrustPolicyResponse,
+  UpdateTrustPolicyRequest,
   UpdateVaultRequest,
   VaultSummary,
   WorkspacePoliciesResponse,
@@ -130,6 +132,8 @@ export interface SessionDetailPaneProps {
   session: SessionView | null;
   loading: boolean;
   resetting?: boolean;
+  mutating?: boolean;
+  availableModes?: readonly string[];
   error: string | null;
   backLabel?: string;
 }
@@ -137,12 +141,18 @@ export interface SessionDetailPaneProps {
 export interface SessionDetailPaneEmits {
   back: [];
   resetViolations: [sessionId: string];
+  updateMode: [sessionId: string, mode: string];
+  updateScope: [sessionId: string, paths: string[]];
+  pauseSession: [sessionId: string, reason?: string];
+  resumeSession: [sessionId: string, notify?: boolean];
   openThread: [rootId: string];
   openPolicyRule: [mode: string, ruleName: string];
 }
 
 export interface PolicyCatalogPaneProps {
   policies: WorkspacePoliciesResponse | null;
+  trustPolicy?: TrustPolicyResponse | null;
+  savingTrustPolicy?: boolean;
   activeMode: string;
   highlightRuleName?: string | null;
   loading: boolean;
@@ -152,6 +162,8 @@ export interface PolicyCatalogPaneProps {
 
 export interface PolicyCatalogPaneEmits {
   selectMode: [mode: string];
+  updateTrustPolicy: [req: UpdateTrustPolicyRequest];
+  resetTrustPolicyOverride: [];
 }
 
 export interface AppShellProps {
@@ -163,12 +175,15 @@ export interface AppShellProps {
   vaults?: VaultSummary[];
   activeVaultId?: string | null;
   otherVaultsPendingCount?: number;
+  trustPolicy?: TrustPolicyResponse | null;
+  togglingStrictHitl?: boolean;
 }
 
 export interface AppShellEmits {
   requestNotification: [];
   toggleLogDrawer: [];
   jumpPending: [];
+  toggleStrictHitl: [];
   selectVault: [id: string];
   openAddVault: [];
   updateVault: [id: string, req: UpdateVaultRequest];

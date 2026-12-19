@@ -97,6 +97,9 @@ func derivePushReason(res handoff.ApproveResult) string {
 	if res.Pushed {
 		return ""
 	}
+	if reason := strings.TrimSpace(res.PushReason); reason != "" {
+		return reason
+	}
 	if res.Buffered {
 		return "offline_buffered"
 	}
@@ -205,6 +208,16 @@ func (r *handoffRepo) DeleteMessage(ctx context.Context, id string) (string, err
 	return rootID, nil
 }
 
+func (r *handoffRepo) SyncSessionScope(ctx context.Context, mode, sessionID string) error {
+	if r.coord == nil {
+		return fmt.Errorf("%w: handoff coordinator is nil", contract.ErrInvalidInput)
+	}
+	if err := r.coord.SyncSessionScope(ctx, mode, sessionID); err != nil {
+		return mapHandoffErr(err)
+	}
+	return nil
+}
+
 func toSchemaThreadState(st handoff.ThreadState) schema.ThreadStateResponse {
 	return schema.ThreadStateResponse{
 		RootID:    st.RootID,
@@ -224,7 +237,9 @@ func mapHandoffErr(err error) error {
 		return fmt.Errorf("%w: %v", contract.ErrNotFound, err)
 	case errors.Is(err, handoff.ErrInvalidItem), errors.Is(err, handoff.ErrInvalidSessionID):
 		return fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
-	case errors.Is(err, handoff.ErrInvalidTransition), errors.Is(err, handoff.ErrParentNotActive):
+	case errors.Is(err, handoff.ErrInvalidTransition),
+		errors.Is(err, handoff.ErrParentNotActive),
+		errors.Is(err, handoff.ErrWorkflowViolation):
 		return fmt.Errorf("%w: %v", contract.ErrInvalidTransition, err)
 	default:
 		return err

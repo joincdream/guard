@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type {
   ResetViolationsResponse,
+  ResumeSessionResponse,
   SessionView,
 } from '../contract/schema';
 import type { SessionStoreContract } from '../contract/store';
@@ -12,6 +13,19 @@ export const useSessionStore = defineStore('session', () => {
   const selectedSessionId = ref<string | null>(null);
   const loading = ref<boolean>(false);
   const error = ref<string | null>(null);
+
+  function upsertSession(updated: SessionView): void {
+    const idx = sessions.value.findIndex((s) => s.id === updated.id);
+    if (idx >= 0) {
+      sessions.value = [
+        ...sessions.value.slice(0, idx),
+        updated,
+        ...sessions.value.slice(idx + 1),
+      ];
+    } else {
+      sessions.value = [updated, ...sessions.value];
+    }
+  }
 
   async function fetchSessions(): Promise<void> {
     const { api } = getStoreDependencies();
@@ -49,6 +63,63 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  async function updateMode(sessionId: string, mode: string): Promise<SessionView> {
+    const { api } = getStoreDependencies();
+    error.value = null;
+    try {
+      const updated = await api.updateSessionMode(sessionId, { mode });
+      upsertSession(updated);
+      return updated;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to update session mode');
+      throw err;
+    }
+  }
+
+  async function updateScope(sessionId: string, paths: string[]): Promise<SessionView> {
+    const { api } = getStoreDependencies();
+    error.value = null;
+    try {
+      const updated = await api.updateSessionScope(sessionId, {
+        allowed_write_paths: paths,
+      });
+      upsertSession(updated);
+      return updated;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to update session scope');
+      throw err;
+    }
+  }
+
+  async function pauseSession(sessionId: string, reason?: string): Promise<SessionView> {
+    const { api } = getStoreDependencies();
+    error.value = null;
+    try {
+      const updated = await api.pauseSession(sessionId, reason ? { reason } : undefined);
+      upsertSession(updated);
+      return updated;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to pause session');
+      throw err;
+    }
+  }
+
+  async function resumeSession(
+    sessionId: string,
+    notify?: boolean,
+  ): Promise<ResumeSessionResponse> {
+    const { api } = getStoreDependencies();
+    error.value = null;
+    try {
+      const res = await api.resumeSession(sessionId, { notify: Boolean(notify) });
+      upsertSession(res.session);
+      return res;
+    } catch (err: unknown) {
+      error.value = extractErrorMessage(err, 'Failed to resume session');
+      throw err;
+    }
+  }
+
   return {
     sessions,
     selectedSessionId,
@@ -58,6 +129,10 @@ export const useSessionStore = defineStore('session', () => {
     selectSession,
     clearSelection,
     resetViolations,
+    updateMode,
+    updateScope,
+    pauseSession,
+    resumeSession,
   };
 });
 

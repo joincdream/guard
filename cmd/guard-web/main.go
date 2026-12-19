@@ -13,8 +13,6 @@ import (
 	"strings"
 	"syscall"
 
-	"gopkg.in/yaml.v3"
-
 	"guard/internal/adapters/web"
 	"guard/internal/adapters/web/contract"
 	"guard/internal/core"
@@ -218,52 +216,5 @@ func openCoordinator(wsRoot string, sessMgr *session.Manager, logger *slog.Logge
 }
 
 func loadTrustPolicy(wsRoot string) handoff.TrustPolicy {
-	candidates := trustPolicyCandidates(wsRoot)
-	for _, p := range candidates {
-		// #nosec G304 -- Candidate paths are derived from GUARD_POLICY_PATH, workspace root, or user config dir.
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var raw struct {
-			Handoff *handoff.TrustPolicy `yaml:"handoff"`
-		}
-		if err := yaml.Unmarshal(data, &raw); err != nil || raw.Handoff == nil {
-			continue
-		}
-		tp := *raw.Handoff
-		if !strings.Contains(string(data), "require_manual_if_scope_lock") {
-			tp.RequireManualIfScopeLock = true
-		}
-		return tp
-	}
-	return handoff.TrustPolicy{RequireManualIfScopeLock: true}
-}
-
-func trustPolicyCandidates(wsRoot string) []string {
-	var out []string
-	seen := make(map[string]bool)
-	add := func(p string) {
-		trimmed := strings.TrimSpace(p)
-		if trimmed == "" {
-			return
-		}
-		cleaned := filepath.Clean(trimmed)
-		if !seen[cleaned] {
-			seen[cleaned] = true
-			out = append(out, cleaned)
-		}
-	}
-
-	if envPath := os.Getenv(policy.EnvPolicyPath); envPath != "" {
-		add(envPath)
-	}
-	if wsRoot != "" {
-		add(filepath.Join(wsRoot, policy.PolicyFileName))
-		add(filepath.Join(wsRoot, ".agents", policy.PolicyFileName))
-	}
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		add(filepath.Join(home, ".config", "guard", policy.PolicyFileName))
-	}
-	return out
+	return handoff.LoadBaseTrustPolicy(wsRoot)
 }

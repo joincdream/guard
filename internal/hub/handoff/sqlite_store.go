@@ -18,7 +18,10 @@ type sqliteStore struct {
 	db *sql.DB
 }
 
-var _ Store = (*sqliteStore)(nil)
+var (
+	_ Store         = (*sqliteStore)(nil)
+	_ WorkflowStore = (*sqliteStore)(nil)
+)
 
 const sqliteSchema = `
 CREATE TABLE IF NOT EXISTS handoff_tickets (
@@ -69,6 +72,43 @@ CREATE TABLE IF NOT EXISTS handoff_threads (
 );
 
 CREATE INDEX IF NOT EXISTS idx_threads_status ON handoff_threads(status);
+
+CREATE TABLE IF NOT EXISTS workflow_config (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    preset_id   TEXT NOT NULL DEFAULT 'custom',
+    version     INTEGER NOT NULL DEFAULT 1,
+    policy_json TEXT NOT NULL,
+    updated_by  TEXT NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    updated_at  DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_revisions (
+    version     INTEGER PRIMARY KEY,
+    preset_id   TEXT NOT NULL,
+    policy_json TEXT NOT NULL,
+    actor       TEXT NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_audit_logs (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id      TEXT NOT NULL DEFAULT '',
+    from_mode      TEXT NOT NULL DEFAULT '',
+    to_mode        TEXT NOT NULL DEFAULT '',
+    handoff_type   TEXT NOT NULL DEFAULT '',
+    escalate       INTEGER NOT NULL DEFAULT 0,
+    decision       TEXT NOT NULL,
+    violation_code TEXT NOT NULL DEFAULT '',
+    reason         TEXT NOT NULL DEFAULT '',
+    policy_version INTEGER NOT NULL DEFAULT 0,
+    policy_source  TEXT NOT NULL DEFAULT '',
+    created_at     DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_wf_audit_created  ON workflow_audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wf_audit_decision ON workflow_audit_logs(decision, created_at DESC);
 `
 
 // NewSQLiteStore opens (or initializes) a SQLite WAL-mode Store at dbPath.
@@ -1027,4 +1067,334 @@ func marshalOptionalSlice(s []string) (sql.NullString, error) {
 		return sql.NullString{}, err
 	}
 	return sql.NullString{String: string(b), Valid: true}, nil
+}
+
+// --- WorkflowStore implementation ---
+
+func (s *sqliteStore) GetWorkflowConfig(ctx context.Context) (*WorkflowConfigRecord, error) {
+	var (
+		rec        WorkflowConfigRecord
+		policyJSON string
+		updatedAt  time.Time
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT preset_id, version, policy_json, updated_by, note, updated_at
+FROM workflow_config
+WHERE id = 1`).Scan(&rec.PresetID, &rec.Version, &policyJSON, &rec.UpdatedBy, &rec.Note, &updatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get workflow config: %w", err)
+	}
+	if err := json.Unmarshal([]byte(policyJSON), &rec.Policy); err != nil {
+		return nil, fmt.Errorf("unmarshal workflow config policy: %w", err)
+	}
+	rec.UpdatedAt = updatedAt.UTC()
+	return &rec, nil
+}
+
+func (s *sqliteStore) SaveWorkflowConfig(ctx context.Context, presetID string, wf WorkflowPolicy, actor, note string) (WorkflowConfigRecord, error) {
+	if err := ValidateWorkflowPolicy(wf); err != nil {
+		return WorkflowConfigRecord{}, err
+	}
+	norm := normalizeWorkflowPolicy(wf)
+	policyBytes, err := json.Marshal(norm)
+	if err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("marshal workflow policy: %w", err)
+	}
+
+	pid := strings.ToLower(strings.TrimSpace(presetID))
+	if pid == "" {
+		pid = WorkflowPresetCustom
+	}
+	cleanActor := strings.TrimSpace(actor)
+	if cleanActor == "" {
+		cleanActor = "user"
+	}
+	cleanNote := strings.TrimSpace(note)
+	now := time.Now().UTC()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("begin save workflow config tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rec, err := saveWorkflowConfigTx(ctx, tx, pid, norm, string(policyBytes), cleanActor, cleanNote, now)
+	if err != nil {
+		return WorkflowConfigRecord{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("commit save workflow config tx: %w", err)
+	}
+	return rec, nil
+}
+
+func (s *sqliteStore) ClearWorkflowConfig(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM workflow_config WHERE id = 1`); err != nil {
+		return fmt.Errorf("clear workflow config: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) ListWorkflowRevisions(ctx context.Context, limit int) ([]WorkflowRevision, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT version, preset_id, policy_json, actor, note, created_at
+FROM workflow_revisions
+ORDER BY version DESC
+LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow revisions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]WorkflowRevision, 0)
+	for rows.Next() {
+		var (
+			rev        WorkflowRevision
+			policyJSON string
+			createdAt  time.Time
+		)
+		if err := rows.Scan(&rev.Version, &rev.PresetID, &policyJSON, &rev.Actor, &rev.Note, &createdAt); err != nil {
+			return nil, fmt.Errorf("scan workflow revision: %w", err)
+		}
+		if err := json.Unmarshal([]byte(policyJSON), &rev.Policy); err != nil {
+			return nil, fmt.Errorf("unmarshal workflow revision v%d: %w", rev.Version, err)
+		}
+		rev.CreatedAt = createdAt.UTC()
+		out = append(out, rev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflow revisions: %w", err)
+	}
+	return out, nil
+}
+
+func (s *sqliteStore) RollbackWorkflowConfig(ctx context.Context, targetVersion int, actor, note string) (WorkflowConfigRecord, error) {
+	if targetVersion <= 0 {
+		return WorkflowConfigRecord{}, fmt.Errorf("%w: target version must be positive", ErrInvalidItem)
+	}
+	cleanActor := strings.TrimSpace(actor)
+	if cleanActor == "" {
+		cleanActor = "user"
+	}
+	cleanNote := strings.TrimSpace(note)
+	if cleanNote == "" {
+		cleanNote = fmt.Sprintf("rollback to v%d", targetVersion)
+	}
+	now := time.Now().UTC()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("begin rollback workflow config tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		presetID   string
+		policyJSON string
+	)
+	err = tx.QueryRowContext(ctx, `
+SELECT preset_id, policy_json
+FROM workflow_revisions
+WHERE version = ?`, targetVersion).Scan(&presetID, &policyJSON)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return WorkflowConfigRecord{}, fmt.Errorf("%w: workflow revision v%d", ErrNotFound, targetVersion)
+		}
+		return WorkflowConfigRecord{}, fmt.Errorf("lookup workflow revision v%d: %w", targetVersion, err)
+	}
+
+	var wf WorkflowPolicy
+	if err := json.Unmarshal([]byte(policyJSON), &wf); err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("unmarshal workflow revision v%d: %w", targetVersion, err)
+	}
+	if err := ValidateWorkflowPolicy(wf); err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("invalid workflow revision v%d: %w", targetVersion, err)
+	}
+	norm := normalizeWorkflowPolicy(wf)
+	normBytes, err := json.Marshal(norm)
+	if err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("marshal rollback workflow policy: %w", err)
+	}
+
+	rec, err := saveWorkflowConfigTx(ctx, tx, presetID, norm, string(normBytes), cleanActor, cleanNote, now)
+	if err != nil {
+		return WorkflowConfigRecord{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("commit rollback workflow config tx: %w", err)
+	}
+	return rec, nil
+}
+
+func saveWorkflowConfigTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	presetID string,
+	norm WorkflowPolicy,
+	policyJSON string,
+	actor string,
+	note string,
+	now time.Time,
+) (WorkflowConfigRecord, error) {
+	var nextVersion int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM workflow_revisions`).Scan(&nextVersion); err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("allocate workflow revision version: %w", err)
+	}
+
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO workflow_config (id, preset_id, version, policy_json, updated_by, note, updated_at)
+VALUES (1, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	preset_id = excluded.preset_id,
+	version = excluded.version,
+	policy_json = excluded.policy_json,
+	updated_by = excluded.updated_by,
+	note = excluded.note,
+	updated_at = excluded.updated_at`,
+		presetID, nextVersion, policyJSON, actor, note, now,
+	)
+	if err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("upsert workflow_config: %w", err)
+	}
+
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO workflow_revisions (version, preset_id, policy_json, actor, note, created_at)
+VALUES (?, ?, ?, ?, ?, ?)`,
+		nextVersion, presetID, policyJSON, actor, note, now,
+	)
+	if err != nil {
+		return WorkflowConfigRecord{}, fmt.Errorf("insert workflow_revisions v%d: %w", nextVersion, err)
+	}
+
+	return WorkflowConfigRecord{
+		PresetID:  presetID,
+		Version:   nextVersion,
+		Policy:    norm,
+		UpdatedBy: actor,
+		Note:      note,
+		UpdatedAt: now,
+	}, nil
+}
+
+func (s *sqliteStore) AppendWorkflowAudit(ctx context.Context, entry WorkflowAuditEntry) error {
+	createdAt := entry.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	} else {
+		createdAt = createdAt.UTC()
+	}
+	escalateInt := 0
+	if entry.Escalate {
+		escalateInt = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO workflow_audit_logs (
+	thread_id, from_mode, to_mode, handoff_type, escalate,
+	decision, violation_code, reason, policy_version, policy_source, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		strings.TrimSpace(entry.ThreadID),
+		strings.ToLower(strings.TrimSpace(entry.FromMode)),
+		strings.ToLower(strings.TrimSpace(entry.ToMode)),
+		strings.ToLower(strings.TrimSpace(entry.HandoffType)),
+		escalateInt,
+		strings.ToLower(strings.TrimSpace(entry.Decision)),
+		strings.TrimSpace(entry.ViolationCode),
+		strings.TrimSpace(entry.Reason),
+		entry.PolicyVersion,
+		strings.TrimSpace(entry.PolicySource),
+		createdAt,
+	)
+	if err != nil {
+		return fmt.Errorf("append workflow audit: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) ListWorkflowAudits(ctx context.Context, decision string, limit int) ([]WorkflowAuditEntry, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	normDecision := strings.ToLower(strings.TrimSpace(decision))
+	if normDecision != "" {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT id, thread_id, from_mode, to_mode, handoff_type, escalate,
+       decision, violation_code, reason, policy_version, policy_source, created_at
+FROM workflow_audit_logs
+WHERE LOWER(decision) = ?
+ORDER BY created_at DESC, id DESC
+LIMIT ?`, normDecision, limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT id, thread_id, from_mode, to_mode, handoff_type, escalate,
+       decision, violation_code, reason, policy_version, policy_source, created_at
+FROM workflow_audit_logs
+ORDER BY created_at DESC, id DESC
+LIMIT ?`, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list workflow audits: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]WorkflowAuditEntry, 0)
+	for rows.Next() {
+		var (
+			e           WorkflowAuditEntry
+			escalateInt int
+			createdAt   time.Time
+		)
+		if err := rows.Scan(
+			&e.ID, &e.ThreadID, &e.FromMode, &e.ToMode, &e.HandoffType, &escalateInt,
+			&e.Decision, &e.ViolationCode, &e.Reason, &e.PolicyVersion, &e.PolicySource, &createdAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan workflow audit: %w", err)
+		}
+		e.Escalate = escalateInt != 0
+		e.CreatedAt = createdAt.UTC()
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflow audits: %w", err)
+	}
+	return out, nil
+}
+
+func (s *sqliteStore) CountWorkflowAuditsSince(ctx context.Context, decision string, since time.Time) (int, error) {
+	normDecision := strings.ToLower(strings.TrimSpace(decision))
+	sinceUTC := since.UTC()
+	var count int
+	var err error
+	if normDecision != "" {
+		err = s.db.QueryRowContext(ctx, `
+SELECT COUNT(*)
+FROM workflow_audit_logs
+WHERE LOWER(decision) = ? AND created_at >= ?`, normDecision, sinceUTC).Scan(&count)
+	} else {
+		err = s.db.QueryRowContext(ctx, `
+SELECT COUNT(*)
+FROM workflow_audit_logs
+WHERE created_at >= ?`, sinceUTC).Scan(&count)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("count workflow audits: %w", err)
+	}
+	return count, nil
+}
+
+func (s *sqliteStore) LatestWorkflowAuditID(ctx context.Context) (int64, error) {
+	var id int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM workflow_audit_logs`).Scan(&id); err != nil {
+		return 0, fmt.Errorf("latest workflow audit id: %w", err)
+	}
+	return id, nil
 }

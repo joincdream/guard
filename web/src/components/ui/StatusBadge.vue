@@ -15,6 +15,7 @@ const resolvedTone = computed<BadgeTone>(() => {
   const key = props.label.trim().toLowerCase();
   switch (key) {
     case 'wait':
+    case 'paused':
     case 'pending_approval':
     case '승인 대기':
     case 'reconnecting':

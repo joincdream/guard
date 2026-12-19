@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -95,6 +96,7 @@ type HandoffPolicy struct {
 	DefaultApproval          string                   `yaml:"default_approval,omitempty"`
 	AutoApproveRules         []HandoffAutoApproveRule `yaml:"auto_approve_rules,omitempty"`
 	RequireManualIfScopeLock *bool                    `yaml:"require_manual_if_scope_lock,omitempty"`
+	MaxAutoHops              int                      `yaml:"max_auto_hops,omitempty"`
 }
 
 // Policy defines the root policy ruleset.
@@ -107,11 +109,12 @@ type Policy struct {
 
 // EvalRequest encapsulates all inputs required to evaluate a single tool invocation.
 type EvalRequest struct {
-	Mode           string
-	ToolName       string
-	TargetPath     string
-	CommandLine    string
-	PathNormalizer PathNormalizer // Optional: nil이면 기존 순수 문자열 normalizePath 동작 유지
+	Mode              string
+	ToolName          string
+	TargetPath        string
+	CommandLine       string
+	AllowedWritePaths []string
+	PathNormalizer    PathNormalizer // Optional: nil이면 기존 순수 문자열 normalizePath 동작 유지
 }
 
 // Decision represents the outcome of evaluating a tool invocation against a Policy.
@@ -144,6 +147,11 @@ func EvaluateRequest(policy *Policy, req EvalRequest) Decision {
 				Reason:   reason,
 			}
 		}
+	}
+
+	// Scope Lock check: enforced consistently across all modes (including ALL/QA) for file write tools.
+	if dec, denied := evaluateScopeLock(req); denied {
+		return dec
 	}
 
 	normalizedMode := NormalizeMode(req.Mode)
@@ -189,4 +197,46 @@ func EvaluateRequest(policy *Policy, req EvalRequest) Decision {
 	}
 
 	return Decision{Allowed: true}
+}
+
+func evaluateScopeLock(req EvalRequest) (Decision, bool) {
+	if len(req.AllowedWritePaths) == 0 || strings.TrimSpace(req.TargetPath) == "" {
+		return Decision{}, false
+	}
+	if req.ToolName != "write_file" && req.ToolName != "edit_file" {
+		return Decision{}, false
+	}
+
+	allowed := make([]string, 0, len(req.AllowedWritePaths))
+	for _, p := range req.AllowedWritePaths {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			allowed = append(allowed, trimmed)
+		}
+	}
+	if len(allowed) == 0 {
+		return Decision{}, false
+	}
+
+	effectiveTarget := req.TargetPath
+	if req.PathNormalizer != nil {
+		if normalized := strings.TrimSpace(req.PathNormalizer.Normalize(req.TargetPath).MatchTarget()); normalized != "" {
+			effectiveTarget = normalized
+		}
+	}
+
+	for _, pattern := range allowed {
+		if MatchPattern(effectiveTarget, pattern) {
+			return Decision{}, false
+		}
+	}
+
+	return Decision{
+		Allowed:  false,
+		RuleName: "session-scope-lock",
+		Reason: fmt.Sprintf(
+			"[SCOPE LOCK] '%s' 경로는 현재 세션의 허용 쓰기 범위(%s) 밖입니다. 허용된 범위 내 파일만 수정하거나 운영자에게 Scope Lock 조정을 요청하세요.",
+			effectiveTarget,
+			strings.Join(allowed, ", "),
+		),
+	}, true
 }

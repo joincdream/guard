@@ -67,6 +67,9 @@ func (a *cliApp) run(args []string) int {
 	case "handoff":
 		return a.runHandoff(args[1:])
 
+	case "workflow":
+		return a.runWorkflow(args[1:])
+
 	case "dev", "test", "plan", "all":
 		return a.runModeCommand(core.NormalizeMode(cmd), args[1:])
 

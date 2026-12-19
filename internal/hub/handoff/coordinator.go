@@ -20,6 +20,7 @@ type coordinator struct {
 	workspaceRoot string
 	knownModes    []string
 	trust         TrustPolicy
+	workflow      *WorkflowPolicy
 	renderer      TemplateRenderer
 	now           func() time.Time
 }
@@ -49,11 +50,35 @@ func NewCoordinatorWithRenderer(
 	trust TrustPolicy,
 	renderer TemplateRenderer,
 ) (Coordinator, error) {
+	return NewCoordinatorWithWorkflow(store, board, sessMgr, workspaceRoot, knownModes, trust, nil, renderer)
+}
+
+// NewCoordinatorWithWorkflow constructs the Single Writer Handoff Coordinator with an optional
+// explicit WorkflowPolicy override and TemplateRenderer. When workflow is nil, effective workflow
+// policy is resolved dynamically (SQLite WorkflowStore > guard-policy.yaml > none).
+func NewCoordinatorWithWorkflow(
+	store Store,
+	board BoardWriter,
+	sessMgr *session.Manager,
+	workspaceRoot string,
+	knownModes []string,
+	trust TrustPolicy,
+	workflow *WorkflowPolicy,
+	renderer TemplateRenderer,
+) (Coordinator, error) {
 	if store == nil {
 		return nil, fmt.Errorf("%w: store is required", ErrInvalidItem)
 	}
 	if board == nil {
 		return nil, fmt.Errorf("%w: board writer is required", ErrInvalidItem)
+	}
+	var wfCopy *WorkflowPolicy
+	if workflow != nil {
+		if err := ValidateWorkflowPolicy(*workflow); err != nil {
+			return nil, err
+		}
+		norm := normalizeWorkflowPolicy(*workflow)
+		wfCopy = &norm
 	}
 	if renderer == nil {
 		var err error
@@ -69,6 +94,7 @@ func NewCoordinatorWithRenderer(
 		workspaceRoot: strings.TrimSpace(workspaceRoot),
 		knownModes:    append([]string(nil), knownModes...),
 		trust:         trust,
+		workflow:      wfCopy,
 		renderer:      renderer,
 		now:           time.Now,
 	}, nil
@@ -81,30 +107,9 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 		return HandoffItem{}, err
 	}
 
-	threadID := strings.TrimSpace(req.ThreadID)
-	parentID := strings.TrimSpace(req.ParentID)
-	rootID := id
-	if threadID != "" {
-		if !ValidSafeID(threadID) {
-			return HandoffItem{}, fmt.Errorf("%w: invalid thread_id %q", ErrInvalidItem, threadID)
-		}
-		if _, err := c.store.GetThreadState(ctx, threadID); err != nil {
-			return HandoffItem{}, err
-		}
-		rootID = threadID
-	} else if parentID != "" {
-		if !ValidSafeID(parentID) {
-			return HandoffItem{}, fmt.Errorf("%w: invalid parent_id %q", ErrInvalidItem, parentID)
-		}
-		parent, err := c.store.Get(ctx, parentID)
-		if err != nil {
-			return HandoffItem{}, err
-		}
-		if parent.RootID != "" {
-			rootID = parent.RootID
-		} else {
-			rootID = parent.ID
-		}
+	rootID, parentID, err := c.resolveSendRootID(ctx, id, req.ThreadID, req.ParentID)
+	if err != nil {
+		return HandoffItem{}, err
 	}
 
 	boardPath, err := c.board.BoardPath(rootID)
@@ -112,6 +117,7 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 		return HandoffItem{}, err
 	}
 
+	details, escalate := applyEscalationDetails(req.Details, req.Escalate)
 	item := HandoffItem{
 		ID:         id,
 		RootID:     rootID,
@@ -121,7 +127,7 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 		From:       normalizeNode(req.From),
 		To:         normalizeNode(req.To),
 		Summary:    strings.TrimSpace(req.Summary),
-		Details:    req.Details,
+		Details:    details,
 		References: cleanStringSlice(req.References),
 		Targets:    cleanStringSlice(req.Targets),
 		Payload:    strings.TrimSpace(req.Payload),
@@ -132,12 +138,23 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 	if err := item.ValidateWithModes(c.knownModes); err != nil {
 		return HandoffItem{}, err
 	}
+	if err := c.enforceWorkflowGuard(ctx, item, escalate, now); err != nil {
+		return HandoffItem{}, err
+	}
+
+	effectiveTrust, viaOverride, trustErrReason := c.effectiveTrustPolicy()
+	autoApproveEligible, autoApproveHoldReason := c.evaluateAutoApprove(ctx, effectiveTrust, trustErrReason, item)
+
+	initNote := "ticket created"
+	if autoApproveHoldReason != "" {
+		initNote = fmt.Sprintf("ticket created (%s)", autoApproveHoldReason)
+	}
 
 	actor := resolveActor(req.Actor, item.From)
 	created, err := c.store.Create(ctx, item, StatusTransition{
 		To:        StatusPendingApproval,
 		Actor:     actor,
-		Note:      "ticket created",
+		Note:      initNote,
 		Timestamp: now,
 	})
 	if err != nil {
@@ -146,14 +163,14 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 
 	if _, err := c.board.Append(BoardEntry{
 		Ticket:     created,
-		EventLabel: strings.ToUpper(string(created.Type)),
+		EventLabel: boardSendEventLabel(created),
 		Timestamp:  now,
 	}); err != nil {
 		return HandoffItem{}, err
 	}
 
-	if c.shouldAutoApprove(created) {
-		res, err := c.Approve(ctx, created.ID, "", "system(auto-approve)")
+	if autoApproveEligible {
+		res, err := c.approveInternal(ctx, created.ID, "", "system(auto-approve)", viaOverride)
 		if err != nil {
 			return created, nil
 		}
@@ -163,6 +180,10 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 }
 
 func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (ApproveResult, error) {
+	return c.approveInternal(ctx, id, comment, actor, false)
+}
+
+func (c *coordinator) approveInternal(ctx context.Context, id, comment, actor string, viaOverride bool) (ApproveResult, error) {
 	if !ValidSafeID(id) {
 		return ApproveResult{}, fmt.Errorf("%w: invalid id %q", ErrInvalidItem, id)
 	}
@@ -183,25 +204,128 @@ func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (A
 		actor = "user"
 	}
 
-	var targetSess *session.Session
-	crossWorkspaceTarget := false
-	if c.sessMgr != nil {
-		if it.To.SessionID != "" {
-			sess, getErr := c.sessMgr.Get(it.To.SessionID)
-			if getErr == nil && sess != nil {
-				if strings.TrimSpace(c.workspaceRoot) == "" || session.SameWorkspace(sess.Workspace, c.workspaceRoot) {
-					targetSess = sess
-				} else {
-					crossWorkspaceTarget = true
-				}
-			}
-		} else if it.To.Mode != "" {
-			sess, findErr := c.sessMgr.FindActiveByMode(it.To.Mode, c.workspaceRoot)
-			if findErr != nil && !errors.Is(findErr, session.ErrNoActiveSession) {
-				return ApproveResult{}, fmt.Errorf("find active session for mode %s: %w", it.To.Mode, findErr)
-			}
-			targetSess = sess
+	if IsHumanTarget(it.To.Mode) {
+		return c.approveHumanTarget(ctx, it, cleanComment, actor, now)
+	}
+	return c.approveAgentTarget(ctx, it, cleanComment, actor, viaOverride, now)
+}
+
+func (c *coordinator) approveHumanTarget(
+	ctx context.Context,
+	it *HandoffItem,
+	cleanComment string,
+	actor string,
+	now time.Time,
+) (ApproveResult, error) {
+	if cleanComment == "" {
+		updated, err := c.store.Transition(ctx, it.ID, StatusSent, StatusTransition{
+			From:      it.Status,
+			To:        StatusSent,
+			Actor:     actor,
+			Note:      "approved (human ack)",
+			Timestamp: now,
+		}, func(cur *HandoffItem) error {
+			cur.ApproveComment = ""
+			cur.To.Mode = ModeHuman
+			return nil
+		})
+		if err != nil {
+			return ApproveResult{}, err
 		}
+		c.reconcileWorkspaceScopes(ctx)
+		return ApproveResult{
+			Item:       *updated,
+			Pushed:     false,
+			PushReason: "human_ack_only",
+		}, nil
+	}
+
+	senderSess, senderSessionID := c.resolveSenderSession(it.From)
+	noteTarget := senderSessionID
+	if noteTarget == "" {
+		noteTarget = strings.ToUpper(strings.TrimSpace(it.From.Mode))
+	}
+	note := fmt.Sprintf("approved and replied to %s — %s", noteTarget, cleanComment)
+	if noteTarget == "" {
+		note = fmt.Sprintf("approved and replied — %s", cleanComment)
+	}
+
+	updated, err := c.store.Transition(ctx, it.ID, StatusSent, StatusTransition{
+		From:      it.Status,
+		To:        StatusSent,
+		Actor:     actor,
+		Note:      note,
+		Timestamp: now,
+	}, func(cur *HandoffItem) error {
+		cur.ApproveComment = cleanComment
+		cur.To.Mode = ModeHuman
+		return nil
+	})
+	if err != nil {
+		return ApproveResult{}, err
+	}
+
+	if _, err := c.board.Append(BoardEntry{
+		Ticket:     *updated,
+		EventLabel: "APPROVED",
+		Note:       "",
+		Timestamp:  now,
+	}); err != nil {
+		return ApproveResult{}, err
+	}
+
+	var (
+		inboxPath  string
+		buffered   bool
+		pushed     bool
+		pushReason string
+	)
+	if senderSess != nil {
+		wfCtx := c.resolvePromptWorkflowContext(ctx, senderSess.Mode)
+		inboxPath, err = c.deliverToInbox(senderSess.ID, *updated, false, wfCtx)
+		if err != nil {
+			return ApproveResult{}, fmt.Errorf("deliver human reply to sender session %s: %w", senderSess.ID, err)
+		}
+		if senderSess.Paused {
+			pushReason = "session_paused"
+		} else {
+			pushed = pushWakeupPromptWithContext(ctx, c.sessMgr, senderSess, *updated, false, c.renderer, c.knownModes, wfCtx)
+			if pushed && c.sessMgr != nil {
+				_, _ = c.sessMgr.SetActivity(senderSess.ID, session.ActivityWorking, "wakeup")
+			}
+			if !pushed {
+				pushReason = "socket_unavailable_or_failed"
+			}
+		}
+	} else {
+		buffered = true
+		pushReason = "offline_buffered"
+	}
+
+	c.reconcileWorkspaceScopes(ctx)
+
+	return ApproveResult{
+		Item:        *updated,
+		SessionID:   senderSessionID,
+		InboxPath:   inboxPath,
+		ScopeLocked: false,
+		Buffered:    buffered,
+		Pushed:      pushed,
+		PushReason:  pushReason,
+	}, nil
+}
+
+func (c *coordinator) approveAgentTarget(
+	ctx context.Context,
+	it *HandoffItem,
+	cleanComment string,
+	actor string,
+	viaOverride bool,
+	now time.Time,
+) (ApproveResult, error) {
+	targetSess, crossWorkspaceTarget, err := c.resolveTargetSession(it.To)
+	if err != nil {
+		return ApproveResult{}, err
 	}
 
 	targetSessionID := it.To.SessionID
@@ -216,15 +340,9 @@ func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (A
 		}
 	}
 
-	note := "approved and sent"
-	if targetSessionID != "" {
-		note = fmt.Sprintf("approved and sent to %s", targetSessionID)
-	}
-	if cleanComment != "" {
-		note = fmt.Sprintf("%s — %s", note, cleanComment)
-	}
+	note := buildApproveTransitionNote(actor, viaOverride, targetSessionID, cleanComment)
 
-	updated, err := c.store.Transition(ctx, id, StatusSent, StatusTransition{
+	updated, err := c.store.Transition(ctx, it.ID, StatusSent, StatusTransition{
 		From:      it.Status,
 		To:        StatusSent,
 		Actor:     actor,
@@ -256,24 +374,43 @@ func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (A
 	}
 
 	scopeLocked := ShouldApplyScopeLock(*updated, targetMode, nil)
+	wfCtx := c.resolvePromptWorkflowContext(ctx, targetMode)
 	var inboxPath string
 	buffered := targetSess == nil && targetSessionID == ""
 	if targetSess != nil {
-		inboxPath, err = c.deliverToInbox(targetSess.ID, *updated, scopeLocked)
+		inboxPath, err = c.deliverToInbox(targetSess.ID, *updated, scopeLocked, wfCtx)
 		if err != nil {
 			return ApproveResult{}, fmt.Errorf("deliver handoff to session %s: %w", targetSess.ID, err)
 		}
 	} else if targetSessionID != "" {
-		inboxPath, _ = c.deliverToInbox(targetSessionID, *updated, scopeLocked)
+		inboxPath, _ = c.deliverToInbox(targetSessionID, *updated, scopeLocked, wfCtx)
 	}
 
 	// Reconcile scopes across active workspace sessions (binds target session and releases previous mode if thread moved).
 	c.reconcileWorkspaceScopes(ctx)
 
-	// Best-effort wakeup push to target session PTY control socket (non-blocking fallback on failure).
-	pushed := pushWakeupPrompt(ctx, c.sessMgr, targetSess, *updated, scopeLocked, c.renderer)
-	if pushed && c.sessMgr != nil && targetSess != nil {
-		_, _ = c.sessMgr.SetActivity(targetSess.ID, session.ActivityWorking, "wakeup")
+	var (
+		pushed     bool
+		pushReason string
+	)
+	if targetSess != nil && targetSess.Paused {
+		pushReason = "session_paused"
+	} else {
+		// Best-effort wakeup push to target session PTY control socket (non-blocking fallback on failure).
+		pushed = pushWakeupPromptWithContext(ctx, c.sessMgr, targetSess, *updated, scopeLocked, c.renderer, c.knownModes, wfCtx)
+		if pushed && c.sessMgr != nil && targetSess != nil {
+			_, _ = c.sessMgr.SetActivity(targetSess.ID, session.ActivityWorking, "wakeup")
+		}
+		if !pushed {
+			switch {
+			case buffered:
+				pushReason = "offline_buffered"
+			case strings.TrimSpace(targetSessionID) == "":
+				pushReason = "no_active_session"
+			default:
+				pushReason = "socket_unavailable_or_failed"
+			}
+		}
 	}
 
 	return ApproveResult{
@@ -283,7 +420,55 @@ func (c *coordinator) Approve(ctx context.Context, id, comment, actor string) (A
 		ScopeLocked: scopeLocked && targetSess != nil,
 		Buffered:    buffered,
 		Pushed:      pushed,
+		PushReason:  pushReason,
 	}, nil
+}
+
+func (c *coordinator) resolveTargetSession(to HandoffNode) (*session.Session, bool, error) {
+	if c.sessMgr == nil {
+		return nil, false, nil
+	}
+	if to.SessionID != "" {
+		sess, getErr := c.sessMgr.Get(to.SessionID)
+		if getErr == nil && sess != nil {
+			if strings.TrimSpace(c.workspaceRoot) == "" || session.SameWorkspace(sess.Workspace, c.workspaceRoot) {
+				return sess, false, nil
+			}
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	if to.Mode != "" {
+		sess, findErr := c.sessMgr.FindActiveByMode(to.Mode, c.workspaceRoot)
+		if findErr != nil && !errors.Is(findErr, session.ErrNoActiveSession) {
+			return nil, false, fmt.Errorf("find active session for mode %s: %w", to.Mode, findErr)
+		}
+		return sess, false, nil
+	}
+	return nil, false, nil
+}
+
+func buildApproveTransitionNote(actor string, viaOverride bool, targetSessionID, cleanComment string) string {
+	var note string
+	if strings.EqualFold(strings.TrimSpace(actor), "system(auto-approve)") {
+		if viaOverride {
+			note = "auto-approved via runtime override"
+		} else {
+			note = "auto-approved via policy"
+		}
+		if targetSessionID != "" {
+			note = fmt.Sprintf("%s (sent to %s)", note, targetSessionID)
+		}
+		return note
+	}
+	note = "approved and sent"
+	if targetSessionID != "" {
+		note = fmt.Sprintf("approved and sent to %s", targetSessionID)
+	}
+	if cleanComment != "" {
+		note = fmt.Sprintf("%s — %s", note, cleanComment)
+	}
+	return note
 }
 
 func (c *coordinator) Reject(ctx context.Context, id, reason, actor string) (RejectResult, error) {
@@ -396,7 +581,7 @@ func (c *coordinator) Inbox(ctx context.Context, mode, sessionID string) ([]Hand
 
 	out := make([]HandoffItem, 0, len(latestByRoot))
 	for _, it := range latestByRoot {
-		if matchesRecipient(it.To, normMode, sid) {
+		if matchesInboxItem(it, normMode, sid) {
 			out = append(out, it)
 		}
 	}
@@ -418,8 +603,12 @@ func (c *coordinator) SyncSessionScope(ctx context.Context, mode, sessionID stri
 		return fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
 	}
 	normMode := strings.ToLower(strings.TrimSpace(mode))
-	if normMode == "" {
-		if sess, err := c.sessMgr.Get(sid); err == nil && sess != nil {
+	if sess, err := c.sessMgr.Get(sid); err == nil && sess != nil {
+		// Preserve operator-locked manual Scope Lock across handoff events.
+		if sess.ManualScopeLock {
+			return nil
+		}
+		if normMode == "" {
 			normMode = strings.ToLower(strings.TrimSpace(sess.Mode))
 		}
 	}
@@ -531,19 +720,102 @@ func (c *coordinator) List(ctx context.Context, filter ListFilter) ([]HandoffIte
 
 // --- Coordinator internal helpers ---
 
-func (c *coordinator) shouldAutoApprove(item HandoffItem) bool {
+func (c *coordinator) effectiveTrustPolicy() (TrustPolicy, bool, string) {
+	if strings.TrimSpace(c.workspaceRoot) != "" {
+		ov, err := LoadTrustOverride(c.workspaceRoot)
+		if err != nil {
+			// Fail-Closed: if the runtime override file is unreadable or corrupted,
+			// force manual approval so a broken file can never disable Strict HITL.
+			return TrustPolicy{
+				DefaultApproval:          "manual",
+				AutoApproveRules:         nil,
+				RequireManualIfScopeLock: true,
+				MaxAutoHops:              DefaultMaxAutoHops,
+			}, false, fmt.Sprintf("trust override load failed: %v", err)
+		}
+		if ov != nil {
+			return ResolveEffectiveTrustPolicy(c.trust, ov), true, ""
+		}
+	}
+	return ResolveEffectiveTrustPolicy(c.trust, nil), false, ""
+}
+
+func (c *coordinator) evaluateAutoApprove(ctx context.Context, trust TrustPolicy, failClosedReason string, item HandoffItem) (eligible bool, holdReason string) {
+	// --to human tickets always bypass HOTL and remain pending_approval.
+	if IsHumanTarget(item.To.Mode) {
+		return false, ""
+	}
+	if failClosedReason != "" {
+		return false, failClosedReason
+	}
+	if !shouldAutoApproveWithPolicy(trust, item) {
+		return false, ""
+	}
+
+	maxHops := trust.MaxAutoHops
+	if maxHops <= 0 {
+		maxHops = DefaultMaxAutoHops
+	}
+
+	// Count consecutive auto-approved sent tickets since the last manual approval in this thread.
+	if item.RootID != "" && item.RootID != item.ID {
+		threadItems, err := c.store.ListThread(ctx, item.RootID)
+		if err != nil {
+			// Fail-Closed: never bypass circuit breaker when thread history cannot be read.
+			return false, fmt.Sprintf("auto-approve thread lookup failed: %v", err)
+		}
+		if countTrailingAutoHops(threadItems) >= maxHops {
+			return false, "auto-approve hop limit reached"
+		}
+	}
+	return true, ""
+}
+
+func countTrailingAutoHops(threadItems []HandoffItem) int {
+	if len(threadItems) == 0 {
+		return 0
+	}
+	sorted := make([]HandoffItem, len(threadItems))
+	copy(sorted, threadItems)
+	sort.Slice(sorted, func(i, j int) bool {
+		if !sorted[i].CreatedAt.Equal(sorted[j].CreatedAt) {
+			return sorted[i].CreatedAt.Before(sorted[j].CreatedAt)
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
+
+	hops := 0
+	for i := len(sorted) - 1; i >= 0; i-- {
+		st := NormalizeLegacyStatus(sorted[i].Status, false)
+		if st != StatusSent {
+			continue
+		}
+		if IsAutoApprovedItem(sorted[i]) {
+			hops++
+			continue
+		}
+		// Reached a manual human approval boundary; reset consecutive hop count.
+		break
+	}
+	return hops
+}
+
+func shouldAutoApproveWithPolicy(trust TrustPolicy, item HandoffItem) bool {
+	if IsHumanTarget(item.To.Mode) {
+		return false
+	}
 	// RequireManualIfScopeLock defaults to true when AutoApproveRules/auto are configured
 	// unless explicitly set false; if Scope Lock applies and RequireManualIfScopeLock is true,
 	// force manual approval.
-	if c.trust.RequireManualIfScopeLock && ShouldApplyScopeLock(item, item.To.Mode, nil) {
+	if trust.RequireManualIfScopeLock && ShouldApplyScopeLock(item, item.To.Mode, nil) {
 		return false
 	}
 
-	if strings.EqualFold(strings.TrimSpace(c.trust.DefaultApproval), "auto") {
+	if strings.EqualFold(strings.TrimSpace(trust.DefaultApproval), "auto") {
 		return true
 	}
 
-	for _, rule := range c.trust.AutoApproveRules {
+	for _, rule := range trust.AutoApproveRules {
 		if rule.Type != "" && rule.Type != item.Type {
 			continue
 		}
@@ -558,7 +830,7 @@ func (c *coordinator) shouldAutoApprove(item HandoffItem) bool {
 	return false
 }
 
-func (c *coordinator) deliverToInbox(sessionID string, item HandoffItem, scopeLocked bool) (string, error) {
+func (c *coordinator) deliverToInbox(sessionID string, item HandoffItem, scopeLocked bool, wfCtx WorkflowPromptContext) (string, error) {
 	if !ValidSafeID(sessionID) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
 	}
@@ -577,7 +849,15 @@ func (c *coordinator) deliverToInbox(sessionID string, item HandoffItem, scopeLo
 	inboxPath := filepath.Join(sessionDir, sessionID+".inbox")
 	lockPath := filepath.Join(sessionDir, "."+sessionID+".inbox.lock")
 
-	envelope, err := c.renderer.RenderEnvelope(item, scopeLocked)
+	var (
+		envelope string
+		err      error
+	)
+	if tr, ok := c.renderer.(*templateRenderer); ok {
+		envelope, err = tr.renderEnvelopeWithContext(item, scopeLocked, c.knownModes, wfCtx)
+	} else {
+		envelope, err = c.renderer.RenderEnvelope(item, scopeLocked)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -627,6 +907,27 @@ func (c *coordinator) reconcileWorkspaceScopes(ctx context.Context) {
 	}
 }
 
+func matchesInboxItem(it HandoffItem, normMode, sessionID string) bool {
+	if IsHumanTarget(it.To.Mode) {
+		// Human ack-only tickets have no agent recipient; human replies with an operator
+		// directive route back to the originating sender (or next session of the sender's mode).
+		if strings.TrimSpace(it.ApproveComment) == "" {
+			return false
+		}
+		if normMode == "" && sessionID == "" {
+			return true
+		}
+		if sessionID != "" && strings.TrimSpace(it.From.SessionID) == sessionID {
+			return true
+		}
+		if normMode != "" && strings.EqualFold(strings.TrimSpace(it.From.Mode), normMode) {
+			return true
+		}
+		return false
+	}
+	return matchesRecipient(it.To, normMode, sessionID)
+}
+
 func matchesRecipient(to HandoffNode, normMode, sessionID string) bool {
 	if normMode == "" && sessionID == "" {
 		return true
@@ -645,8 +946,12 @@ func matchesRecipient(to HandoffNode, normMode, sessionID string) bool {
 }
 
 func normalizeNode(n HandoffNode) HandoffNode {
+	mode := strings.ToLower(strings.TrimSpace(n.Mode))
+	if IsHumanTarget(mode) {
+		mode = ModeHuman
+	}
 	return HandoffNode{
-		Mode:      strings.ToLower(strings.TrimSpace(n.Mode)),
+		Mode:      mode,
 		SessionID: strings.TrimSpace(n.SessionID),
 	}
 }
@@ -673,4 +978,195 @@ func resolveActor(actor string, from HandoffNode) string {
 		return label
 	}
 	return "agent"
+}
+
+func (c *coordinator) resolveSendRootID(ctx context.Context, newID, rawThreadID, rawParentID string) (string, string, error) {
+	threadID := strings.TrimSpace(rawThreadID)
+	parentID := strings.TrimSpace(rawParentID)
+	if threadID != "" {
+		if !ValidSafeID(threadID) {
+			return "", "", fmt.Errorf("%w: invalid thread_id %q", ErrInvalidItem, threadID)
+		}
+		if _, err := c.store.GetThreadState(ctx, threadID); err != nil {
+			return "", "", err
+		}
+		return threadID, parentID, nil
+	}
+	if parentID == "" {
+		return newID, "", nil
+	}
+	if !ValidSafeID(parentID) {
+		return "", "", fmt.Errorf("%w: invalid parent_id %q", ErrInvalidItem, parentID)
+	}
+	parent, err := c.store.Get(ctx, parentID)
+	if err != nil {
+		return "", "", err
+	}
+	if parent.RootID != "" {
+		return parent.RootID, parentID, nil
+	}
+	return parent.ID, parentID, nil
+}
+
+func applyEscalationDetails(details *HandoffDetails, escalateFlag bool) (*HandoffDetails, bool) {
+	escalate := escalateFlag || (details != nil && details.Escalation)
+	if !escalate {
+		return details, false
+	}
+	if details == nil {
+		return &HandoffDetails{Escalation: true}, true
+	}
+	copied := *details
+	copied.Escalation = true
+	return &copied, true
+}
+
+func boardSendEventLabel(item HandoffItem) string {
+	label := strings.ToUpper(string(item.Type))
+	if item.Details != nil && item.Details.Escalation {
+		return label + " (ESCALATION)"
+	}
+	return label
+}
+
+func (c *coordinator) enforceWorkflowGuard(ctx context.Context, item HandoffItem, escalate bool, now time.Time) error {
+	fromMode := c.resolveEffectiveNodeMode(item.From)
+	toMode := c.resolveEffectiveNodeMode(item.To)
+
+	eff, err := c.effectiveWorkflowPolicy(ctx)
+	if err != nil {
+		c.recordWorkflowAudit(ctx, WorkflowAuditEntry{
+			ThreadID:      item.RootID,
+			FromMode:      fromMode,
+			ToMode:        toMode,
+			HandoffType:   string(item.Type),
+			Escalate:      escalate,
+			Decision:      workflowDecisionDeny,
+			ViolationCode: ViolationPolicyError,
+			Reason:        err.Error(),
+			PolicySource:  WorkflowSourceYAML,
+			CreatedAt:     now,
+		})
+		return fmt.Errorf("%w [%s]: %v", ErrWorkflowViolation, ViolationPolicyError, err)
+	}
+
+	evalInput := WorkflowEvalInput{
+		FromMode: fromMode,
+		ToMode:   toMode,
+		Type:     item.Type,
+		ThreadID: item.RootID,
+		Escalate: escalate,
+		Actor:    resolveActor("", item.From),
+	}
+
+	if needsGateHistory(eff.Policy, toMode, escalate, item) {
+		threadItems, listErr := c.store.ListThread(ctx, item.RootID)
+		if listErr != nil {
+			reason := fmt.Sprintf("load thread %s history for gate evaluation: %v", item.RootID, listErr)
+			c.recordWorkflowAudit(ctx, WorkflowAuditEntry{
+				ThreadID:      item.RootID,
+				FromMode:      fromMode,
+				ToMode:        toMode,
+				HandoffType:   string(item.Type),
+				Escalate:      escalate,
+				Decision:      workflowDecisionDeny,
+				ViolationCode: ViolationPolicyError,
+				Reason:        reason,
+				PolicyVersion: eff.Version,
+				PolicySource:  eff.Source,
+				CreatedAt:     now,
+			})
+			return fmt.Errorf("%w [%s]: %s", ErrWorkflowViolation, ViolationPolicyError, reason)
+		}
+		evalInput.ThreadItems = threadItems
+	}
+
+	res := EvaluateWorkflowGuardDetailed(eff.Policy, evalInput)
+	if !res.Allowed {
+		c.recordWorkflowAudit(ctx, WorkflowAuditEntry{
+			ThreadID:      item.RootID,
+			FromMode:      fromMode,
+			ToMode:        toMode,
+			HandoffType:   string(item.Type),
+			Escalate:      escalate,
+			Decision:      workflowDecisionDeny,
+			ViolationCode: res.ViolationCode,
+			Reason:        res.Reason,
+			PolicyVersion: eff.Version,
+			PolicySource:  eff.Source,
+			CreatedAt:     now,
+		})
+		return fmt.Errorf("%w [%s]: %s", ErrWorkflowViolation, res.ViolationCode, res.Reason)
+	}
+
+	if IsHumanTarget(toMode) && (!eff.Policy.IsEmpty() || escalate) {
+		c.recordWorkflowAudit(ctx, WorkflowAuditEntry{
+			ThreadID:      item.RootID,
+			FromMode:      fromMode,
+			ToMode:        toMode,
+			HandoffType:   string(item.Type),
+			Escalate:      escalate,
+			Decision:      workflowDecisionAllow,
+			PolicyVersion: eff.Version,
+			PolicySource:  eff.Source,
+			CreatedAt:     now,
+		})
+	}
+	return nil
+}
+
+func needsGateHistory(wf WorkflowPolicy, toMode string, escalate bool, item HandoffItem) bool {
+	return !wf.IsEmpty() &&
+		IsHumanTarget(toMode) &&
+		!escalate &&
+		len(wf.FinalReport.RequiredGates) > 0 &&
+		item.RootID != "" &&
+		item.RootID != item.ID
+}
+
+func (c *coordinator) effectiveWorkflowPolicy(ctx context.Context) (EffectiveWorkflowPolicy, error) {
+	if c.workflow != nil {
+		if c.workflow.IsEmpty() {
+			return EffectiveWorkflowPolicy{Source: WorkflowSourceNone}, nil
+		}
+		return EffectiveWorkflowPolicy{
+			Source:   WorkflowSourceYAML,
+			Version:  0,
+			PresetID: detectMatchingPresetID(*c.workflow),
+			Policy:   *c.workflow,
+		}, nil
+	}
+	wfStore, _ := c.store.(WorkflowStore)
+	return resolveEffectiveWorkflowPolicy(ctx, wfStore, c.workspaceRoot, false)
+}
+
+func (c *coordinator) resolvePromptWorkflowContext(ctx context.Context, recipientMode string) WorkflowPromptContext {
+	eff, err := c.effectiveWorkflowPolicy(ctx)
+	if err != nil || eff.Policy.IsEmpty() {
+		return WorkflowPromptContext{}
+	}
+	return BuildWorkflowPromptContext(eff.Policy, eff.Version, eff.Source, eff.PresetID, recipientMode)
+}
+
+func (c *coordinator) resolveEffectiveNodeMode(n HandoffNode) string {
+	sid := strings.TrimSpace(n.SessionID)
+	if sid != "" && c.sessMgr != nil {
+		if sess, err := c.sessMgr.Get(sid); err == nil && sess != nil {
+			wsRoot := strings.TrimSpace(c.workspaceRoot)
+			if wsRoot == "" || session.SameWorkspace(sess.Workspace, wsRoot) {
+				if m := normalizeWorkflowMode(sess.Mode); m != "" {
+					return m
+				}
+			}
+		}
+	}
+	return normalizeWorkflowMode(n.Mode)
+}
+
+func (c *coordinator) recordWorkflowAudit(ctx context.Context, entry WorkflowAuditEntry) {
+	wfStore, ok := c.store.(WorkflowStore)
+	if !ok || wfStore == nil {
+		return
+	}
+	_ = wfStore.AppendWorkflowAudit(ctx, entry)
 }

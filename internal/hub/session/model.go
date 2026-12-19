@@ -37,6 +37,10 @@ type Session struct {
 	CurrentTool         string        `json:"currentTool,omitempty"`
 	LastActivityAt      time.Time     `json:"lastActivityAt,omitzero"`
 	AllowedWritePaths   []string      `json:"allowedWritePaths,omitempty"`
+	ManualScopeLock     bool          `json:"manualScopeLock,omitempty"`
+	Paused              bool          `json:"paused,omitempty"`
+	PauseReason         string        `json:"pauseReason,omitempty"`
+	PausedAt            time.Time     `json:"pausedAt,omitzero"`
 	ActiveHandoffID     string        `json:"activeHandoffId,omitempty"`
 	DeliveredHandoffIDs []string      `json:"deliveredHandoffIds,omitempty"`
 	CreatedAt           time.Time     `json:"createdAt"`

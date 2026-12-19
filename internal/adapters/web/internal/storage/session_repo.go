@@ -9,6 +9,7 @@ import (
 
 	"guard/internal/adapters/web/contract"
 	"guard/internal/adapters/web/contract/schema"
+	"guard/internal/hub/handoff"
 	"guard/internal/hub/session"
 )
 
@@ -116,6 +117,86 @@ func (r *sessionRepo) ResetViolations(ctx context.Context, id string) (schema.Re
 	}, nil
 }
 
+func (r *sessionRepo) ensureWorkspaceSession(id string) (*session.Session, error) {
+	if r.mgr == nil {
+		return nil, fmt.Errorf("%w: session manager is nil", contract.ErrInvalidInput)
+	}
+	if strings.TrimSpace(id) == "" {
+		return nil, fmt.Errorf("%w: session ID is required", contract.ErrInvalidInput)
+	}
+	existing, err := r.mgr.Get(id)
+	if err != nil {
+		return nil, mapSessionErr(err)
+	}
+	if existing == nil {
+		return nil, fmt.Errorf("%w: %s", contract.ErrNotFound, id)
+	}
+	if r.workspaceRoot != "" && !session.SameWorkspace(existing.Workspace, r.workspaceRoot) {
+		return nil, fmt.Errorf("%w: %s", contract.ErrNotFound, id)
+	}
+	return existing, nil
+}
+
+func (r *sessionRepo) UpdateMode(ctx context.Context, id, mode string) (schema.SessionView, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return schema.SessionView{}, err
+		}
+	}
+	if _, err := r.ensureWorkspaceSession(id); err != nil {
+		return schema.SessionView{}, err
+	}
+	sess, err := r.mgr.UpdateMode(id, mode)
+	if err != nil {
+		return schema.SessionView{}, mapSessionErr(err)
+	}
+	return toSchemaSessionView(sess), nil
+}
+
+func (r *sessionRepo) UpdateScope(ctx context.Context, id string, paths []string) (schema.SessionView, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return schema.SessionView{}, err
+		}
+	}
+	if _, err := r.ensureWorkspaceSession(id); err != nil {
+		return schema.SessionView{}, err
+	}
+	sess, err := r.mgr.SetManualScope(id, paths)
+	if err != nil {
+		return schema.SessionView{}, mapSessionErr(err)
+	}
+	return toSchemaSessionView(sess), nil
+}
+
+func (r *sessionRepo) SetPaused(ctx context.Context, id string, paused bool, reason string) (schema.SessionView, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return schema.SessionView{}, err
+		}
+	}
+	if _, err := r.ensureWorkspaceSession(id); err != nil {
+		return schema.SessionView{}, err
+	}
+	sess, err := r.mgr.SetPaused(id, paused, reason)
+	if err != nil {
+		return schema.SessionView{}, mapSessionErr(err)
+	}
+	return toSchemaSessionView(sess), nil
+}
+
+func (r *sessionRepo) PushResumePrompt(ctx context.Context, id string) (bool, string) {
+	if ctx != nil && ctx.Err() != nil {
+		return false, "context_cancelled"
+	}
+	sess, err := r.ensureWorkspaceSession(id)
+	if err != nil {
+		return false, "no_active_session"
+	}
+	prompt := "[GUARD RESUMED] 운영자가 세션 일시정지를 해제했습니다. 중단된 작업을 이어서 진행하세요."
+	return handoff.PushRawPrompt(ctx, r.mgr, sess, prompt)
+}
+
 func mapSessionErr(err error) error {
 	if err == nil {
 		return nil
@@ -148,6 +229,9 @@ func toSchemaSessionView(sess *session.Session) schema.SessionView {
 		Workspace:         sess.Workspace,
 		ActiveHandoffID:   sess.ActiveHandoffID,
 		AllowedWritePaths: cloneStrings(sess.AllowedWritePaths),
+		ManualScopeLock:   sess.ManualScopeLock,
+		Paused:            sess.Paused,
+		PauseReason:       sess.PauseReason,
 		ViolationCount:    sess.ViolationCount,
 		CreatedAt:         sess.CreatedAt,
 		UpdatedAt:         sess.UpdatedAt,
@@ -156,6 +240,10 @@ func toSchemaSessionView(sess *session.Session) schema.SessionView {
 	if !sess.LastActivityAt.IsZero() {
 		ts := sess.LastActivityAt
 		view.LastActivityAt = &ts
+	}
+	if !sess.PausedAt.IsZero() {
+		ts := sess.PausedAt
+		view.PausedAt = &ts
 	}
 	return view
 }

@@ -55,3 +55,9 @@ make review-web         # guard-web 전체 결정론적 리뷰 (vet + lint + con
 make gate-fast          # Tier 1 품질 게이트 (fmt-check + vet + lint + build)
 make clean-threads      # 핸드오프 스레드 전체 초기화 (단일 삭제: ROOT_ID=<id>)
 ```
+
+## 6. Response Style
+
+- 결론부터 간결하게 답한다.
+- 의사결정에 방해가 되는 사족, 불필요한 부연 설명을 붙이지 않는다.
+- 특히 기획·의사결정 단계에서는 자체적으로 해결 가능한 구현 세부사항을 미리 나열하지 않고, 실제 불가 사유(Blocker)나 사용자 판단이 필요한 사항만 보고한다.

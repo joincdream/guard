@@ -273,7 +273,7 @@ export interface CancelMessageRequest {
   reason?: string;
 }
 
-export type SessionState = 'WAIT' | 'BLOCKED' | 'ACTIVE' | 'IDLE';
+export type SessionState = 'PAUSED' | 'WAIT' | 'BLOCKED' | 'ACTIVE' | 'IDLE';
 
 export type SessionActivityState = 'working' | 'idle';
 
@@ -300,6 +300,10 @@ export interface SessionView {
   active_root_id?: string;
   active_task_summary?: string;
   allowed_write_paths?: string[];
+  manual_scope_lock?: boolean;
+  paused?: boolean;
+  pause_reason?: string;
+  paused_at?: string;
   violation_count: number;
   created_at: string;
   updated_at: string;
@@ -308,6 +312,59 @@ export interface SessionView {
 
 export interface SessionListResponse {
   sessions: SessionView[];
+}
+
+export interface UpdateSessionModeRequest {
+  mode: string;
+}
+
+export interface UpdateSessionScopeRequest {
+  allowed_write_paths: string[];
+}
+
+export interface PauseSessionRequest {
+  reason?: string;
+}
+
+export interface ResumeSessionRequest {
+  notify?: boolean;
+}
+
+export interface ResumeSessionResponse {
+  session: SessionView;
+  pushed: boolean;
+  push_reason?: string;
+}
+
+export interface AutoApproveRuleView {
+  from?: string;
+  to?: string;
+  type?: string;
+}
+
+export interface TrustPolicySnapshot {
+  default_approval: string;
+  auto_approve_rules: AutoApproveRuleView[];
+  require_manual_if_scope_lock: boolean;
+  max_auto_hops: number;
+}
+
+export interface TrustPolicyResponse {
+  workspace_root: string;
+  strict_hitl: boolean;
+  has_override: boolean;
+  effective: TrustPolicySnapshot;
+  base: TrustPolicySnapshot;
+  available_modes: string[];
+  updated_at?: string;
+}
+
+export interface UpdateTrustPolicyRequest {
+  strict_hitl: boolean;
+  default_approval?: string;
+  auto_approve_rules: AutoApproveRuleView[];
+  require_manual_if_scope_lock: boolean;
+  max_auto_hops?: number;
 }
 
 export interface PolicyRuleView {

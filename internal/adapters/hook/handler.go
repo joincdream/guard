@@ -207,6 +207,43 @@ func (h *Handler) Handle(r io.Reader) error {
 
 	sessionID, mode, hasSession := h.resolveSessionAndMode(&input, effectiveWorkspace)
 
+	var activeSess *session.Session
+	if sessionID != "" && hasSession {
+		if s, getErr := h.sessionMgr.Get(sessionID); getErr == nil && s != nil {
+			activeSess = s
+		}
+	}
+
+	// Highest-priority pause check before any policy evaluation (including ALL/QA modes).
+	if activeSess != nil && activeSess.Paused {
+		target := targetPath
+		if target == "" {
+			target = cmdLine
+		}
+		reason := buildPauseDenyReason(activeSess.PauseReason)
+		if _, evErr := h.sessionMgr.AppendEvent(sessionID, session.Event{
+			Timestamp:  time.Now(),
+			ToolCallID: input.ExtractToolCallID(),
+			Decision:   "deny",
+			Tool:       toolName,
+			Target:     target,
+			RuleName:   "session-paused",
+			Reason:     reason,
+		}); evErr != nil {
+			h.debugf("append pause event failed (%s): %v", sessionID, evErr)
+		}
+		_, _ = fmt.Fprintln(h.stderr, reason)
+		return h.writeDecision(Output{
+			Decision: "deny",
+			Reason:   reason,
+		})
+	}
+
+	var allowedWritePaths []string
+	if activeSess != nil && len(activeSess.AllowedWritePaths) > 0 {
+		allowedWritePaths = activeSess.AllowedWritePaths
+	}
+
 	homeDir, _ := os.UserHomeDir()
 	polRes := policy.LoadDetailedWithOptions(policy.LoadOptions{
 		EnvPath:       os.Getenv(policy.EnvPolicyPath),
@@ -219,11 +256,12 @@ func (h *Handler) Handle(r io.Reader) error {
 	}
 	normalizer := NewFSPathNormalizer(effectiveWorkspace)
 	dec := core.EvaluateRequest(polRes.Policy, core.EvalRequest{
-		Mode:           mode,
-		ToolName:       toolName,
-		TargetPath:     targetPath,
-		CommandLine:    cmdLine,
-		PathNormalizer: normalizer,
+		Mode:              mode,
+		ToolName:          toolName,
+		TargetPath:        targetPath,
+		CommandLine:       cmdLine,
+		AllowedWritePaths: allowedWritePaths,
+		PathNormalizer:    normalizer,
 	})
 	h.debugf("evaluated mode=%s source=%s tool=%s allowed=%v", mode, polRes.Source, toolName, dec.Allowed)
 
@@ -307,6 +345,17 @@ func candidateSessionIDs(input *Input) []string {
 		}
 	}
 	return out
+}
+
+func buildPauseDenyReason(pauseReason string) string {
+	trimmed := strings.TrimSpace(pauseReason)
+	if trimmed != "" {
+		return fmt.Sprintf(
+			"[GUARD PAUSED] 운영자에 의해 현재 세션이 일시정지되었습니다 (사유: %s). 재시도·우회하지 말고 즉시 현재 턴을 종료하고 운영자의 재개 안내를 대기하세요.",
+			trimmed,
+		)
+	}
+	return "[GUARD PAUSED] 운영자에 의해 현재 세션이 일시정지되었습니다. 재시도·우회하지 말고 즉시 현재 턴을 종료하고 운영자의 재개 안내를 대기하세요."
 }
 
 func (h *Handler) writeDecision(out Output) error {

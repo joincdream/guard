@@ -27,6 +27,7 @@ type vaultRuntime struct {
 	handoffs      contract.HandoffRepo
 	threads       contract.ThreadService
 	sessions      contract.SessionService
+	trustPolicy   contract.TrustPolicyService
 	files         contract.FileService
 	events        contract.EventBroker
 
@@ -38,12 +39,13 @@ type vaultRuntime struct {
 
 var _ contract.VaultRuntime = (*vaultRuntime)(nil)
 
-func (rt *vaultRuntime) VaultID() string                   { return rt.id }
-func (rt *vaultRuntime) WorkspaceRoot() string             { return rt.workspaceRoot }
-func (rt *vaultRuntime) Threads() contract.ThreadService   { return rt.threads }
-func (rt *vaultRuntime) Sessions() contract.SessionService { return rt.sessions }
-func (rt *vaultRuntime) Files() contract.FileService       { return rt.files }
-func (rt *vaultRuntime) Events() contract.EventBroker      { return rt.events }
+func (rt *vaultRuntime) VaultID() string                          { return rt.id }
+func (rt *vaultRuntime) WorkspaceRoot() string                    { return rt.workspaceRoot }
+func (rt *vaultRuntime) Threads() contract.ThreadService          { return rt.threads }
+func (rt *vaultRuntime) Sessions() contract.SessionService        { return rt.sessions }
+func (rt *vaultRuntime) TrustPolicy() contract.TrustPolicyService { return rt.trustPolicy }
+func (rt *vaultRuntime) Files() contract.FileService              { return rt.files }
+func (rt *vaultRuntime) Events() contract.EventBroker             { return rt.events }
 
 func (rt *vaultRuntime) startBroker(baseCtx context.Context) {
 	if rt.brokerCancel != nil {
@@ -386,6 +388,7 @@ func (m *vaultManager) Resolve(ctx context.Context, vaultID string) (contract.Va
 	broker := NewEventBroker(repos.Handoffs, repos.Sessions, m.pollInterval, m.logger)
 	threads := NewThreadService(wsPath, repos.Handoffs, repos.Sessions, repos.Files, repos.Git, broker)
 	sessions := NewSessionService(wsPath, repos.Sessions, repos.Handoffs, repos.Policies, broker)
+	trustPolicy := NewTrustPolicyService(repos.TrustPolicy, broker)
 	files := NewFileService(repos.Files)
 
 	rt := &vaultRuntime{
@@ -394,6 +397,7 @@ func (m *vaultManager) Resolve(ctx context.Context, vaultID string) (contract.Va
 		handoffs:      repos.Handoffs,
 		threads:       threads,
 		sessions:      sessions,
+		trustPolicy:   trustPolicy,
 		files:         files,
 		events:        broker,
 		closeRepos:    closeRepos,

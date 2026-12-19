@@ -17,5 +17,7 @@ trigger: always_on
    - `-m` (`Summary`)은 목록·알림 가독성을 위해 **1줄 핵심 제목(80자 이내)**으로 작성하고, 상세 요구사항·체크리스트·검증 결과는 `--payload`에 **마크다운**(제목·목록·코드 블록)으로 분리 작성합니다.
    - 기존 스레드에 이어서 발송할 때는 `--thread <root-id>`를 전달합니다(`--parent <이전_id>`도 하위 호환으로 지원).
    - 별도의 `ack`/`resolve` 명령은 필요하지 않으며, 후속 `send`가 승인(`sent`)되면 인박스가 자동으로 정리됩니다.
+   - **최종 완료 보고 흐름 (A안 표준)**: `REVIEW` 최종 승인 시 `PLAN`으로 회신(`--to plan --type review`)하며, 최종 완료 보고서 작성과 티켓 종료 승인 요청(`--to human --type review`)은 총괄 기획자인 `PLAN`이 전담합니다.
+   - **Blocker / 트레이드오프 에스컬레이션 (`--escalate`)**: 어느 모드에서나 사람 판단이 필요한 비즈니스 트레이드오프·외부 Blocker가 발생한 경우 최종 완료 보고와 구분하여 반드시 `--escalate` 플래그를 명시해 발행합니다: `guard handoff send --to human --type review --escalate --thread <root-id> -m "<1줄 제목>" --payload "<판단 요청 내용>"` (`--escalate`는 `--to human` 대상에서만 허용됩니다).
 3. **운영자 전용 권한 경계**:
    - `guard handoff approve`, `reject`, `close`, `reopen`, `delete`는 사용자(운영자) 전용 명령이므로 에이전트가 직접 실행하지 않습니다.

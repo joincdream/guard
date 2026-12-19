@@ -22,6 +22,7 @@ import type {
   RejectMessageRequest,
   RejectMessageResponse,
   ResetViolationsResponse,
+  ResumeSessionResponse,
   SaveApprovePresetRequest,
   SendMessageRequest,
   SessionView,
@@ -29,6 +30,8 @@ import type {
   ThreadDetailResponse,
   ThreadStateResponse,
   ThreadSummary,
+  TrustPolicyResponse,
+  UpdateTrustPolicyRequest,
   UpdateVaultRequest,
   VaultListResponse,
   VaultSummary,
@@ -81,14 +84,23 @@ export interface SessionStoreContract {
   selectSession(sessionId: string): Promise<void>;
   clearSelection(): void;
   resetViolations(sessionId: string): Promise<ResetViolationsResponse>;
+  updateMode(sessionId: string, mode: string): Promise<SessionView>;
+  updateScope(sessionId: string, paths: string[]): Promise<SessionView>;
+  pauseSession(sessionId: string, reason?: string): Promise<SessionView>;
+  resumeSession(sessionId: string, notify?: boolean): Promise<ResumeSessionResponse>;
 }
 
 export interface PolicyStoreContract {
   policies: WorkspacePoliciesResponse | null;
+  trustPolicy: TrustPolicyResponse | null;
   loading: boolean;
+  savingTrustPolicy: boolean;
   error: string | null;
 
   fetchPolicies(): Promise<void>;
+  fetchTrustPolicy(): Promise<void>;
+  updateTrustPolicy(req: UpdateTrustPolicyRequest): Promise<TrustPolicyResponse>;
+  resetTrustPolicyOverride(): Promise<TrustPolicyResponse>;
 }
 
 export interface FileStoreContract {

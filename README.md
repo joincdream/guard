@@ -76,7 +76,46 @@ guard test agy
 
 # Start agy in PLAN (Design) mode
 guard plan agy
+
+# Start agy in autonomous (HOTL) mode (safe commands auto-approved in sandbox)
+guard dev agy --mode auto
 ```
+
+#### Enabling `agy --mode auto` on Linux (Ubuntu AppArmor)
+
+On Linux (e.g., Ubuntu 24.04+), `agy --mode auto` requires the OS terminal sandbox (Linux unprivileged user namespaces) and a personal Google account (`agy >= v1.3.5`). If `kernel.apparmor_restrict_unprivileged_userns=1` is enabled and `agy` has no AppArmor profile, `agy` hides `auto` mode and falls back to `default` mode.
+
+1. **Recommended — Add a dedicated AppArmor profile for `agy`** (replace `<USER>` with your Linux username):
+
+   ```bash
+   sudo tee /etc/apparmor.d/agy > /dev/null <<'EOF'
+   abi <abi/5.0>,
+   include <tunables/global>
+
+   profile agy /home/<USER>/{.local/bin/agy,.gemini/antigravity-cli/**} flags=(unconfined) {
+     userns,
+     @{exec_path} mr,
+   }
+   EOF
+   sudo apparmor_parser -r /etc/apparmor.d/agy
+   agy server restart
+   ```
+
+   Verify the profile is attached (should output `agy (unconfined)` rather than `unconfined`):
+
+   ```bash
+   cat /proc/$(pgrep -f "agy.*server run" | head -n1)/attr/current
+   ```
+
+2. **Alternative (local dev workstation) — Disable the AppArmor userns restriction globally**:
+
+   ```bash
+   echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/99-agy-userns.conf
+   sudo sysctl --system
+   agy server restart
+   ```
+
+After restarting `agy server`, open a new session with `guard <mode> agy --mode auto` and verify `auto` appears in `/config` → **Agent Mode**.
 
 ### 3. Open the TUI Control Tower
 

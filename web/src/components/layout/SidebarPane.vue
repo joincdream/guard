@@ -35,7 +35,14 @@ const isHandoffView = computed(
 
 const sessionLabels = computed(() => buildSidebarSessionLabels(props.sessions));
 
+function isSessionPaused(sess: SessionView): boolean {
+  return Boolean(sess.paused) || sess.state === 'PAUSED';
+}
+
 function sessionDotClass(sess: SessionView): string {
+  if (isSessionPaused(sess)) {
+    return 'bg-status-wait';
+  }
   if (isSessionWorking(sess)) {
     return 'bg-status-active animate-pulse';
   }
@@ -155,7 +162,13 @@ function sessionDotClass(sess: SessionView): string {
               DENY {{ sess.violation_count }}
             </span>
             <span
-              v-if="isSessionWorking(sess)"
+              v-if="isSessionPaused(sess)"
+              class="rounded-badge border border-status-wait-border bg-status-wait-bg px-1 py-0.5 text-meta font-semibold text-status-wait"
+            >
+              PAUSED
+            </span>
+            <span
+              v-else-if="isSessionWorking(sess)"
               class="text-status-active"
             >
               WORKING

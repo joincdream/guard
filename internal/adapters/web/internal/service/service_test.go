@@ -158,6 +158,10 @@ func (m *mockHandoffRepo) DeleteMessage(ctx context.Context, id string) (string,
 	return "root-1", nil
 }
 
+func (m *mockHandoffRepo) SyncSessionScope(_ context.Context, _, _ string) error {
+	return nil
+}
+
 type mockSessionRepo struct {
 	mu       sync.Mutex
 	sessions []schema.SessionView
@@ -193,6 +197,58 @@ func (m *mockSessionRepo) ResetViolations(_ context.Context, id string) (schema.
 		}
 	}
 	return schema.ResetViolationsResponse{}, contract.ErrNotFound
+}
+
+func (m *mockSessionRepo) UpdateMode(_ context.Context, id, mode string) (schema.SessionView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.sessions {
+		if m.sessions[i].ID == id {
+			m.sessions[i].Mode = mode
+			return m.sessions[i], nil
+		}
+	}
+	return schema.SessionView{}, contract.ErrNotFound
+}
+
+func (m *mockSessionRepo) UpdateScope(_ context.Context, id string, paths []string) (schema.SessionView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.sessions {
+		if m.sessions[i].ID == id {
+			m.sessions[i].AllowedWritePaths = append([]string(nil), paths...)
+			m.sessions[i].ManualScopeLock = len(paths) > 0
+			return m.sessions[i], nil
+		}
+	}
+	return schema.SessionView{}, contract.ErrNotFound
+}
+
+func (m *mockSessionRepo) SetPaused(_ context.Context, id string, paused bool, reason string) (schema.SessionView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.sessions {
+		if m.sessions[i].ID == id {
+			m.sessions[i].Paused = paused
+			m.sessions[i].PauseReason = reason
+			if paused {
+				m.sessions[i].State = schema.SessionStatePaused
+			}
+			return m.sessions[i], nil
+		}
+	}
+	return schema.SessionView{}, contract.ErrNotFound
+}
+
+func (m *mockSessionRepo) PushResumePrompt(_ context.Context, id string) (bool, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if s.ID == id {
+			return false, "no_socket"
+		}
+	}
+	return false, "not_found"
 }
 
 type mockPolicyRepo struct {

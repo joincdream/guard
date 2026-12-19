@@ -6,6 +6,7 @@ import type {
   RegisterVaultRequest,
   SaveApprovePresetRequest,
   ThreadBoxFilter,
+  UpdateTrustPolicyRequest,
   UpdateVaultRequest,
 } from './contract/schema';
 import FilePreviewDrawer from './components/file/FilePreviewDrawer.vue';
@@ -55,6 +56,7 @@ const deleteTargetId = ref('');
 const deleteTargetSummary = ref('');
 const modalError = ref<string | null>(null);
 const resettingSession = ref(false);
+const mutatingSession = ref(false);
 const addVaultOpen = ref(false);
 const submittingVault = ref(false);
 const vaultModalError = ref<string | null>(null);
@@ -216,7 +218,10 @@ async function handleSelectPolicies(): Promise<void> {
   sessionStore.clearSelection();
   highlightRuleName.value = null;
   activeView.value = 'policy_catalog';
-  await policyStore.fetchPolicies();
+  await Promise.all([
+    policyStore.fetchPolicies(),
+    policyStore.fetchTrustPolicy(),
+  ]);
 }
 
 async function handleJumpPending(): Promise<void> {
@@ -248,6 +253,18 @@ async function handleApprove(id: string, comment?: string): Promise<boolean> {
           ? `대상 세션(${res.session_id})으로 즉시 전달되었습니다.`
           : '대상 세션으로 즉시 전달되었습니다.',
         meta: { message_id: id, session_id: res.session_id, pushed: true },
+        toast: true,
+      });
+    } else if (res.push_reason === 'human_ack_only') {
+      logger?.success('action', '최종 보고 확인 완료', {
+        detail: '에이전트를 재깨우지 않고 확인 처리했습니다.',
+        meta: { message_id: id, push_reason: res.push_reason },
+        toast: true,
+      });
+    } else if (res.push_reason === 'session_paused') {
+      logger?.warn('action', '승인 완료 (세션 일시정지 중 — Push 보류)', {
+        detail: '대상 세션이 일시정지 상태여서 인박스에만 적재되었습니다.',
+        meta: { message_id: id, session_id: res.session_id, push_reason: res.push_reason },
         toast: true,
       });
     } else if (res.buffered) {
@@ -494,6 +511,139 @@ async function handleResetViolations(sessionId: string): Promise<void> {
   }
 }
 
+async function handleToggleStrictHitl(): Promise<void> {
+  const tp = policyStore.trustPolicy;
+  if (!tp || policyStore.savingTrustPolicy) {
+    return;
+  }
+  const logger = getOptionalLogger();
+  const nextStrict = !tp.strict_hitl;
+  const req: UpdateTrustPolicyRequest = nextStrict
+    ? {
+        strict_hitl: true,
+        default_approval: tp.effective.default_approval,
+        auto_approve_rules: [...tp.effective.auto_approve_rules],
+        require_manual_if_scope_lock: tp.effective.require_manual_if_scope_lock,
+        max_auto_hops: tp.effective.max_auto_hops,
+      }
+    : {
+        strict_hitl: false,
+        default_approval: '',
+        auto_approve_rules: [],
+        require_manual_if_scope_lock: tp.effective.require_manual_if_scope_lock,
+        max_auto_hops: tp.effective.max_auto_hops,
+      };
+  try {
+    await policyStore.updateTrustPolicy(req);
+    logger?.info(
+      'action',
+      nextStrict ? 'Strict HITL을 활성화했습니다' : 'Strict HITL을 해제했습니다',
+      {
+        detail: nextStrict
+          ? '모든 핸드오프가 수동 승인 대기로 전환됩니다.'
+          : '설정한 자동 승인 규칙이 다시 적용됩니다.',
+        toast: true,
+      },
+    );
+  } catch (err: unknown) {
+    logActionError(err, 'Strict HITL 전환에 실패했습니다');
+  }
+}
+
+async function handleUpdateTrustPolicy(req: UpdateTrustPolicyRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    await policyStore.updateTrustPolicy(req);
+    logger?.success('action', '핸드오프 자동 승인 정책을 저장했습니다', {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '핸드오프 자동 승인 정책 저장에 실패했습니다');
+  }
+}
+
+async function handleResetTrustPolicyOverride(): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    await policyStore.resetTrustPolicyOverride();
+    logger?.info('action', 'guard-policy.yaml 기본값으로 복원했습니다', {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '오버라이드 초기화에 실패했습니다');
+  }
+}
+
+async function handleUpdateSessionMode(sessionId: string, mode: string): Promise<void> {
+  const logger = getOptionalLogger();
+  mutatingSession.value = true;
+  try {
+    const updated = await sessionStore.updateMode(sessionId, mode);
+    logger?.success('action', `세션 모드를 ${updated.mode}로 변경했습니다`, {
+      detail: sessionId,
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '세션 모드 변경에 실패했습니다');
+  } finally {
+    mutatingSession.value = false;
+  }
+}
+
+async function handleUpdateSessionScope(sessionId: string, paths: string[]): Promise<void> {
+  const logger = getOptionalLogger();
+  mutatingSession.value = true;
+  try {
+    const updated = await sessionStore.updateScope(sessionId, paths);
+    logger?.success(
+      'action',
+      updated.manual_scope_lock ? '수동 Scope Lock을 저장했습니다' : 'Scope Lock을 해제했습니다',
+      {
+        detail: sessionId,
+        toast: true,
+      },
+    );
+  } catch (err: unknown) {
+    logActionError(err, 'Scope Lock 변경에 실패했습니다');
+  } finally {
+    mutatingSession.value = false;
+  }
+}
+
+async function handlePauseSession(sessionId: string, reason?: string): Promise<void> {
+  const logger = getOptionalLogger();
+  mutatingSession.value = true;
+  try {
+    await sessionStore.pauseSession(sessionId, reason);
+    logger?.warn('action', '세션을 긴급 일시정지했습니다', {
+      detail: reason ? `${sessionId} (${reason})` : sessionId,
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '세션 일시정지에 실패했습니다');
+  } finally {
+    mutatingSession.value = false;
+  }
+}
+
+async function handleResumeSession(sessionId: string, notify?: boolean): Promise<void> {
+  const logger = getOptionalLogger();
+  mutatingSession.value = true;
+  try {
+    const res = await sessionStore.resumeSession(sessionId, notify);
+    logger?.success('action', '세션 일시정지를 해제했습니다', {
+      detail: res.pushed
+        ? `${sessionId} (재개 안내 Push 완료)`
+        : sessionId,
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '세션 재개에 실패했습니다');
+  } finally {
+    mutatingSession.value = false;
+  }
+}
+
 function resetVaultScopedUiState(): void {
   approveOpen.value = false;
   rejectOpen.value = false;
@@ -577,6 +727,7 @@ onMounted(async () => {
     threadStore.fetchApprovePresets(),
     sessionStore.fetchSessions(),
     policyStore.fetchPolicies(),
+    policyStore.fetchTrustPolicy(),
   ]);
   eventSync.start();
 });
@@ -596,9 +747,12 @@ onBeforeUnmount(() => {
     :vaults="vaultStore.vaults"
     :active-vault-id="vaultStore.activeVaultId"
     :other-vaults-pending-count="vaultStore.otherVaultsPendingCount"
+    :trust-policy="policyStore.trustPolicy"
+    :toggling-strict-hitl="policyStore.savingTrustPolicy"
     @request-notification="handleRequestNotification"
     @toggle-log-drawer="logStore.toggleDrawer"
     @jump-pending="handleJumpPending"
+    @toggle-strict-hitl="handleToggleStrictHitl"
     @select-vault="handleSelectVault"
     @open-add-vault="handleOpenAddVault"
     @update-vault="handleUpdateVault"
@@ -625,10 +779,16 @@ onBeforeUnmount(() => {
         :session="selectedSession"
         :loading="sessionStore.loading"
         :resetting="resettingSession"
+        :mutating="mutatingSession"
+        :available-modes="availableModes"
         :error="sessionStore.error"
         back-label="전체 세션"
         @back="handleBackFromSession"
         @reset-violations="handleResetViolations"
+        @update-mode="handleUpdateSessionMode"
+        @update-scope="handleUpdateSessionScope"
+        @pause-session="handlePauseSession"
+        @resume-session="handleResumeSession"
         @open-thread="handleSelectThread"
         @open-policy-rule="handleOpenPolicyRule"
       />
@@ -641,12 +801,16 @@ onBeforeUnmount(() => {
       <PolicyCatalogPane
         v-else-if="activeView === 'policy_catalog'"
         :policies="policyStore.policies"
+        :trust-policy="policyStore.trustPolicy"
+        :saving-trust-policy="policyStore.savingTrustPolicy"
         :active-mode="policyActiveMode"
         :highlight-rule-name="highlightRuleName"
         :loading="policyStore.loading"
         :error="policyStore.error"
         :label-modes="availableModes"
         @select-mode="handleSelectPolicyMode"
+        @update-trust-policy="handleUpdateTrustPolicy"
+        @reset-trust-policy-override="handleResetTrustPolicyOverride"
       />
       <ThreadDetailPane
         v-else-if="activeView === 'thread_detail'"

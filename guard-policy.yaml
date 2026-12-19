@@ -211,3 +211,46 @@ rules:
       - "rm *"
       - "mv *"
     message: "[POLICY VIOLATION] REVIEW 모드에서는 저장소나 파일을 변경하는 명령(git commit/push/reset, make install/fmt, rm, mv 등)을 실행할 수 없습니다. 정적 분석·테스트·diff 조회 명령만 사용하고, 수정이 필요하면 `guard handoff send --to dev --type fix -m \"<결함 요약>\"`으로 DEV 모드에 위임하거나 사용자에게 보고하십시오."
+
+workflow:
+  strict_transitions: false
+  allowed_transitions:
+    - from: "plan"
+      to: ["dev", "test", "review", "human"]
+    - from: "dev"
+      to: ["test"]
+      types: ["verify", "reply"]
+    - from: "dev"
+      to: ["plan", "review"]
+      types: ["review", "reply"]
+    - from: "test"
+      to: ["review"]
+      types: ["review", "verify"]
+      hint: "TEST 검증 통과 시 --to review --type review 로 REVIEW 모드에 넘기십시오."
+    - from: "test"
+      to: ["dev"]
+      types: ["fix", "review"]
+    - from: "review"
+      to: ["plan"]
+      types: ["review", "reply", "fix"]
+      hint: "REVIEW 최종 승인 시 --to plan --type review, 보완/수정 요청 시 --type fix, 단순 질의 시 --type reply 를 사용하십시오."
+    - from: "review"
+      to: ["dev", "test"]
+      types: ["fix", "review"]
+  final_report:
+    allowed_from: ["plan"]
+    allow_escalation_from: ["*"]
+    required_gates:
+      - name: "test-verify"
+        from: "test"
+        to: "review"
+        types: ["review", "verify"]
+        when_participated: ["dev"]
+        invalidated_by_types: ["fix", "task"]
+        hint: "DEV 구현이 포함된 스레드에서는 TEST 검증 통과(test -> review) 이력이 필요합니다."
+      - name: "review-approve"
+        from: "review"
+        to: "plan"
+        types: ["review"]
+        invalidated_by_types: ["fix", "task"]
+        hint: "REVIEW 최종 승인(review -> plan --type review) 이력이 필요합니다."

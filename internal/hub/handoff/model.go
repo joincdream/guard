@@ -59,10 +59,45 @@ type ThreadState struct {
 
 // Normalized built-in mode values for HandoffNode.
 const (
-	ModePlan = "plan"
-	ModeDev  = "dev"
-	ModeTest = "test"
-	ModeAll  = "all"
+	ModePlan  = "plan"
+	ModeDev   = "dev"
+	ModeTest  = "test"
+	ModeAll   = "all"
+	ModeHuman = "human"
+)
+
+// DefaultMaxAutoHops is the default per-thread consecutive auto-approval circuit breaker limit.
+const DefaultMaxAutoHops = 6
+
+// DefaultWorkflowDenyWindow is the default lookback window for recent workflow deny counts.
+const DefaultWorkflowDenyWindow = 24 * time.Hour
+
+// Canonical violation codes produced by EvaluateWorkflowGuardDetailed and stored in workflow_audit_logs.
+const (
+	ViolationNone                 = ""
+	ViolationInvalidEscalate      = "invalid_escalate_target"
+	ViolationEscalationForbidden  = "escalation_forbidden"
+	ViolationFinalReportForbidden = "final_report_forbidden"
+	ViolationTransitionDenied     = "transition_denied"
+	ViolationMissingRequiredGates = "missing_required_gates"
+	ViolationUnresolvedTargetMode = "unresolved_target_mode"
+	ViolationSenderModeRequired   = "sender_mode_required"
+	ViolationPolicyError          = "policy_error"
+)
+
+// Canonical workflow policy source identifiers.
+const (
+	WorkflowSourceNone = "none"
+	WorkflowSourceYAML = "yaml"
+	WorkflowSourceDB   = "db"
+)
+
+// Canonical built-in workflow preset identifiers.
+const (
+	WorkflowPresetOff           = "off"
+	WorkflowPresetStandard4Mode = "standard-4mode"
+	WorkflowPresetStrict4Mode   = "strict-4mode"
+	WorkflowPresetCustom        = "custom"
 )
 
 // Sentinel errors returned by handoff validation, storage, and coordinator operations.
@@ -74,6 +109,7 @@ var (
 	ErrParentNotActive   = errors.New("parent handoff is not in progress")
 	ErrBoardWriteFailed  = errors.New("append to handoff board failed")
 	ErrWatchTimeout      = errors.New("handoff watch timed out")
+	ErrWorkflowViolation = errors.New("workflow guard violation")
 )
 
 // HandoffNode identifies the sender or receiver of a handoff ticket.
@@ -110,6 +146,8 @@ type HandoffDetails struct {
 	// review
 	Questions []string `json:"questions,omitempty"`
 	Options   []string `json:"options,omitempty"`
+	// escalation
+	Escalation bool `json:"escalation,omitempty"` // true when --escalate blocker/tradeoff report to human
 }
 
 // HandoffResolution records the final outcome and artifacts when a ticket is resolved.
@@ -124,26 +162,26 @@ type HandoffResolution struct {
 
 // HandoffItem is the canonical ticket persisted in the handoff store.
 type HandoffItem struct {
-	ID           string             `json:"id"`
-	RootID       string             `json:"root_id"`
-	ParentID     string             `json:"parent_id,omitempty"`
-	WaitingForID string             `json:"waiting_for_id,omitempty"`
-	BoardPath    string             `json:"board_path"`
-	Type         HandoffType        `json:"type"`
-	From         HandoffNode        `json:"from"`
-	To           HandoffNode        `json:"to"`
-	Summary      string             `json:"summary"`
-	Details      *HandoffDetails    `json:"details,omitempty"`
-	References   []string           `json:"references,omitempty"`
-	Targets      []string           `json:"targets,omitempty"`
-	Payload      string             `json:"payload,omitempty"`
+	ID             string             `json:"id"`
+	RootID         string             `json:"root_id"`
+	ParentID       string             `json:"parent_id,omitempty"`
+	WaitingForID   string             `json:"waiting_for_id,omitempty"`
+	BoardPath      string             `json:"board_path"`
+	Type           HandoffType        `json:"type"`
+	From           HandoffNode        `json:"from"`
+	To             HandoffNode        `json:"to"`
+	Summary        string             `json:"summary"`
+	Details        *HandoffDetails    `json:"details,omitempty"`
+	References     []string           `json:"references,omitempty"`
+	Targets        []string           `json:"targets,omitempty"`
+	Payload        string             `json:"payload,omitempty"`
 	Status         HandoffStatus      `json:"status"`
 	Resolution     *HandoffResolution `json:"resolution,omitempty"`
 	ApproveComment string             `json:"approve_comment,omitempty"`
 	RejectReason   string             `json:"reject_reason,omitempty"`
 	History        []StatusTransition `json:"history,omitempty"`
-	CreatedAt    time.Time          `json:"created_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 // ListFilter narrows results returned by Store.List and Coordinator.List.
@@ -171,6 +209,7 @@ type SendRequest struct {
 	Targets    []string
 	Payload    string
 	Actor      string
+	Escalate   bool // true when sending a blocker/tradeoff escalation to human
 }
 
 // AskRequest is the input DTO for Coordinator.Ask.
@@ -210,8 +249,9 @@ type ApproveResult struct {
 	SessionID   string
 	InboxPath   string
 	ScopeLocked bool
-	Buffered    bool // true when queued for offline mode buffering
-	Pushed      bool // true when wakeup prompt was pushed to target session PTY socket
+	Buffered    bool   // true when queued for offline mode buffering
+	Pushed      bool   // true when wakeup prompt was pushed to target session PTY socket
+	PushReason  string // optional reason when Pushed is false (e.g. "human_ack_only", "session_paused")
 }
 
 // RejectResult describes the outcome of Coordinator.Reject including sender wakeup push status.
@@ -252,40 +292,214 @@ type BoardEntry struct {
 
 // AutoApproveRule matches tickets eligible for opt-in automatic approval.
 type AutoApproveRule struct {
-	From string      `yaml:"from,omitempty"`
-	To   string      `yaml:"to,omitempty"`
-	Type HandoffType `yaml:"type,omitempty"`
+	From string      `yaml:"from,omitempty" json:"from,omitempty"`
+	To   string      `yaml:"to,omitempty" json:"to,omitempty"`
+	Type HandoffType `yaml:"type,omitempty" json:"type,omitempty"`
 }
 
 // TrustPolicy configures manual vs opt-in auto-approval behavior for Coordinator.
 type TrustPolicy struct {
-	DefaultApproval          string            `yaml:"default_approval,omitempty"` // "manual" (default) | "auto"
-	AutoApproveRules         []AutoApproveRule `yaml:"auto_approve_rules,omitempty"`
-	RequireManualIfScopeLock bool              `yaml:"require_manual_if_scope_lock,omitempty"`
-	TemplateDir              string            `yaml:"template_dir,omitempty"` // Optional user template directory override
+	DefaultApproval          string            `yaml:"default_approval,omitempty" json:"default_approval,omitempty"` // "manual" (default) | "auto"
+	AutoApproveRules         []AutoApproveRule `yaml:"auto_approve_rules,omitempty" json:"auto_approve_rules,omitempty"`
+	RequireManualIfScopeLock bool              `yaml:"require_manual_if_scope_lock,omitempty" json:"require_manual_if_scope_lock,omitempty"`
+	MaxAutoHops              int               `yaml:"max_auto_hops,omitempty" json:"max_auto_hops,omitempty"` // 0 -> DefaultMaxAutoHops
+	TemplateDir              string            `yaml:"template_dir,omitempty" json:"template_dir,omitempty"`   // Optional user template directory override
+}
+
+// TrustOverride stores workspace-scoped runtime overrides for handoff TrustPolicy
+// persisted under <workspace>/.guard/trust-override.json.
+type TrustOverride struct {
+	StrictHITL               bool              `json:"strict_hitl"`
+	DefaultApproval          string            `json:"default_approval,omitempty"` // "" | "manual" | "auto"
+	AutoApproveRules         []AutoApproveRule `json:"auto_approve_rules"`
+	RequireManualIfScopeLock *bool             `json:"require_manual_if_scope_lock,omitempty"`
+	MaxAutoHops              int               `json:"max_auto_hops,omitempty"` // 0 -> DefaultMaxAutoHops
+	UpdatedAt                time.Time         `json:"updated_at"`
+	UpdatedBy                string            `json:"updated_by,omitempty"`
+}
+
+// WorkflowTransitionRule defines an allowed outgoing transition for a sender mode.
+type WorkflowTransitionRule struct {
+	From  string   `yaml:"from" json:"from"`
+	To    []string `yaml:"to" json:"to"`
+	Types []string `yaml:"types,omitempty" json:"types,omitempty"`
+	Hint  string   `yaml:"hint,omitempty" json:"hint,omitempty"`
+}
+
+// WorkflowGateRule defines a mandatory prior milestone required in the thread
+// before a non-escalation final report (--to human) can be sent.
+type WorkflowGateRule struct {
+	Name               string   `yaml:"name" json:"name"`
+	From               string   `yaml:"from" json:"from"`
+	To                 string   `yaml:"to,omitempty" json:"to,omitempty"`
+	Types              []string `yaml:"types,omitempty" json:"types,omitempty"`
+	WhenParticipated   []string `yaml:"when_participated,omitempty" json:"when_participated,omitempty"`
+	InvalidatedByTypes []string `yaml:"invalidated_by_types,omitempty" json:"invalidated_by_types,omitempty"` // nil -> default ["fix", "task"]; empty slice -> no invalidation
+	Hint               string   `yaml:"hint,omitempty" json:"hint,omitempty"`
+}
+
+// WorkflowFinalReportPolicy controls --to human completion permissions and mandatory gates.
+type WorkflowFinalReportPolicy struct {
+	AllowedFrom         []string           `yaml:"allowed_from,omitempty" json:"allowed_from,omitempty"`
+	AllowEscalationFrom []string           `yaml:"allow_escalation_from,omitempty" json:"allow_escalation_from,omitempty"`
+	RequiredGates       []WorkflowGateRule `yaml:"required_gates,omitempty" json:"required_gates,omitempty"`
+}
+
+// WorkflowPolicy defines the declarative lightweight workflow guard stored in SQLite or guard-policy.yaml.
+type WorkflowPolicy struct {
+	StrictTransitions  bool                      `yaml:"strict_transitions,omitempty" json:"strict_transitions,omitempty"`
+	AllowedTransitions []WorkflowTransitionRule  `yaml:"allowed_transitions,omitempty" json:"allowed_transitions,omitempty"`
+	FinalReport        WorkflowFinalReportPolicy `yaml:"final_report,omitempty" json:"final_report,omitempty"`
+}
+
+// IsEmpty reports whether the workflow policy defines no transition or final-report constraints.
+func (p WorkflowPolicy) IsEmpty() bool {
+	return !p.StrictTransitions &&
+		len(p.AllowedTransitions) == 0 &&
+		len(p.FinalReport.AllowedFrom) == 0 &&
+		len(p.FinalReport.AllowEscalationFrom) == 0 &&
+		len(p.FinalReport.RequiredGates) == 0
+}
+
+// WorkflowPresetInfo describes a built-in selectable workflow preset.
+type WorkflowPresetInfo struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Policy      WorkflowPolicy `json:"policy"`
+}
+
+// WorkflowConfigRecord is the active persisted workflow configuration in SQLite.
+type WorkflowConfigRecord struct {
+	PresetID  string         `json:"preset_id"`
+	Version   int            `json:"version"`
+	Policy    WorkflowPolicy `json:"policy"`
+	UpdatedBy string         `json:"updated_by"`
+	Note      string         `json:"note,omitempty"`
+	UpdatedAt time.Time      `json:"updated_at"`
+}
+
+// WorkflowRevision is an immutable historical version stored in workflow_revisions.
+type WorkflowRevision struct {
+	Version   int            `json:"version"`
+	PresetID  string         `json:"preset_id"`
+	Policy    WorkflowPolicy `json:"policy"`
+	Actor     string         `json:"actor"`
+	Note      string         `json:"note,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
+// WorkflowAuditEntry records a single Workflow Guard enforcement or escalation event.
+type WorkflowAuditEntry struct {
+	ID            int64     `json:"id"`
+	ThreadID      string    `json:"thread_id,omitempty"`
+	FromMode      string    `json:"from_mode"`
+	ToMode        string    `json:"to_mode"`
+	HandoffType   string    `json:"handoff_type"`
+	Escalate      bool      `json:"escalate"`
+	Decision      string    `json:"decision"` // "allow" | "deny"
+	ViolationCode string    `json:"violation_code,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	PolicyVersion int       `json:"policy_version"`
+	PolicySource  string    `json:"policy_source"` // "db" | "yaml" | "none"
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// EffectiveWorkflowPolicy captures the resolved active policy along with provenance and YAML drift state.
+type EffectiveWorkflowPolicy struct {
+	Source    string         `json:"source"` // "db" | "yaml" | "none"
+	Version   int            `json:"version"`
+	PresetID  string         `json:"preset_id,omitempty"`
+	Policy    WorkflowPolicy `json:"policy"`
+	YAMLDrift bool           `json:"yaml_drift"`
+	UpdatedBy string         `json:"updated_by,omitempty"`
+	Note      string         `json:"note,omitempty"`
+	UpdatedAt *time.Time     `json:"updated_at,omitempty"`
+}
+
+// GateEvaluationStatus reports the deterministic state of one required gate on a thread.
+type GateEvaluationStatus struct {
+	Name                  string     `json:"name"`
+	From                  string     `json:"from"`
+	To                    string     `json:"to,omitempty"`
+	Types                 []string   `json:"types,omitempty"`
+	WhenParticipated      []string   `json:"when_participated,omitempty"`
+	Hint                  string     `json:"hint,omitempty"`
+	Applicable            bool       `json:"applicable"`
+	Satisfied             bool       `json:"satisfied"`
+	Invalidated           bool       `json:"invalidated"`
+	SatisfiedByTicketID   string     `json:"satisfied_by_ticket_id,omitempty"`
+	SatisfiedAt           *time.Time `json:"satisfied_at,omitempty"`
+	InvalidatedByTicketID string     `json:"invalidated_by_ticket_id,omitempty"`
+	InvalidatedAt         *time.Time `json:"invalidated_at,omitempty"`
+}
+
+// WorkflowEvalInput encapsulates normalized inputs for pure Workflow Guard evaluation.
+type WorkflowEvalInput struct {
+	FromMode    string
+	ToMode      string
+	Type        HandoffType
+	ThreadID    string
+	Escalate    bool
+	Actor       string
+	ThreadItems []HandoffItem
+}
+
+// WorkflowEvalResult is the structured result produced by EvaluateWorkflowGuardDetailed
+// (consumed by Coordinator.Send, CLI workflow check, and Web simulator).
+type WorkflowEvalResult struct {
+	Allowed         bool                   `json:"allowed"`
+	ViolationCode   string                 `json:"violation_code,omitempty"`
+	Reason          string                 `json:"reason,omitempty"`
+	SuggestedRoutes []string               `json:"suggested_routes,omitempty"`
+	Gates           []GateEvaluationStatus `json:"gates,omitempty"`
+}
+
+// WorkflowPromptContext carries compact recipient-scoped workflow guidance for Envelope/Wakeup templates.
+// Designed to coexist alongside AG-16 ModeSemantics in template data.
+type WorkflowPromptContext struct {
+	Enabled          bool
+	Version          int
+	Source           string
+	PresetID         string
+	RecipientMode    string
+	AllowedNext      []string
+	CanFinalReport   bool
+	FinalReportModes []string
+	CanEscalate      bool
+	RequiredGates    []string
+	Hints            []string
+	SummaryLine      string
 }
 
 // EnvelopeTemplateData is the canonical read-only context passed to envelope templates.
 type EnvelopeTemplateData struct {
-	Item        HandoffItem
-	RootID      string
-	ScopeLocked bool
-	FromLabel   string
-	ToLabel     string
-	BoardRef    string
-	DetailLines []string
+	Item           HandoffItem
+	RootID         string
+	ScopeLocked    bool
+	AutoApproved   bool
+	AvailableModes []string
+	ToMode         string
+	FromLabel      string
+	ToLabel        string
+	BoardRef       string
+	DetailLines    []string
+	Workflow       WorkflowPromptContext
 }
 
 // WakeupTemplateData is the canonical read-only context passed to PTY wakeup prompt templates.
 type WakeupTemplateData struct {
-	Item        HandoffItem
-	RootID      string
-	ScopeLocked bool
-	FromMode    string // normalized lowercase mode (e.g. "dev")
-	ToMode      string // normalized lowercase mode (e.g. "review")
-	FromLabel   string // e.g. "DEV(0413fbff)"
-	ToLabel     string // e.g. "REVIEW(a1b2c3d4)"
-	BoardRef    string // "@.guard/board/<root-id>.md" when BoardPath is set
+	Item           HandoffItem
+	RootID         string
+	ScopeLocked    bool
+	AutoApproved   bool
+	AvailableModes []string
+	FromMode       string // normalized lowercase mode (e.g. "dev")
+	ToMode         string // normalized lowercase mode (e.g. "review")
+	FromLabel      string // e.g. "DEV(0413fbff)"
+	ToLabel        string // e.g. "REVIEW(a1b2c3d4)"
+	BoardRef       string // "@.guard/board/<root-id>.md" when BoardPath is set
+	Workflow       WorkflowPromptContext
 }
 
 // TemplateResolution describes which template source was selected for a given kind and item.

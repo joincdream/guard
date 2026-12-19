@@ -66,24 +66,69 @@ type TemplateRenderer interface {
 	Validate() []TemplateIssue
 }
 
+// WorkflowStore defines the persistent storage port for Workflow Guard config, immutable revisions,
+// and enforcement audit logs. Concrete SQLiteStore implements both Store and WorkflowStore.
+type WorkflowStore interface {
+	GetWorkflowConfig(ctx context.Context) (*WorkflowConfigRecord, error)
+	SaveWorkflowConfig(ctx context.Context, presetID string, wf WorkflowPolicy, actor, note string) (WorkflowConfigRecord, error)
+	ClearWorkflowConfig(ctx context.Context) error
+	ListWorkflowRevisions(ctx context.Context, limit int) ([]WorkflowRevision, error)
+	RollbackWorkflowConfig(ctx context.Context, targetVersion int, actor, note string) (WorkflowConfigRecord, error)
+	AppendWorkflowAudit(ctx context.Context, entry WorkflowAuditEntry) error
+	ListWorkflowAudits(ctx context.Context, decision string, limit int) ([]WorkflowAuditEntry, error)
+	CountWorkflowAuditsSince(ctx context.Context, decision string, since time.Time) (int, error)
+	LatestWorkflowAuditID(ctx context.Context) (int64, error)
+}
+
+// WorkflowClient defines the high-level Control Plane port consumed by CLI and guard-web.
+// Backed by LocalWorkflowClient (SQLite + YAML) today and designed for drop-in replacement
+// with a RemoteWorkflowClient in AG-18 (guardd daemon).
+type WorkflowClient interface {
+	GetEffective(ctx context.Context) (EffectiveWorkflowPolicy, error)
+	GetYAMLBaseline() (WorkflowPolicy, bool, error)
+	Save(ctx context.Context, presetID string, wf WorkflowPolicy, actor, note string) (WorkflowConfigRecord, error)
+	ApplyPreset(ctx context.Context, presetID, actor, note string) (WorkflowConfigRecord, error)
+	ResetToYAML(ctx context.Context) (EffectiveWorkflowPolicy, error)
+	ImportFromYAML(ctx context.Context, actor, note string) (WorkflowConfigRecord, error)
+	ExportYAML(ctx context.Context) (string, error)
+	Simulate(ctx context.Context, input WorkflowEvalInput) (WorkflowEvalResult, EffectiveWorkflowPolicy, error)
+	EvaluateThreadGates(ctx context.Context, rootID string) ([]GateEvaluationStatus, EffectiveWorkflowPolicy, error)
+	ListRevisions(ctx context.Context, limit int) ([]WorkflowRevision, error)
+	Rollback(ctx context.Context, targetVersion int, actor, note string) (WorkflowConfigRecord, error)
+	ListAudits(ctx context.Context, decision string, limit int) ([]WorkflowAuditEntry, error)
+	CountRecentDenies(ctx context.Context, window time.Duration) (int, error)
+	LatestAuditID(ctx context.Context) (int64, error)
+}
+
 // Compile-time constructor and pure-function contract locks (verified on go build).
 var (
 	// Constructor signature locks (must return interfaces; concrete structs stay unexported)
-	_ func(string) (Store, error)                                                                                      = NewSQLiteStore
-	_ func(string) (BoardWriter, error)                                                                                = NewMarkdownBoardWriter
-	_ func(string, TemplateRenderer) (BoardWriter, error)                                                              = NewMarkdownBoardWriterWithRenderer
-	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy) (Coordinator, error)                   = NewCoordinator
-	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy, TemplateRenderer) (Coordinator, error) = NewCoordinatorWithRenderer
-	_ func(Coordinator, string) (Watcher, error)                                                                       = NewWatcher
-	_ func([]string) (TemplateRenderer, error)                                                                         = NewTemplateRenderer
+	_ func(string) (Store, error)                                                                                                       = NewSQLiteStore
+	_ func(string) (BoardWriter, error)                                                                                                 = NewMarkdownBoardWriter
+	_ func(string, TemplateRenderer) (BoardWriter, error)                                                                               = NewMarkdownBoardWriterWithRenderer
+	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy) (Coordinator, error)                                    = NewCoordinator
+	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy, TemplateRenderer) (Coordinator, error)                  = NewCoordinatorWithRenderer
+	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy, *WorkflowPolicy, TemplateRenderer) (Coordinator, error) = NewCoordinatorWithWorkflow
+	_ func(Store, WorkflowStore, string) (WorkflowClient, error)                                                                        = NewLocalWorkflowClient
+	_ func(Coordinator, string) (Watcher, error)                                                                                        = NewWatcher
+	_ func([]string) (TemplateRenderer, error)                                                                                          = NewTemplateRenderer
 
 	// Package-level pure function signature locks
-	_ func(HandoffStatus, HandoffStatus) error                       = ValidateStatusTransition
-	_ func(HandoffStatus, bool) HandoffStatus                        = NormalizeLegacyStatus
-	_ func(HandoffItem, bool) (string, error)                        = FormatEnvelope
-	_ func(HandoffItem, string, []string) bool                       = ShouldApplyScopeLock
-	_ func(context.Context, string, Store, BoardWriter) (int, error) = MigrateLegacyQueue
-	_ func() map[string]string                                       = DefaultTemplateFiles
-	_ func() map[string]string                                       = PresetTemplateFiles
-	_ func(string, string, string) []string                          = DefaultTemplateSearchDirs
+	_ func(HandoffStatus, HandoffStatus) error                                = ValidateStatusTransition
+	_ func(HandoffStatus, bool) HandoffStatus                                 = NormalizeLegacyStatus
+	_ func(HandoffItem, bool) (string, error)                                 = FormatEnvelope
+	_ func(HandoffItem, string, []string) bool                                = ShouldApplyScopeLock
+	_ func(context.Context, string, Store, BoardWriter) (int, error)          = MigrateLegacyQueue
+	_ func() map[string]string                                                = DefaultTemplateFiles
+	_ func() map[string]string                                                = PresetTemplateFiles
+	_ func(string, string, string) []string                                   = DefaultTemplateSearchDirs
+	_ func() []WorkflowPresetInfo                                             = BuiltinWorkflowPresets
+	_ func(string) (WorkflowPresetInfo, bool)                                 = LookupWorkflowPreset
+	_ func(string) (WorkflowPolicy, bool, error)                              = LoadWorkflowPolicyFromYAML
+	_ func(WorkflowPolicy) error                                              = ValidateWorkflowPolicy
+	_ func(WorkflowPolicy, WorkflowPolicy) bool                               = WorkflowPoliciesEqual
+	_ func(WorkflowPolicy) (string, error)                                    = FormatWorkflowPolicyYAML
+	_ func(WorkflowPolicy, WorkflowEvalInput) WorkflowEvalResult              = EvaluateWorkflowGuardDetailed
+	_ func(WorkflowPolicy, []HandoffItem) []GateEvaluationStatus              = EvaluateThreadGates
+	_ func(WorkflowPolicy, int, string, string, string) WorkflowPromptContext = BuildWorkflowPromptContext
 )

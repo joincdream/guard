@@ -374,6 +374,7 @@ func (m *Manager) AppendEvent(id string, ev Event) (*Session, error) {
 		}
 		ev.Decision = strings.ToLower(strings.TrimSpace(ev.Decision))
 		ev.ToolCallID = strings.TrimSpace(ev.ToolCallID)
+		ev.RuleName = strings.TrimSpace(ev.RuleName)
 
 		if ev.ToolCallID != "" {
 			for i := len(sess.Events) - 1; i >= 0; i-- {
@@ -384,17 +385,34 @@ func (m *Manager) AppendEvent(id string, ev Event) (*Session, error) {
 			}
 		}
 
-		sess.Events = append(sess.Events, ev)
-		if len(sess.Events) > MaxEvents {
-			sess.Events = sess.Events[len(sess.Events)-MaxEvents:]
+		if ev.RuleName == "session-paused" {
+			if n := len(sess.Events); n > 0 && sess.Events[n-1].RuleName == "session-paused" {
+				sess.Events[n-1].Timestamp = ev.Timestamp
+				sess.Events[n-1].ToolCallID = ev.ToolCallID
+				sess.Events[n-1].Tool = ev.Tool
+				sess.Events[n-1].Target = ev.Target
+				sess.Events[n-1].Reason = ev.Reason
+			} else {
+				sess.Events = append(sess.Events, ev)
+				if len(sess.Events) > MaxEvents {
+					sess.Events = sess.Events[len(sess.Events)-MaxEvents:]
+				}
+			}
+			sess.LastActivityAt = ev.Timestamp
+			sess.UpdatedAt = time.Now()
+		} else {
+			sess.Events = append(sess.Events, ev)
+			if len(sess.Events) > MaxEvents {
+				sess.Events = sess.Events[len(sess.Events)-MaxEvents:]
+			}
+			if ev.Decision == "deny" {
+				sess.ViolationCount++
+			}
+			sess.ActivityState = ActivityWorking
+			sess.CurrentTool = strings.TrimSpace(ev.Tool)
+			sess.LastActivityAt = ev.Timestamp
+			sess.UpdatedAt = time.Now()
 		}
-		if ev.Decision == "deny" {
-			sess.ViolationCount++
-		}
-		sess.ActivityState = ActivityWorking
-		sess.CurrentTool = strings.TrimSpace(ev.Tool)
-		sess.LastActivityAt = ev.Timestamp
-		sess.UpdatedAt = time.Now()
 
 		if err := m.Save(sess); err != nil {
 			return err
@@ -461,6 +479,74 @@ func (m *Manager) UpdateScope(id string, paths []string) (*Session, error) {
 			sess.AllowedWritePaths = cleaned
 		}
 		sess.UpdatedAt = time.Now()
+		if err := m.Save(sess); err != nil {
+			return err
+		}
+		updated = sess
+		return nil
+	})
+	return updated, err
+}
+
+// SetManualScope atomically sets or clears operator-controlled Scope Lock paths and ManualScopeLock.
+// Non-empty paths lock ManualScopeLock=true; empty paths clear AllowedWritePaths and unlock ManualScopeLock=false.
+func (m *Manager) SetManualScope(id string, paths []string) (*Session, error) {
+	cleaned := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+
+	var updated *Session
+	err := m.withSessionLock(id, func() error {
+		sess, err := m.Get(id)
+		if err != nil {
+			return err
+		}
+		if len(cleaned) == 0 {
+			sess.AllowedWritePaths = nil
+			sess.ManualScopeLock = false
+		} else {
+			sess.AllowedWritePaths = cleaned
+			sess.ManualScopeLock = true
+		}
+		sess.UpdatedAt = time.Now()
+		if err := m.Save(sess); err != nil {
+			return err
+		}
+		updated = sess
+		return nil
+	})
+	return updated, err
+}
+
+// SetPaused atomically toggles the paused state of an existing session under an exclusive file lock.
+func (m *Manager) SetPaused(id string, paused bool, reason string) (*Session, error) {
+	var updated *Session
+	err := m.withSessionLock(id, func() error {
+		sess, err := m.Get(id)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		if paused {
+			sess.Paused = true
+			sess.PauseReason = strings.TrimSpace(reason)
+			sess.PausedAt = now
+		} else {
+			sess.Paused = false
+			sess.PauseReason = ""
+			sess.PausedAt = time.Time{}
+		}
+		sess.UpdatedAt = now
 		if err := m.Save(sess); err != nil {
 			return err
 		}

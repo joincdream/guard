@@ -512,13 +512,16 @@ func snapshotSessionFingerprints(sessions []schema.SessionView, msgs []schema.Me
 			lastActNano = sess.LastActivityAt.UnixNano()
 		}
 		fps[sess.ID] = fmt.Sprintf(
-			"%s|%s|%s|%s|%d|%s|%d|%d|%d",
+			"%s|%s|%s|%s|%d|%s|%t|%t|%s|%d|%d|%d",
 			sess.Mode,
 			state,
 			eff,
 			effTool,
 			lastActNano,
 			sess.ActiveHandoffID,
+			sess.Paused,
+			sess.ManualScopeLock,
+			strings.Join(sess.AllowedWritePaths, ","),
 			sess.ViolationCount,
 			len(sess.Events),
 			sess.UpdatedAt.UnixNano(),

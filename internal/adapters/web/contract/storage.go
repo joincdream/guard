@@ -39,13 +39,25 @@ type HandoffRepo interface {
 	ReopenThread(ctx context.Context, rootID, actor string) (schema.ThreadStateResponse, error)
 	DeleteThread(ctx context.Context, rootID string) error
 	DeleteMessage(ctx context.Context, id string) (deletedRootID string, err error)
+	SyncSessionScope(ctx context.Context, mode, sessionID string) error
 }
 
-// SessionRepo abstracts active session queries and violation counter resets.
+// SessionRepo abstracts active session queries, violation resets, and runtime session controls.
 type SessionRepo interface {
 	ListActive(ctx context.Context) ([]schema.SessionView, error)
 	Get(ctx context.Context, id string) (*schema.SessionView, error)
 	ResetViolations(ctx context.Context, id string) (schema.ResetViolationsResponse, error)
+	UpdateMode(ctx context.Context, id, mode string) (schema.SessionView, error)
+	UpdateScope(ctx context.Context, id string, paths []string) (schema.SessionView, error)
+	SetPaused(ctx context.Context, id string, paused bool, reason string) (schema.SessionView, error)
+	PushResumePrompt(ctx context.Context, id string) (pushed bool, pushReason string)
+}
+
+// TrustPolicyRepo reads and updates workspace-scoped handoff TrustPolicy runtime overrides.
+type TrustPolicyRepo interface {
+	Get(ctx context.Context) (schema.TrustPolicyResponse, error)
+	Update(ctx context.Context, req schema.UpdateTrustPolicyRequest, actor string) (schema.TrustPolicyResponse, error)
+	ResetOverride(ctx context.Context) (schema.TrustPolicyResponse, error)
 }
 
 // PolicyRepo loads guardrail policy details for a workspace.
@@ -92,6 +104,9 @@ type NewSessionRepoFunc func(mgr *session.Manager, workspaceRoot string) Session
 
 // NewPolicyRepoFunc is the constructor contract for storage.NewPolicyRepo.
 type NewPolicyRepoFunc func() PolicyRepo
+
+// NewTrustPolicyRepoFunc is the constructor contract for storage.NewTrustPolicyRepo.
+type NewTrustPolicyRepoFunc func(workspaceRoot string) TrustPolicyRepo
 
 // NewFileReaderFunc is the constructor contract for storage.NewFileReader.
 type NewFileReaderFunc func(workspaceRoot string) FileReader

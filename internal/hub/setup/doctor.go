@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"guard/internal/hub/handoff"
 	"guard/internal/hub/policy"
 	"guard/internal/hub/session"
 	"guard/internal/i18n"
@@ -238,6 +239,13 @@ func checkPolicyYAML(workspaceRoot string, fix bool) CheckResult {
 		}
 		res.Severity = SeverityWarn
 		res.Message = i18n.T("cli.doctor.msg.doc003_builtin")
+		return res
+	}
+
+	if _, _, wfErr := handoff.LoadWorkflowPolicyFromYAML(workspaceRoot); wfErr != nil {
+		res.Severity = SeverityError
+		res.Fixable = false
+		res.Message = i18n.T("cli.doctor.msg.doc003_parse_err", wfErr.Error())
 		return res
 	}
 

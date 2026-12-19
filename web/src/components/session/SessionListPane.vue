@@ -29,7 +29,14 @@ onBeforeUnmount(() => {
   }
 });
 
+function isSessionPaused(sess: SessionView): boolean {
+  return Boolean(sess.paused) || sess.state === 'PAUSED';
+}
+
 function sessionDotClass(sess: SessionView): string {
+  if (isSessionPaused(sess)) {
+    return 'bg-status-wait';
+  }
   if (sess.violation_count > 0) {
     return 'bg-status-blocked';
   }
@@ -86,9 +93,11 @@ function sessionActivityDetail(sess: SessionView): string {
         type="button"
         class="flex flex-col gap-3 rounded-panel border bg-surface p-4 text-left transition-colors hover:border-border-strong hover:bg-surface-hover"
         :class="
-          sess.violation_count > 0
-            ? 'border-status-blocked-border'
-            : 'border-border-subtle'
+          isSessionPaused(sess)
+            ? 'border-status-wait-border'
+            : sess.violation_count > 0
+              ? 'border-status-blocked-border'
+              : 'border-border-subtle'
         "
         @click="emit('selectSession', sess.id)"
       >
@@ -104,11 +113,19 @@ function sessionActivityDetail(sess: SessionView): string {
           </span>
           <div class="flex shrink-0 items-center gap-1.5">
             <StatusBadge
+              v-if="isSessionPaused(sess)"
+              label="PAUSED"
+              tone="wait"
+            />
+            <StatusBadge
               v-if="sess.violation_count > 0"
               :label="`DENY ${sess.violation_count}`"
               tone="blocked"
             />
-            <StatusBadge :label="isSessionWorking(sess) ? 'WORKING' : 'IDLE'" />
+            <StatusBadge
+              v-if="!isSessionPaused(sess)"
+              :label="isSessionWorking(sess) ? 'WORKING' : 'IDLE'"
+            />
           </div>
         </div>
 

@@ -32,6 +32,15 @@ func FormatEnvelope(item HandoffItem, scopeLocked bool) (string, error) {
 
 func renderDetailsLines(d *HandoffDetails) []string {
 	var lines []string
+	if d.Escalation {
+		lines = append(lines, "- **에스컬레이션**: Blocker / 운영자 판단 요청 (최종 완료 보고 아님)")
+	}
+	lines = appendTaskAndVerifyDetailLines(lines, d)
+	lines = appendFixAndReviewDetailLines(lines, d)
+	return lines
+}
+
+func appendTaskAndVerifyDetailLines(lines []string, d *HandoffDetails) []string {
 	if strings.TrimSpace(d.Goal) != "" {
 		lines = append(lines, fmt.Sprintf("- **목표**: %s", strings.TrimSpace(d.Goal)))
 	}
@@ -50,6 +59,10 @@ func renderDetailsLines(d *HandoffDetails) []string {
 	if len(d.VerificationFocus) > 0 {
 		lines = append(lines, fmt.Sprintf("- **검증 포인트**: %s", strings.Join(d.VerificationFocus, "; ")))
 	}
+	return lines
+}
+
+func appendFixAndReviewDetailLines(lines []string, d *HandoffDetails) []string {
 	if strings.TrimSpace(d.DefectID) != "" || strings.TrimSpace(d.Severity) != "" {
 		if d.Severity != "" {
 			lines = append(lines, fmt.Sprintf("- **Defect ID**: `%s` (`%s`)", strings.TrimSpace(d.DefectID), strings.TrimSpace(d.Severity)))

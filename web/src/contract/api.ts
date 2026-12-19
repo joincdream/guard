@@ -13,14 +13,18 @@ import type {
   HandoffsUpdatedEventData,
   Message,
   OverviewResponse,
+  PauseSessionRequest,
   RegisterVaultRequest,
   RejectMessageRequest,
   RejectMessageResponse,
   ResetViolationsResponse,
+  ResumeSessionRequest,
+  ResumeSessionResponse,
   SaveApprovePresetRequest,
   SendMessageRequest,
   SessionListResponse,
   SessionPolicyResponse,
+  SessionView,
   SessionsUpdatedEventData,
   SnapshotEventData,
   SystemLogEventData,
@@ -28,6 +32,10 @@ import type {
   ThreadFilter,
   ThreadListResponse,
   ThreadStateResponse,
+  TrustPolicyResponse,
+  UpdateSessionModeRequest,
+  UpdateSessionScopeRequest,
+  UpdateTrustPolicyRequest,
   UpdateVaultRequest,
   VaultListResponse,
   VaultSummary,
@@ -59,7 +67,14 @@ export interface ApiClient {
   listSessions(): Promise<SessionListResponse>;
   getSessionPolicy(id: string): Promise<SessionPolicyResponse>;
   getPolicies(): Promise<WorkspacePoliciesResponse>;
+  getTrustPolicy(): Promise<TrustPolicyResponse>;
+  updateTrustPolicy(req: UpdateTrustPolicyRequest): Promise<TrustPolicyResponse>;
+  resetTrustPolicyOverride(): Promise<TrustPolicyResponse>;
   resetViolations(id: string): Promise<ResetViolationsResponse>;
+  updateSessionMode(id: string, req: UpdateSessionModeRequest): Promise<SessionView>;
+  updateSessionScope(id: string, req: UpdateSessionScopeRequest): Promise<SessionView>;
+  pauseSession(id: string, req?: PauseSessionRequest): Promise<SessionView>;
+  resumeSession(id: string, req?: ResumeSessionRequest): Promise<ResumeSessionResponse>;
   readFile(path: string): Promise<FileContentResponse>;
   listVaults(): Promise<VaultListResponse>;
   getVault(id: string): Promise<VaultSummary>;

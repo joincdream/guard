@@ -8,18 +8,26 @@ import type {
   FileContentResponse,
   Message,
   OverviewResponse,
+  PauseSessionRequest,
   RegisterVaultRequest,
   RejectMessageRequest,
   RejectMessageResponse,
   ResetViolationsResponse,
+  ResumeSessionRequest,
+  ResumeSessionResponse,
   SaveApprovePresetRequest,
   SendMessageRequest,
   SessionListResponse,
   SessionPolicyResponse,
+  SessionView,
   ThreadDetailResponse,
   ThreadFilter,
   ThreadListResponse,
   ThreadStateResponse,
+  TrustPolicyResponse,
+  UpdateSessionModeRequest,
+  UpdateSessionScopeRequest,
+  UpdateTrustPolicyRequest,
   UpdateVaultRequest,
   VaultListResponse,
   VaultSummary,
@@ -117,8 +125,43 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient {
       return http.get<WorkspacePoliciesResponse>('/api/policies');
     },
 
+    getTrustPolicy(): Promise<TrustPolicyResponse> {
+      return http.get<TrustPolicyResponse>('/api/trust-policy');
+    },
+
+    updateTrustPolicy(req: UpdateTrustPolicyRequest): Promise<TrustPolicyResponse> {
+      return http.put<TrustPolicyResponse>('/api/trust-policy', req);
+    },
+
+    resetTrustPolicyOverride(): Promise<TrustPolicyResponse> {
+      return http.del<TrustPolicyResponse>('/api/trust-policy/override');
+    },
+
     resetViolations(id: string): Promise<ResetViolationsResponse> {
       return http.post<ResetViolationsResponse>(`/api/sessions/${encodeURIComponent(id)}/reset`);
+    },
+
+    updateSessionMode(id: string, req: UpdateSessionModeRequest): Promise<SessionView> {
+      return http.patch<SessionView>(`/api/sessions/${encodeURIComponent(id)}/mode`, req);
+    },
+
+    updateSessionScope(id: string, req: UpdateSessionScopeRequest): Promise<SessionView> {
+      return http.patch<SessionView>(`/api/sessions/${encodeURIComponent(id)}/scope`, req);
+    },
+
+    pauseSession(id: string, req?: PauseSessionRequest): Promise<SessionView> {
+      const reason = req?.reason?.trim();
+      if (reason) {
+        return http.post<SessionView>(`/api/sessions/${encodeURIComponent(id)}/pause`, { reason });
+      }
+      return http.post<SessionView>(`/api/sessions/${encodeURIComponent(id)}/pause`, {});
+    },
+
+    resumeSession(id: string, req?: ResumeSessionRequest): Promise<ResumeSessionResponse> {
+      return http.post<ResumeSessionResponse>(
+        `/api/sessions/${encodeURIComponent(id)}/resume`,
+        { notify: Boolean(req?.notify) },
+      );
     },
 
     readFile(path: string): Promise<FileContentResponse> {

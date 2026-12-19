@@ -152,6 +152,14 @@ func NewTemplateRenderer(searchDirs []string) (TemplateRenderer, error) {
 }
 
 func (r *templateRenderer) RenderEnvelope(item HandoffItem, scopeLocked bool) (string, error) {
+	return r.renderEnvelopeWithModes(item, scopeLocked, nil)
+}
+
+func (r *templateRenderer) renderEnvelopeWithModes(item HandoffItem, scopeLocked bool, availableModes []string) (string, error) {
+	return r.renderEnvelopeWithContext(item, scopeLocked, availableModes, WorkflowPromptContext{})
+}
+
+func (r *templateRenderer) renderEnvelopeWithContext(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) (string, error) {
 	if strings.TrimSpace(item.ID) == "" {
 		return "", fmt.Errorf("%w: envelope requires non-empty id", ErrInvalidItem)
 	}
@@ -162,7 +170,7 @@ func (r *templateRenderer) RenderEnvelope(item HandoffItem, scopeLocked bool) (s
 		return "", fmt.Errorf("%w: envelope requires non-empty summary", ErrInvalidItem)
 	}
 
-	data := buildEnvelopeTemplateData(item, scopeLocked)
+	data := buildEnvelopeTemplateData(item, scopeLocked, availableModes, wfCtx)
 	body, err := r.renderWithFallback("envelope", item, r.defaultEnvelope, data)
 	if err != nil {
 		return "", err
@@ -186,6 +194,14 @@ func (r *templateRenderer) RenderBoardEntry(entry BoardEntry) (string, error) {
 }
 
 func (r *templateRenderer) RenderWakeupPrompt(item HandoffItem, scopeLocked bool) (string, error) {
+	return r.renderWakeupPromptWithModes(item, scopeLocked, nil)
+}
+
+func (r *templateRenderer) renderWakeupPromptWithModes(item HandoffItem, scopeLocked bool, availableModes []string) (string, error) {
+	return r.renderWakeupPromptWithContext(item, scopeLocked, availableModes, WorkflowPromptContext{})
+}
+
+func (r *templateRenderer) renderWakeupPromptWithContext(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) (string, error) {
 	if strings.TrimSpace(item.ID) == "" {
 		return "", fmt.Errorf("%w: wakeup prompt requires non-empty id", ErrInvalidItem)
 	}
@@ -193,7 +209,7 @@ func (r *templateRenderer) RenderWakeupPrompt(item HandoffItem, scopeLocked bool
 		return "", fmt.Errorf("%w: wakeup prompt requires non-empty summary", ErrInvalidItem)
 	}
 
-	data := buildWakeupTemplateData(item, scopeLocked)
+	data := buildWakeupTemplateData(item, scopeLocked, availableModes, wfCtx)
 	res := r.ResolveTemplate("wakeup", item)
 	if !res.Embedded {
 		if raw, err := os.ReadFile(res.Path); err == nil {
@@ -250,8 +266,8 @@ func (r *templateRenderer) ResolveTemplate(kind string, item HandoffItem) Templa
 func (r *templateRenderer) Validate() []TemplateIssue {
 	var issues []TemplateIssue
 	sampleItem := dummyHandoffItem()
-	envDummy := buildEnvelopeTemplateData(sampleItem, true)
-	wakeupDummy := buildWakeupTemplateData(sampleItem, true)
+	envDummy := buildEnvelopeTemplateData(sampleItem, true, []string{ModePlan, ModeDev, ModeTest}, WorkflowPromptContext{})
+	wakeupDummy := buildWakeupTemplateData(sampleItem, true, []string{ModePlan, ModeDev, ModeTest}, WorkflowPromptContext{})
 	boardDummy := buildBoardTemplateData(BoardEntry{
 		Ticket:     sampleItem,
 		EventLabel: "TASK",
@@ -431,33 +447,60 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-func buildEnvelopeTemplateData(item HandoffItem, scopeLocked bool) EnvelopeTemplateData {
+func buildEnvelopeTemplateData(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) EnvelopeTemplateData {
 	var detailLines []string
 	if item.Details != nil {
 		detailLines = renderDetailsLines(item.Details)
 	}
 	return EnvelopeTemplateData{
-		Item:        item,
-		RootID:      resolveRootID(item),
-		ScopeLocked: scopeLocked,
-		FromLabel:   formatNodeLabel(item.From),
-		ToLabel:     formatNodeLabel(item.To),
-		BoardRef:    formatBoardRef(item.BoardPath),
-		DetailLines: detailLines,
+		Item:           item,
+		RootID:         resolveRootID(item),
+		ScopeLocked:    scopeLocked,
+		AutoApproved:   IsAutoApprovedItem(item),
+		AvailableModes: normalizeAvailableModes(availableModes),
+		ToMode:         strings.ToLower(strings.TrimSpace(item.To.Mode)),
+		FromLabel:      formatNodeLabel(item.From),
+		ToLabel:        formatNodeLabel(item.To),
+		BoardRef:       formatBoardRef(item.BoardPath),
+		DetailLines:    detailLines,
+		Workflow:       wfCtx,
 	}
 }
 
-func buildWakeupTemplateData(item HandoffItem, scopeLocked bool) WakeupTemplateData {
+func buildWakeupTemplateData(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) WakeupTemplateData {
 	return WakeupTemplateData{
-		Item:        item,
-		RootID:      resolveRootID(item),
-		ScopeLocked: scopeLocked,
-		FromMode:    strings.ToLower(strings.TrimSpace(item.From.Mode)),
-		ToMode:      strings.ToLower(strings.TrimSpace(item.To.Mode)),
-		FromLabel:   formatNodeLabel(item.From),
-		ToLabel:     formatNodeLabel(item.To),
-		BoardRef:    formatBoardRef(item.BoardPath),
+		Item:           item,
+		RootID:         resolveRootID(item),
+		ScopeLocked:    scopeLocked,
+		AutoApproved:   IsAutoApprovedItem(item),
+		AvailableModes: normalizeAvailableModes(availableModes),
+		FromMode:       strings.ToLower(strings.TrimSpace(item.From.Mode)),
+		ToMode:         strings.ToLower(strings.TrimSpace(item.To.Mode)),
+		FromLabel:      formatNodeLabel(item.From),
+		ToLabel:        formatNodeLabel(item.To),
+		BoardRef:       formatBoardRef(item.BoardPath),
+		Workflow:       wfCtx,
 	}
+}
+
+func normalizeAvailableModes(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, m := range raw {
+		norm := strings.ToLower(strings.TrimSpace(m))
+		if norm == "" || norm == ModeAll || norm == "qa" || IsHumanTarget(norm) {
+			continue
+		}
+		if _, ok := seen[norm]; ok {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	return out
 }
 
 func resolveRootID(item HandoffItem) string {
@@ -573,7 +616,7 @@ func dummyHandoffItem() HandoffItem {
 		},
 		ApproveComment: "sample operator directive",
 		RejectReason:   "none",
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 }

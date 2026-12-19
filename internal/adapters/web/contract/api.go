@@ -7,6 +7,7 @@ type RouterConfig struct {
 	Vaults        VaultManager
 	Threads       ThreadService
 	Sessions      SessionService
+	TrustPolicy   TrustPolicyService
 	Files         FileService
 	Presets       PresetService
 	Events        EventBroker

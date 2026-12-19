@@ -31,26 +31,28 @@ type pushPromptResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
-// pushWakeupPrompt sends a best-effort wakeup prompt rendered via renderer (or the built-in
+// pushWakeupPromptWithContext sends a best-effort wakeup prompt rendered via renderer (or the built-in
 // default wakeup template when renderer is nil, fails, or exceeds pushMaxPayloadSize).
 // Any validation, liveness, dial, or protocol failure returns false without blocking or failing Approve().
-func pushWakeupPrompt(
+func pushWakeupPromptWithContext(
 	ctx context.Context,
 	sessMgr *session.Manager,
 	targetSess *session.Session,
 	item HandoffItem,
 	scopeLocked bool,
 	renderer TemplateRenderer,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
 ) bool {
 	realSock, ok := resolveLiveControlSocket(sessMgr, targetSess)
 	if !ok {
 		return false
 	}
 
-	prompt := renderWakeupPromptForPush(renderer, item, scopeLocked)
+	prompt := renderWakeupPromptForPush(renderer, item, scopeLocked, availableModes, wfCtx)
 	payload, ok := marshalPromptPayload(prompt)
 	if !ok {
-		fallbackPrompt := buildDefaultWakeupPrompt(item, scopeLocked)
+		fallbackPrompt := buildDefaultWakeupPrompt(item, scopeLocked, availableModes, wfCtx)
 		if fallbackPrompt != prompt {
 			fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] wakeup payload exceeded %d bytes, falling back to built-in\n", pushMaxPayloadSize)
 			payload, ok = marshalPromptPayload(fallbackPrompt)
@@ -61,6 +63,32 @@ func pushWakeupPrompt(
 	}
 
 	return sendPromptOverSocket(ctx, realSock, payload)
+}
+
+// PushRawPrompt sends a sanitized best-effort prompt to targetSess's PTY control socket.
+// Returns (true, "") on success, or (false, reason) when the socket is unavailable or delivery fails.
+func PushRawPrompt(
+	ctx context.Context,
+	sessMgr *session.Manager,
+	targetSess *session.Session,
+	prompt string,
+) (bool, string) {
+	if targetSess == nil {
+		return false, "no_active_session"
+	}
+	realSock, ok := resolveLiveControlSocket(sessMgr, targetSess)
+	if !ok {
+		return false, "socket_unavailable"
+	}
+	cleanPrompt := sanitizeTerminalPrompt(prompt)
+	payload, ok := marshalPromptPayload(cleanPrompt)
+	if !ok {
+		return false, "invalid_prompt"
+	}
+	if !sendPromptOverSocket(ctx, realSock, payload) {
+		return false, "socket_send_failed"
+	}
+	return true, ""
 }
 
 // pushRejectPrompt sends a best-effort rejection wakeup prompt to the sender session PTY control socket.
@@ -85,9 +113,17 @@ func pushRejectPrompt(
 	return sendPromptOverSocket(ctx, realSock, payload)
 }
 
-func renderWakeupPromptForPush(renderer TemplateRenderer, item HandoffItem, scopeLocked bool) string {
+func renderWakeupPromptForPush(renderer TemplateRenderer, item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) string {
 	if renderer != nil {
-		rendered, err := renderer.RenderWakeupPrompt(item, scopeLocked)
+		var (
+			rendered string
+			err      error
+		)
+		if tr, ok := renderer.(*templateRenderer); ok {
+			rendered, err = tr.renderWakeupPromptWithContext(item, scopeLocked, availableModes, wfCtx)
+		} else {
+			rendered, err = renderer.RenderWakeupPrompt(item, scopeLocked)
+		}
 		if err == nil && rendered != "" {
 			return rendered
 		}
@@ -95,12 +131,21 @@ func renderWakeupPromptForPush(renderer TemplateRenderer, item HandoffItem, scop
 			fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] render wakeup failed, falling back to built-in: %v\n", err)
 		}
 	}
-	return buildDefaultWakeupPrompt(item, scopeLocked)
+	return buildDefaultWakeupPrompt(item, scopeLocked, availableModes, wfCtx)
 }
 
-func buildDefaultWakeupPrompt(item HandoffItem, scopeLocked bool) string {
+func buildDefaultWakeupPrompt(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) string {
 	if defRenderer, err := getDefaultTemplateRenderer(); err == nil && defRenderer != nil {
-		if rendered, rErr := defRenderer.RenderWakeupPrompt(item, scopeLocked); rErr == nil && rendered != "" {
+		var (
+			rendered string
+			rErr     error
+		)
+		if tr, ok := defRenderer.(*templateRenderer); ok {
+			rendered, rErr = tr.renderWakeupPromptWithContext(item, scopeLocked, availableModes, wfCtx)
+		} else {
+			rendered, rErr = defRenderer.RenderWakeupPrompt(item, scopeLocked)
+		}
+		if rErr == nil && rendered != "" {
 			return rendered
 		}
 	}

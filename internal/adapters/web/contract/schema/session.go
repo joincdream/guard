@@ -1,11 +1,17 @@
 package schema
 
-import "time"
+import (
+	"errors"
+	"strings"
+	"time"
+)
 
 // SessionState represents the derived HOTL attention state of an agent session.
 type SessionState string
 
 const (
+	// SessionStatePaused indicates the session is explicitly paused by an operator.
+	SessionStatePaused SessionState = "PAUSED"
 	// SessionStateWait indicates the session has a pending approval or waiting response.
 	SessionStateWait SessionState = "WAIT"
 	// SessionStateBlocked indicates the session recently hit consecutive policy denials.
@@ -51,6 +57,10 @@ type SessionView struct {
 	ActiveRootID      string               `json:"active_root_id,omitempty"`
 	ActiveTaskSummary string               `json:"active_task_summary,omitempty"`
 	AllowedWritePaths []string             `json:"allowed_write_paths,omitempty"`
+	ManualScopeLock   bool                 `json:"manual_scope_lock,omitempty"`
+	Paused            bool                 `json:"paused,omitempty"`
+	PauseReason       string               `json:"pause_reason,omitempty"`
+	PausedAt          *time.Time           `json:"paused_at,omitempty"`
 	ViolationCount    int                  `json:"violation_count"`
 	CreatedAt         time.Time            `json:"created_at"`
 	UpdatedAt         time.Time            `json:"updated_at"`
@@ -94,4 +104,73 @@ type WorkspacePoliciesResponse struct {
 type ResetViolationsResponse struct {
 	SessionID      string `json:"session_id"`
 	ViolationCount int    `json:"violation_count"`
+}
+
+// UpdateSessionModeRequest updates the guardrail mode of an active session.
+type UpdateSessionModeRequest struct {
+	Mode string `json:"mode"`
+}
+
+// Validate checks that the mode field is non-empty.
+func (r UpdateSessionModeRequest) Validate() error {
+	if strings.TrimSpace(r.Mode) == "" {
+		return errors.New("mode is required")
+	}
+	return nil
+}
+
+// UpdateSessionScopeRequest updates or clears the manual Scope Lock write paths of an active session.
+type UpdateSessionScopeRequest struct {
+	AllowedWritePaths []string `json:"allowed_write_paths"`
+}
+
+// Validate checks that scope paths do not traverse outside the workspace and stay within bounds.
+func (r UpdateSessionScopeRequest) Validate() error {
+	if len(r.AllowedWritePaths) > 100 {
+		return errors.New("allowed_write_paths must contain at most 100 entries")
+	}
+	for _, raw := range r.AllowedWritePaths {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		if len([]rune(p)) > 500 {
+			return errors.New("scope path must be at most 500 characters")
+		}
+		norm := strings.ReplaceAll(p, "\\", "/")
+		if strings.HasPrefix(norm, "/") {
+			return errors.New("scope path must be workspace-relative")
+		}
+		for _, seg := range strings.Split(norm, "/") {
+			if seg == ".." {
+				return errors.New("scope path must not contain '..'")
+			}
+		}
+	}
+	return nil
+}
+
+// PauseSessionRequest pauses an active session with an optional operator reason.
+type PauseSessionRequest struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+// Validate checks the pause reason length.
+func (r PauseSessionRequest) Validate() error {
+	if len([]rune(strings.TrimSpace(r.Reason))) > 300 {
+		return errors.New("reason must be at most 300 characters")
+	}
+	return nil
+}
+
+// ResumeSessionRequest resumes a paused session, optionally pushing a resume prompt to PTY.
+type ResumeSessionRequest struct {
+	Notify bool `json:"notify,omitempty"`
+}
+
+// ResumeSessionResponse returns the resumed session view and optional PTY push outcome.
+type ResumeSessionResponse struct {
+	Session    SessionView `json:"session"`
+	Pushed     bool        `json:"pushed"`
+	PushReason string      `json:"push_reason,omitempty"`
 }

@@ -52,6 +52,27 @@ func isLegacyTerminalStatus(s HandoffStatus) bool {
 	}
 }
 
+// IsHumanTarget reports whether m refers to the reserved human escalation target ("human" or "user").
+func IsHumanTarget(m string) bool {
+	switch strings.ToLower(strings.TrimSpace(m)) {
+	case ModeHuman, "user":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAutoApprovedItem reports whether item was approved automatically by HOTL (system(auto-approve)).
+func IsAutoApprovedItem(item HandoffItem) bool {
+	for _, tr := range item.History {
+		if strings.EqualFold(strings.TrimSpace(tr.Actor), "system(auto-approve)") &&
+			NormalizeLegacyStatus(tr.To, false) == StatusSent {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidAgentMode reports whether m is a built-in supported agent session mode.
 func ValidAgentMode(m string) bool {
 	switch strings.ToLower(strings.TrimSpace(m)) {
@@ -100,6 +121,11 @@ func ParseTargetWithModes(raw string, knownModes []string) (HandoffNode, error) 
 	}
 
 	lower := strings.ToLower(trimmed)
+	if IsHumanTarget(lower) {
+		return HandoffNode{
+			Mode: ModeHuman,
+		}, nil
+	}
 	if IsKnownMode(lower, knownModes) {
 		return HandoffNode{
 			Mode: lower,
@@ -126,7 +152,7 @@ func (n HandoffNode) ValidateAsTargetWithModes(knownModes []string) error {
 	if mode == "" && n.SessionID == "" {
 		return fmt.Errorf("%w: target must specify mode or session_id", ErrInvalidItem)
 	}
-	if mode != "" && !IsKnownMode(mode, knownModes) {
+	if mode != "" && !IsHumanTarget(mode) && !IsKnownMode(mode, knownModes) {
 		return fmt.Errorf("%w: unsupported target mode %q", ErrInvalidItem, n.Mode)
 	}
 	if n.SessionID != "" && !ValidSafeID(n.SessionID) {
@@ -144,7 +170,7 @@ func (n HandoffNode) ValidateAsSender() error {
 // against built-in modes and knownModes.
 func (n HandoffNode) ValidateAsSenderWithModes(knownModes []string) error {
 	mode := strings.ToLower(strings.TrimSpace(n.Mode))
-	if mode != "" && !IsKnownMode(mode, knownModes) {
+	if mode != "" && !IsHumanTarget(mode) && !IsKnownMode(mode, knownModes) {
 		return fmt.Errorf("%w: unsupported sender mode %q", ErrInvalidItem, n.Mode)
 	}
 	if n.SessionID != "" && !ValidSafeID(n.SessionID) {

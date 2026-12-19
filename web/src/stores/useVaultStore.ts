@@ -135,6 +135,7 @@ export const useVaultStore = defineStore('vaults', () => {
       threadStore.fetchThreads(),
       sessionStore.fetchSessions(),
       policyStore.fetchPolicies(),
+      policyStore.fetchTrustPolicy(),
     ]);
   }
 

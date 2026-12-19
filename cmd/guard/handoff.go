@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"guard/internal/core"
 	"guard/internal/hub/handoff"
 	"guard/internal/hub/policy"
@@ -43,56 +41,7 @@ func (a *cliApp) knownModes() []string {
 }
 
 func (a *cliApp) loadTrustPolicy() handoff.TrustPolicy {
-	candidates := a.policyCandidatePaths()
-	for _, p := range candidates {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var raw struct {
-			Handoff *handoff.TrustPolicy `yaml:"handoff"`
-		}
-		if err := yaml.Unmarshal(data, &raw); err != nil || raw.Handoff == nil {
-			continue
-		}
-		tp := *raw.Handoff
-		if !strings.Contains(string(data), "require_manual_if_scope_lock") {
-			tp.RequireManualIfScopeLock = true
-		}
-		return tp
-	}
-	return handoff.TrustPolicy{RequireManualIfScopeLock: true}
-}
-
-func (a *cliApp) policyCandidatePaths() []string {
-	var out []string
-	seen := make(map[string]bool)
-	add := func(p string) {
-		trimmed := strings.TrimSpace(p)
-		if trimmed == "" {
-			return
-		}
-		cleaned := filepath.Clean(trimmed)
-		if !seen[cleaned] {
-			seen[cleaned] = true
-			out = append(out, cleaned)
-		}
-	}
-
-	if envPath := os.Getenv(policy.EnvPolicyPath); envPath != "" {
-		add(envPath)
-	}
-	if ws := strings.TrimSpace(a.workspaceRoot); ws != "" {
-		add(filepath.Join(ws, policy.PolicyFileName))
-		add(filepath.Join(ws, ".agents", policy.PolicyFileName))
-	}
-	if cwd, err := os.Getwd(); err == nil && strings.TrimSpace(cwd) != "" {
-		add(filepath.Join(cwd, policy.PolicyFileName))
-	}
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		add(filepath.Join(home, ".config", "guard", policy.PolicyFileName))
-	}
-	return out
+	return handoff.LoadBaseTrustPolicy(a.workspaceRoot)
 }
 
 func (a *cliApp) ensureHandoffManager() (*handoff.Manager, error) {
@@ -207,6 +156,7 @@ func (a *cliApp) runHandoffSend(args []string) int {
 		defectID       string
 		severity       string
 		targetsFromGit bool
+		escalate       bool
 		refs           multiStringFlag
 		targets        multiStringFlag
 		criteria       multiStringFlag
@@ -214,8 +164,8 @@ func (a *cliApp) runHandoffSend(args []string) int {
 		questions      multiStringFlag
 	)
 
-	fs.StringVar(&toRaw, "to", "", "Target mode or session ID")
-	fs.StringVar(&typeRaw, "type", string(handoff.TypeTask), "Handoff type (task|verify|fix|review)")
+	fs.StringVar(&toRaw, "to", "", "Target mode, 'human', or session ID")
+	fs.StringVar(&typeRaw, "type", string(handoff.TypeTask), "Handoff type (task|verify|fix|review|reply)")
 	fs.StringVar(&threadID, "thread", "", "Target thread root ID")
 	fs.StringVar(&parentID, "parent", "", "Legacy alias: parent message ID (resolved to its thread)")
 	fs.StringVar(&summary, "m", "", "Short summary message (required)")
@@ -225,6 +175,7 @@ func (a *cliApp) runHandoffSend(args []string) int {
 	fs.StringVar(&defectID, "defect", "", "Defect ID for fix ticket")
 	fs.StringVar(&severity, "severity", "", "Severity (critical|high|medium|low) for fix ticket")
 	fs.BoolVar(&targetsFromGit, "targets-from-git", false, "Auto-populate targets from git diff --name-only")
+	fs.BoolVar(&escalate, "escalate", false, "Mark human handoff as blocker/tradeoff escalation (not final report)")
 	fs.Var(&refs, "ref", "Reference document path (repeatable or comma-separated)")
 	fs.Var(&targets, "targets", "Target file/glob path (repeatable or comma-separated)")
 	fs.Var(&criteria, "criteria", "Acceptance criteria (repeatable)")
@@ -258,17 +209,7 @@ func (a *cliApp) runHandoffSend(args []string) int {
 		return 1
 	}
 
-	var details *handoff.HandoffDetails
-	if goal != "" || len(criteria) > 0 || len(testCmds) > 0 || defectID != "" || severity != "" || len(questions) > 0 {
-		details = &handoff.HandoffDetails{
-			Goal:               strings.TrimSpace(goal),
-			AcceptanceCriteria: []string(criteria),
-			TestCommands:       []string(testCmds),
-			DefectID:           strings.TrimSpace(defectID),
-			Severity:           strings.TrimSpace(severity),
-			Questions:          []string(questions),
-		}
-	}
+	details := buildSendHandoffDetails(goal, defectID, severity, escalate, criteria, testCmds, questions)
 
 	fromNode := a.resolveSenderNode(knownModes)
 
@@ -313,6 +254,7 @@ func (a *cliApp) runHandoffSend(args []string) int {
 		References: []string(refs),
 		Targets:    []string(targets),
 		Payload:    strings.TrimSpace(payload),
+		Escalate:   escalate,
 	})
 	if err != nil {
 		fmt.Fprintf(a.stderr, "error: send handoff: %v\n", err)
@@ -669,6 +611,11 @@ func (a *cliApp) runHandoffApprove(args []string) int {
 		commentNote = " [Comment attached]"
 	}
 
+	if res.PushReason == "human_ack_only" {
+		fmt.Fprintf(a.stdout, "Handoff acknowledged (human): %s\n", res.Item.ID)
+		return 0
+	}
+
 	if res.Buffered {
 		fmt.Fprintf(a.stdout, "Handoff approved (buffered): %s -> mode %s (will deliver on next session start)%s\n",
 			res.Item.ID, strings.ToUpper(res.Item.To.Mode), commentNote)
@@ -682,6 +629,8 @@ func (a *cliApp) runHandoffApprove(args []string) int {
 	pushNote := ""
 	if res.Pushed {
 		pushNote = " [Pushed]"
+	} else if res.PushReason == "session_paused" {
+		pushNote = " [Push Held: Session Paused]"
 	}
 	fmt.Fprintf(a.stdout, "Handoff approved and delivered: %s -> session %s (%s)%s%s%s\n",
 		res.Item.ID, session.ShortID(res.SessionID), res.InboxPath, scopeNote, pushNote, commentNote)
@@ -746,7 +695,7 @@ func reorderPositionalFirst(args []string) []string {
 	var flags []string
 	var positionals []string
 	boolFlags := map[string]bool{
-		"json": true, "all": true, "targets-from-git": true,
+		"json": true, "all": true, "targets-from-git": true, "escalate": true,
 	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -1135,12 +1084,32 @@ func sortStrings(s []string) {
 	}
 }
 
+func buildSendHandoffDetails(
+	goal, defectID, severity string,
+	escalate bool,
+	criteria, testCmds, questions []string,
+) *handoff.HandoffDetails {
+	if goal == "" && len(criteria) == 0 && len(testCmds) == 0 &&
+		defectID == "" && severity == "" && len(questions) == 0 && !escalate {
+		return nil
+	}
+	return &handoff.HandoffDetails{
+		Goal:               strings.TrimSpace(goal),
+		AcceptanceCriteria: criteria,
+		TestCommands:       testCmds,
+		DefectID:           strings.TrimSpace(defectID),
+		Severity:           strings.TrimSpace(severity),
+		Questions:          questions,
+		Escalation:         escalate,
+	}
+}
+
 func (a *cliApp) printHandoffHelp() {
 	fmt.Fprintln(a.stdout, `Usage: guard handoff <subcommand> [flags]
 
 Subcommands:
-  send      --to <mode|sessionId> [--type <task|verify|fix|review>] -m "<summary>"
-            [--thread <root-id>] [--parent <msg-id>] [--ref <file>...] [--targets <glob>...] [--targets-from-git]
+  send      --to <mode|human|sessionId> [--type <task|verify|fix|review|reply>] -m "<summary>"
+            [--thread <root-id>] [--parent <msg-id>] [--ref <file>...] [--targets <glob>...] [--targets-from-git] [--escalate]
   approve   <id> [-m "<comment>" | --comment "<comment>"]
   reject    <id> [-m "<reason>"]
   close     <root-id>

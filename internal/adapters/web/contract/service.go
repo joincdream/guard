@@ -25,12 +25,23 @@ type ThreadService interface {
 	DeleteMessage(ctx context.Context, id string) (schema.DeleteResponse, error)
 }
 
-// SessionService enriches active sessions with derived HOTL state and policy details.
+// SessionService enriches active sessions with derived HOTL state, policy details, and runtime controls.
 type SessionService interface {
 	ListSessions(ctx context.Context) (schema.SessionListResponse, error)
 	GetSessionPolicy(ctx context.Context, sessionID string) (schema.SessionPolicyResponse, error)
 	GetWorkspacePolicies(ctx context.Context) (schema.WorkspacePoliciesResponse, error)
 	ResetViolations(ctx context.Context, sessionID string) (schema.ResetViolationsResponse, error)
+	UpdateMode(ctx context.Context, sessionID string, req schema.UpdateSessionModeRequest) (schema.SessionView, error)
+	UpdateScope(ctx context.Context, sessionID string, req schema.UpdateSessionScopeRequest) (schema.SessionView, error)
+	PauseSession(ctx context.Context, sessionID string, req schema.PauseSessionRequest) (schema.SessionView, error)
+	ResumeSession(ctx context.Context, sessionID string, req schema.ResumeSessionRequest) (schema.ResumeSessionResponse, error)
+}
+
+// TrustPolicyService manages dynamic HITL/HOTL handoff auto-approval overrides for a workspace.
+type TrustPolicyService interface {
+	GetTrustPolicy(ctx context.Context) (schema.TrustPolicyResponse, error)
+	UpdateTrustPolicy(ctx context.Context, req schema.UpdateTrustPolicyRequest) (schema.TrustPolicyResponse, error)
+	ResetTrustPolicyOverride(ctx context.Context) (schema.TrustPolicyResponse, error)
 }
 
 // FileService exposes safe read-only access to workspace reference files.
@@ -59,11 +70,12 @@ type EventBroker interface {
 
 // VaultRepos bundles the workspace-scoped repository dependencies required to assemble a VaultRuntime.
 type VaultRepos struct {
-	Handoffs HandoffRepo
-	Sessions SessionRepo
-	Policies PolicyRepo
-	Files    FileReader
-	Git      GitInspector
+	Handoffs    HandoffRepo
+	Sessions    SessionRepo
+	Policies    PolicyRepo
+	TrustPolicy TrustPolicyRepo
+	Files       FileReader
+	Git         GitInspector
 }
 
 // VaultRuntime represents an isolated runtime context for a single workspace vault.
@@ -72,6 +84,7 @@ type VaultRuntime interface {
 	WorkspaceRoot() string
 	Threads() ThreadService
 	Sessions() SessionService
+	TrustPolicy() TrustPolicyService
 	Files() FileService
 	Events() EventBroker
 }
@@ -107,6 +120,9 @@ type NewThreadServiceFunc func(workspaceRoot string, handoffs HandoffRepo, sessi
 
 // NewSessionServiceFunc is the constructor contract for service.NewSessionService.
 type NewSessionServiceFunc func(workspaceRoot string, sessions SessionRepo, handoffs HandoffRepo, policies PolicyRepo, events EventBroker) SessionService
+
+// NewTrustPolicyServiceFunc is the constructor contract for service.NewTrustPolicyService.
+type NewTrustPolicyServiceFunc func(repo TrustPolicyRepo, events EventBroker) TrustPolicyService
 
 // NewFileServiceFunc is the constructor contract for service.NewFileService.
 type NewFileServiceFunc func(files FileReader) FileService

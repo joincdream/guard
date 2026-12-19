@@ -153,11 +153,12 @@ func buildOpenVaultReposFunc(
 		}
 
 		return contract.VaultRepos{
-			Handoffs: storage.NewHandoffRepo(coord),
-			Sessions: storage.NewSessionRepo(cfg.SessionManager, normalized),
-			Policies: storage.NewPolicyRepo(),
-			Files:    storage.NewFileReader(normalized),
-			Git:      storage.NewGitInspector(normalized),
+			Handoffs:    storage.NewHandoffRepo(coord),
+			Sessions:    storage.NewSessionRepo(cfg.SessionManager, normalized),
+			Policies:    storage.NewPolicyRepo(),
+			TrustPolicy: storage.NewTrustPolicyRepo(normalized),
+			Files:       storage.NewFileReader(normalized),
+			Git:         storage.NewGitInspector(normalized),
 		}, cleanup, nil
 	}
 }

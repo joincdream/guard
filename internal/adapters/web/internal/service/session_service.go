@@ -171,6 +171,236 @@ func (s *sessionService) ResetViolations(ctx context.Context, sessionID string) 
 	return res, nil
 }
 
+func (s *sessionService) UpdateMode(ctx context.Context, sessionID string, req schema.UpdateSessionModeRequest) (schema.SessionView, error) {
+	if s.sessions == nil {
+		return schema.SessionView{}, fmt.Errorf("%w: session repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(sessionID)
+	if trimmedID == "" {
+		return schema.SessionView{}, fmt.Errorf("%w: session_id is required", contract.ErrInvalidInput)
+	}
+	if err := req.Validate(); err != nil {
+		return schema.SessionView{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
+	}
+
+	normMode := strings.ToUpper(strings.TrimSpace(req.Mode))
+	if !s.isWorkspaceModeAllowed(normMode) {
+		return schema.SessionView{}, fmt.Errorf("%w: unsupported mode %q for workspace policy", contract.ErrInvalidInput, req.Mode)
+	}
+
+	updated, err := s.sessions.UpdateMode(ctx, trimmedID, normMode)
+	if err != nil {
+		return schema.SessionView{}, err
+	}
+
+	if !updated.ManualScopeLock && s.handoffs != nil {
+		if syncErr := s.handoffs.SyncSessionScope(ctx, updated.Mode, updated.ID); syncErr != nil {
+			if s.events != nil {
+				s.events.PublishSystemLog(schema.SystemLogEventData{
+					Level:     schema.SystemLogWarning,
+					Category:  schema.SystemLogCategorySession,
+					Title:     "세션 모드 변경 후 Scope 동기화 실패",
+					Detail:    fmt.Sprintf("세션 %s 모드는 %s로 변경되었으나 Scope 동기화에 실패했습니다: %v", updated.ID, updated.Mode, syncErr),
+					RequestID: contract.RequestIDFromContext(ctx),
+					Meta: map[string]any{
+						"session_id": updated.ID,
+						"mode":       updated.Mode,
+						"error":      syncErr.Error(),
+					},
+					Timestamp: time.Now(),
+				})
+			}
+		} else if refreshed, getErr := s.sessions.Get(ctx, updated.ID); getErr == nil && refreshed != nil {
+			updated = *refreshed
+		}
+	}
+
+	enriched := s.enrichSessionView(ctx, updated)
+	if s.events != nil {
+		s.events.Notify()
+		s.events.PublishSystemLog(schema.SystemLogEventData{
+			Level:     schema.SystemLogInfo,
+			Category:  schema.SystemLogCategorySession,
+			Title:     "세션 모드 변경",
+			Detail:    fmt.Sprintf("세션 %s 모드가 %s로 변경되었습니다.", updated.ID, updated.Mode),
+			RequestID: contract.RequestIDFromContext(ctx),
+			Meta: map[string]any{
+				"session_id": updated.ID,
+				"mode":       updated.Mode,
+			},
+			Timestamp: time.Now(),
+		})
+	}
+	return enriched, nil
+}
+
+func (s *sessionService) UpdateScope(ctx context.Context, sessionID string, req schema.UpdateSessionScopeRequest) (schema.SessionView, error) {
+	if s.sessions == nil {
+		return schema.SessionView{}, fmt.Errorf("%w: session repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(sessionID)
+	if trimmedID == "" {
+		return schema.SessionView{}, fmt.Errorf("%w: session_id is required", contract.ErrInvalidInput)
+	}
+	if err := req.Validate(); err != nil {
+		return schema.SessionView{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
+	}
+
+	updated, err := s.sessions.UpdateScope(ctx, trimmedID, req.AllowedWritePaths)
+	if err != nil {
+		return schema.SessionView{}, err
+	}
+
+	enriched := s.enrichSessionView(ctx, updated)
+	if s.events != nil {
+		s.events.Notify()
+		detail := fmt.Sprintf("세션 %s의 수동 Scope Lock이 해제되었습니다.", updated.ID)
+		if updated.ManualScopeLock {
+			detail = fmt.Sprintf("세션 %s의 수동 Scope Lock이 %d개 경로로 설정되었습니다.", updated.ID, len(updated.AllowedWritePaths))
+		}
+		s.events.PublishSystemLog(schema.SystemLogEventData{
+			Level:     schema.SystemLogInfo,
+			Category:  schema.SystemLogCategorySession,
+			Title:     "세션 Scope Lock 변경",
+			Detail:    detail,
+			RequestID: contract.RequestIDFromContext(ctx),
+			Meta: map[string]any{
+				"session_id":        updated.ID,
+				"manual_scope_lock": updated.ManualScopeLock,
+				"path_count":        len(updated.AllowedWritePaths),
+			},
+			Timestamp: time.Now(),
+		})
+	}
+	return enriched, nil
+}
+
+func (s *sessionService) PauseSession(ctx context.Context, sessionID string, req schema.PauseSessionRequest) (schema.SessionView, error) {
+	if s.sessions == nil {
+		return schema.SessionView{}, fmt.Errorf("%w: session repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(sessionID)
+	if trimmedID == "" {
+		return schema.SessionView{}, fmt.Errorf("%w: session_id is required", contract.ErrInvalidInput)
+	}
+	if err := req.Validate(); err != nil {
+		return schema.SessionView{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
+	}
+
+	updated, err := s.sessions.SetPaused(ctx, trimmedID, true, strings.TrimSpace(req.Reason))
+	if err != nil {
+		return schema.SessionView{}, err
+	}
+
+	enriched := s.enrichSessionView(ctx, updated)
+	if s.events != nil {
+		s.events.Notify()
+		s.events.PublishSystemLog(schema.SystemLogEventData{
+			Level:     schema.SystemLogWarning,
+			Category:  schema.SystemLogCategorySession,
+			Title:     "세션 긴급 일시정지",
+			Detail:    fmt.Sprintf("세션 %s이(가) 일시정지되었습니다.", updated.ID),
+			RequestID: contract.RequestIDFromContext(ctx),
+			Meta: map[string]any{
+				"session_id":   updated.ID,
+				"pause_reason": updated.PauseReason,
+			},
+			Timestamp: time.Now(),
+		})
+	}
+	return enriched, nil
+}
+
+func (s *sessionService) ResumeSession(ctx context.Context, sessionID string, req schema.ResumeSessionRequest) (schema.ResumeSessionResponse, error) {
+	if s.sessions == nil {
+		return schema.ResumeSessionResponse{}, fmt.Errorf("%w: session repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(sessionID)
+	if trimmedID == "" {
+		return schema.ResumeSessionResponse{}, fmt.Errorf("%w: session_id is required", contract.ErrInvalidInput)
+	}
+
+	updated, err := s.sessions.SetPaused(ctx, trimmedID, false, "")
+	if err != nil {
+		return schema.ResumeSessionResponse{}, err
+	}
+
+	var (
+		pushed     bool
+		pushReason string
+	)
+	if req.Notify {
+		pushed, pushReason = s.sessions.PushResumePrompt(ctx, trimmedID)
+	}
+
+	enriched := s.enrichSessionView(ctx, updated)
+	if s.events != nil {
+		s.events.Notify()
+		s.events.PublishSystemLog(schema.SystemLogEventData{
+			Level:     schema.SystemLogInfo,
+			Category:  schema.SystemLogCategorySession,
+			Title:     "세션 일시정지 해제",
+			Detail:    fmt.Sprintf("세션 %s의 일시정지가 해제되었습니다.", updated.ID),
+			RequestID: contract.RequestIDFromContext(ctx),
+			Meta: map[string]any{
+				"session_id":  updated.ID,
+				"notify":      req.Notify,
+				"pushed":      pushed,
+				"push_reason": pushReason,
+			},
+			Timestamp: time.Now(),
+		})
+	}
+	return schema.ResumeSessionResponse{
+		Session:    enriched,
+		Pushed:     pushed,
+		PushReason: pushReason,
+	}, nil
+}
+
+func (s *sessionService) isWorkspaceModeAllowed(normMode string) bool {
+	if normMode == "ALL" || normMode == "QA" {
+		return true
+	}
+	if s.policies == nil {
+		return false
+	}
+	snap := s.policies.LoadForWorkspace(strings.TrimSpace(s.workspaceRoot))
+	for _, r := range snap.Rules {
+		if strings.EqualFold(strings.TrimSpace(r.Mode), normMode) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *sessionService) enrichSessionView(ctx context.Context, sess schema.SessionView) schema.SessionView {
+	var msgs []schema.Message
+	if s.handoffs != nil {
+		if fetched, err := s.handoffs.List(ctx, ""); err == nil {
+			msgs = fetched
+		}
+	}
+	now := time.Now()
+	eff, effTool := effectiveActivity(sess, now)
+	sess.ActivityState = eff
+	sess.CurrentTool = effTool
+	sess.State = deriveSessionState(sess, msgs, now)
+	if sess.ActiveHandoffID != "" {
+		for _, msg := range msgs {
+			if msg.ID == sess.ActiveHandoffID {
+				sess.ActiveTaskSummary = msg.Summary
+				sess.ActiveRootID = effectiveRootID(msg)
+				break
+			}
+		}
+	}
+	if sess.Events == nil {
+		sess.Events = []schema.SessionEvent{}
+	}
+	return sess
+}
+
 func (s *sessionService) emitPolicyWarningsIfChanged(ctx context.Context, workspace, sessionID string, warnings []string) {
 	if s.events == nil {
 		return
@@ -256,6 +486,9 @@ func sessionActivityTimestamp(sess schema.SessionView) time.Time {
 }
 
 func deriveSessionState(sess schema.SessionView, msgs []schema.Message, now time.Time) schema.SessionState {
+	if sess.Paused {
+		return schema.SessionStatePaused
+	}
 	if hasWaitingHandoff(sess, msgs) {
 		return schema.SessionStateWait
 	}
@@ -286,6 +519,9 @@ func hasWaitingHandoff(sess schema.SessionView, msgs []schema.Message) bool {
 func countTrailingDenies(events []schema.SessionEvent) int {
 	count := 0
 	for i := len(events) - 1; i >= 0; i-- {
+		if strings.EqualFold(strings.TrimSpace(events[i].RuleName), "session-paused") {
+			continue
+		}
 		if !strings.EqualFold(strings.TrimSpace(events[i].Decision), "deny") {
 			break
 		}
