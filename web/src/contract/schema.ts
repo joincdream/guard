@@ -663,3 +663,107 @@ export interface WorkflowAuditsResponse {
   audits: WorkflowAuditView[];
   recent_deny_count: number;
 }
+
+export type SemanticsSource = 'db' | 'yaml' | 'none';
+
+export interface ModeRoutingGuidanceView {
+  when: string;
+  to: string;
+  type?: string;
+}
+
+export interface ModeSemanticSpecView {
+  title?: string;
+  role: string;
+  responsibilities?: string[];
+  exit_criteria?: string[];
+  routing_rules?: ModeRoutingGuidanceView[];
+  escalate_to_human_when?: string[];
+}
+
+export interface ModeSemanticsPolicyView {
+  modes: Record<string, ModeSemanticSpecView>;
+}
+
+export interface ModeSemanticsPresetView {
+  id: string;
+  name: string;
+  description: string;
+  policy: ModeSemanticsPolicyView;
+}
+
+export interface SemanticsWorkflowConflictView {
+  from_mode: string;
+  to_mode: string;
+  handoff_type: string;
+  when: string;
+  violation_code: string;
+  reason: string;
+}
+
+export interface ModeSemanticsResponse {
+  workspace_root: string;
+  source: SemanticsSource;
+  version: number;
+  preset_id?: string;
+  yaml_drift: boolean;
+  effective: ModeSemanticsPolicyView;
+  has_yaml_base: boolean;
+  yaml_base?: ModeSemanticsPolicyView;
+  presets: ModeSemanticsPresetView[];
+  available_modes: string[];
+  workflow_conflicts: SemanticsWorkflowConflictView[];
+  updated_by?: string;
+  note?: string;
+  updated_at?: string;
+}
+
+export interface UpdateModeSemanticsRequest {
+  preset_id?: string;
+  policy: ModeSemanticsPolicyView;
+  note?: string;
+}
+
+export interface ApplyModeSemanticsPresetRequest {
+  preset_id: string;
+  note?: string;
+}
+
+export interface ImportModeSemanticsYAMLRequest {
+  note?: string;
+}
+
+export interface ModeSemanticsExportResponse {
+  yaml: string;
+  source: SemanticsSource;
+  version: number;
+  preset_id?: string;
+}
+
+export interface ModeSemanticsPreviewResponse {
+  mode: string;
+  enabled: boolean;
+  source: SemanticsSource;
+  version: number;
+  preset_id?: string;
+  envelope_block: string;
+  wakeup_summary: string;
+}
+
+export interface ModeSemanticsRevisionView {
+  version: number;
+  preset_id: string;
+  policy: ModeSemanticsPolicyView;
+  actor: string;
+  note?: string;
+  created_at: string;
+}
+
+export interface ModeSemanticsRevisionsResponse {
+  revisions: ModeSemanticsRevisionView[];
+}
+
+export interface RollbackModeSemanticsRequest {
+  version: number;
+  note?: string;
+}

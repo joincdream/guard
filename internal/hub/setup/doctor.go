@@ -1,7 +1,9 @@
 package setup
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -248,11 +250,54 @@ func checkPolicyYAML(workspaceRoot string, fix bool) CheckResult {
 		res.Message = i18n.T("cli.doctor.msg.doc003_parse_err", wfErr.Error())
 		return res
 	}
+	if _, _, semErr := handoff.LoadModeSemanticsFromYAML(workspaceRoot); semErr != nil {
+		res.Severity = SeverityError
+		res.Fixable = false
+		res.Message = i18n.T("cli.doctor.msg.doc003_parse_err", semErr.Error())
+		return res
+	}
+	if conflicts := checkEffectiveSemanticsConflicts(workspaceRoot); len(conflicts) > 0 {
+		first := conflicts[0]
+		res.Severity = SeverityWarn
+		res.Fixable = false
+		res.Message = fmt.Sprintf(
+			"%s (mode semantics conflicts: %d, e.g. %s -> %s (%s) [%s])",
+			i18n.T("cli.doctor.msg.doc003_ok", polRes.Source, len(polRes.Policy.Rules)),
+			len(conflicts),
+			first.FromMode,
+			first.ToMode,
+			first.HandoffType,
+			first.ViolationCode,
+		)
+		return res
+	}
 
 	res.Severity = SeverityOK
 	res.Fixable = false
 	res.Message = i18n.T("cli.doctor.msg.doc003_ok", polRes.Source, len(polRes.Policy.Rules))
 	return res
+}
+
+func checkEffectiveSemanticsConflicts(workspaceRoot string) []handoff.SemanticsWorkflowConflict {
+	var store handoff.Store
+	dbPath := filepath.Join(workspaceRoot, ".guard", "state.db")
+	if info, err := os.Stat(dbPath); err == nil && !info.IsDir() {
+		if opened, openErr := handoff.NewSQLiteStore(dbPath); openErr == nil {
+			store = opened
+			defer func() {
+				_ = opened.Close()
+			}()
+		}
+	}
+	client, err := handoff.NewLocalModeSemanticsClient(store, nil, workspaceRoot)
+	if err != nil {
+		return nil
+	}
+	conflicts, _, err := client.CheckWorkflowConflicts(context.Background(), handoff.WorkflowPolicy{})
+	if err != nil {
+		return nil
+	}
+	return conflicts
 }
 
 func checkWorkflowRule(workspaceRoot string, fix bool) CheckResult {

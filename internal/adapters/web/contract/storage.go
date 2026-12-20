@@ -78,6 +78,20 @@ type WorkflowRepo interface {
 	LatestAuditID(ctx context.Context) (int64, error)
 }
 
+// SemanticsRepo abstracts workspace-scoped Mode Semantic Layer DB config, revisions,
+// YAML sync, prompt preview, and AG-17 Workflow Guard conflict detection.
+type SemanticsRepo interface {
+	Get(ctx context.Context) (schema.ModeSemanticsResponse, error)
+	Save(ctx context.Context, req schema.UpdateModeSemanticsRequest, actor string) (schema.ModeSemanticsResponse, error)
+	ApplyPreset(ctx context.Context, req schema.ApplyModeSemanticsPresetRequest, actor string) (schema.ModeSemanticsResponse, error)
+	ResetToYAML(ctx context.Context) (schema.ModeSemanticsResponse, error)
+	ImportFromYAML(ctx context.Context, req schema.ImportModeSemanticsYAMLRequest, actor string) (schema.ModeSemanticsResponse, error)
+	ExportYAML(ctx context.Context) (schema.ModeSemanticsExportResponse, error)
+	Preview(ctx context.Context, mode string) (schema.ModeSemanticsPreviewResponse, error)
+	ListRevisions(ctx context.Context, limit int) (schema.ModeSemanticsRevisionsResponse, error)
+	Rollback(ctx context.Context, req schema.RollbackModeSemanticsRequest, actor string) (schema.ModeSemanticsResponse, error)
+}
+
 // PolicyRepo loads guardrail policy details for a workspace.
 type PolicyRepo interface {
 	LoadForWorkspace(workspaceRoot string) PolicySnapshot
@@ -128,6 +142,9 @@ type NewTrustPolicyRepoFunc func(workspaceRoot string) TrustPolicyRepo
 
 // NewWorkflowRepoFunc is the constructor contract for storage.NewWorkflowRepo.
 type NewWorkflowRepoFunc func(workspaceRoot string) WorkflowRepo
+
+// NewSemanticsRepoFunc is the constructor contract for storage.NewSemanticsRepo.
+type NewSemanticsRepoFunc func(workspaceRoot string) SemanticsRepo
 
 // NewFileReaderFunc is the constructor contract for storage.NewFileReader.
 type NewFileReaderFunc func(workspaceRoot string) FileReader

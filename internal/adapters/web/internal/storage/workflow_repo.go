@@ -396,7 +396,7 @@ func (r *workflowRepo) buildPolicyResponse(ctx context.Context, client handoff.W
 		HasYAMLBase:     hasYAML && yamlErr == nil,
 		YAMLBase:        yamlBasePtr,
 		Presets:         presetViews,
-		AvailableModes:  r.extractAvailableModes(),
+		AvailableModes:  r.extractAvailableModes(ctx),
 		RecentDenyCount: denyCount,
 		UpdatedBy:       eff.UpdatedBy,
 		Note:            eff.Note,
@@ -404,23 +404,9 @@ func (r *workflowRepo) buildPolicyResponse(ctx context.Context, client handoff.W
 	}, nil
 }
 
-func (r *workflowRepo) extractAvailableModes() []string {
+func (r *workflowRepo) extractAvailableModes(ctx context.Context) []string {
 	polRes := policy.LoadDetailed(r.workspaceRoot)
-	rawModes := core.ExtractModes(polRes.Policy)
-	available := make([]string, 0, len(rawModes))
-	seen := make(map[string]struct{}, len(rawModes))
-	for _, m := range rawModes {
-		norm := strings.ToLower(strings.TrimSpace(m))
-		if norm == "" || norm == handoff.ModeAll || norm == "qa" || handoff.IsHumanTarget(norm) {
-			continue
-		}
-		if _, ok := seen[norm]; ok {
-			continue
-		}
-		seen[norm] = struct{}{}
-		available = append(available, norm)
-	}
-	return available
+	return handoff.ResolveKnownModes(ctx, r.workspaceRoot, core.ExtractModes(polRes.Policy))
 }
 
 func mapWorkflowErr(err error) error {

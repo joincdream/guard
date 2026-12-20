@@ -100,6 +100,33 @@ type WorkflowClient interface {
 	LatestAuditID(ctx context.Context) (int64, error)
 }
 
+// ModeSemanticsStore defines the persistent storage port for Mode Semantic Layer config
+// and immutable revision history. Concrete SQLiteStore implements Store, WorkflowStore, and ModeSemanticsStore.
+type ModeSemanticsStore interface {
+	GetModeSemanticsConfig(ctx context.Context) (*ModeSemanticsConfigRecord, error)
+	SaveModeSemanticsConfig(ctx context.Context, presetID string, pol ModeSemanticsPolicy, actor, note string) (ModeSemanticsConfigRecord, error)
+	ClearModeSemanticsConfig(ctx context.Context) error
+	ListModeSemanticsRevisions(ctx context.Context, limit int) ([]ModeSemanticsRevision, error)
+	RollbackModeSemanticsConfig(ctx context.Context, targetVersion int, actor, note string) (ModeSemanticsConfigRecord, error)
+}
+
+// ModeSemanticsClient defines the high-level Control Plane port consumed by CLI and guard-web.
+// Backed by LocalModeSemanticsClient (SQLite + YAML) today and designed for drop-in replacement
+// with a RemoteModeSemanticsClient in AG-18 (guardd daemon).
+type ModeSemanticsClient interface {
+	GetEffective(ctx context.Context) (EffectiveModeSemantics, error)
+	GetYAMLBaseline() (ModeSemanticsPolicy, bool, error)
+	Save(ctx context.Context, presetID string, pol ModeSemanticsPolicy, actor, note string) (ModeSemanticsConfigRecord, error)
+	ApplyPreset(ctx context.Context, presetID, actor, note string) (ModeSemanticsConfigRecord, error)
+	ResetToYAML(ctx context.Context) (EffectiveModeSemantics, error)
+	ImportFromYAML(ctx context.Context, actor, note string) (ModeSemanticsConfigRecord, error)
+	ExportYAML(ctx context.Context) (string, error)
+	CheckWorkflowConflicts(ctx context.Context, wf WorkflowPolicy) ([]SemanticsWorkflowConflict, EffectiveModeSemantics, error)
+	PreviewPrompt(ctx context.Context, recipientMode string) (ModeSemanticsPreview, error)
+	ListRevisions(ctx context.Context, limit int) ([]ModeSemanticsRevision, error)
+	Rollback(ctx context.Context, targetVersion int, actor, note string) (ModeSemanticsConfigRecord, error)
+}
+
 // Compile-time constructor and pure-function contract locks (verified on go build).
 var (
 	// Constructor signature locks (must return interfaces; concrete structs stay unexported)
@@ -110,25 +137,37 @@ var (
 	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy, TemplateRenderer) (Coordinator, error)                  = NewCoordinatorWithRenderer
 	_ func(Store, BoardWriter, *session.Manager, string, []string, TrustPolicy, *WorkflowPolicy, TemplateRenderer) (Coordinator, error) = NewCoordinatorWithWorkflow
 	_ func(Store, WorkflowStore, string) (WorkflowClient, error)                                                                        = NewLocalWorkflowClient
+	_ func(Store, ModeSemanticsStore, string) (ModeSemanticsClient, error)                                                              = NewLocalModeSemanticsClient
 	_ func(Coordinator, string) (Watcher, error)                                                                                        = NewWatcher
 	_ func([]string) (TemplateRenderer, error)                                                                                          = NewTemplateRenderer
 
 	// Package-level pure function signature locks
-	_ func(HandoffStatus, HandoffStatus) error                                = ValidateStatusTransition
-	_ func(HandoffStatus, bool) HandoffStatus                                 = NormalizeLegacyStatus
-	_ func(HandoffItem, bool) (string, error)                                 = FormatEnvelope
-	_ func(HandoffItem, string, []string) bool                                = ShouldApplyScopeLock
-	_ func(context.Context, string, Store, BoardWriter) (int, error)          = MigrateLegacyQueue
-	_ func() map[string]string                                                = DefaultTemplateFiles
-	_ func() map[string]string                                                = PresetTemplateFiles
-	_ func(string, string, string) []string                                   = DefaultTemplateSearchDirs
-	_ func() []WorkflowPresetInfo                                             = BuiltinWorkflowPresets
-	_ func(string) (WorkflowPresetInfo, bool)                                 = LookupWorkflowPreset
-	_ func(string) (WorkflowPolicy, bool, error)                              = LoadWorkflowPolicyFromYAML
-	_ func(WorkflowPolicy) error                                              = ValidateWorkflowPolicy
-	_ func(WorkflowPolicy, WorkflowPolicy) bool                               = WorkflowPoliciesEqual
-	_ func(WorkflowPolicy) (string, error)                                    = FormatWorkflowPolicyYAML
-	_ func(WorkflowPolicy, WorkflowEvalInput) WorkflowEvalResult              = EvaluateWorkflowGuardDetailed
-	_ func(WorkflowPolicy, []HandoffItem) []GateEvaluationStatus              = EvaluateThreadGates
-	_ func(WorkflowPolicy, int, string, string, string) WorkflowPromptContext = BuildWorkflowPromptContext
+	_ func(HandoffStatus, HandoffStatus) error                                          = ValidateStatusTransition
+	_ func(HandoffStatus, bool) HandoffStatus                                           = NormalizeLegacyStatus
+	_ func(HandoffItem, bool) (string, error)                                           = FormatEnvelope
+	_ func(HandoffItem, string, []string) bool                                          = ShouldApplyScopeLock
+	_ func(context.Context, string, Store, BoardWriter) (int, error)                    = MigrateLegacyQueue
+	_ func() map[string]string                                                          = DefaultTemplateFiles
+	_ func() map[string]string                                                          = PresetTemplateFiles
+	_ func(string, string, string) []string                                             = DefaultTemplateSearchDirs
+	_ func() []WorkflowPresetInfo                                                       = BuiltinWorkflowPresets
+	_ func(string) (WorkflowPresetInfo, bool)                                           = LookupWorkflowPreset
+	_ func(string) (WorkflowPolicy, bool, error)                                        = LoadWorkflowPolicyFromYAML
+	_ func(WorkflowPolicy) error                                                        = ValidateWorkflowPolicy
+	_ func(WorkflowPolicy, WorkflowPolicy) bool                                         = WorkflowPoliciesEqual
+	_ func(WorkflowPolicy) (string, error)                                              = FormatWorkflowPolicyYAML
+	_ func(WorkflowPolicy, WorkflowEvalInput) WorkflowEvalResult                        = EvaluateWorkflowGuardDetailed
+	_ func(WorkflowPolicy, []HandoffItem) []GateEvaluationStatus                        = EvaluateThreadGates
+	_ func(WorkflowPolicy, int, string, string, string) WorkflowPromptContext           = BuildWorkflowPromptContext
+	_ func() []ModeSemanticsPresetInfo                                                  = BuiltinModeSemanticsPresets
+	_ func(string) (ModeSemanticsPresetInfo, bool)                                      = LookupModeSemanticsPreset
+	_ func(string) (ModeSemanticsPolicy, bool, error)                                   = LoadModeSemanticsFromYAML
+	_ func(ModeSemanticsPolicy) error                                                   = ValidateModeSemantics
+	_ func(ModeSemanticsPolicy, ModeSemanticsPolicy) bool                               = ModeSemanticsEqual
+	_ func(ModeSemanticsPolicy) (string, error)                                         = FormatModeSemanticsYAML
+	_ func([]string, ModeSemanticsPolicy) []string                                      = MergeKnownModes
+	_ func(context.Context, string, []string) []string                                  = ResolveKnownModes
+	_ func(ModeSemanticsPolicy, WorkflowPolicy) []SemanticsWorkflowConflict             = CheckSemanticsWorkflowConflicts
+	_ func(ModeSemanticsPolicy, int, string, string, string) ModeSemanticsPromptContext = BuildModeSemanticsPromptContext
+	_ func(ModeSemanticsPromptContext) string                                           = RenderModeSemanticsBlock
 )

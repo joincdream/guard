@@ -8,12 +8,19 @@
 import type { SSEConnectionState } from './api';
 import type { LogCategoryFilter, LogEntry, LogLevelFilter } from './logging';
 import type {
+  ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
   ApprovePreset,
+  ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
+  ModeSemanticsExportResponse,
+  ModeSemanticsPreviewResponse,
+  ModeSemanticsResponse,
+  ModeSemanticsRevisionView,
   OverviewResponse,
   RegisterVaultRequest,
+  RollbackModeSemanticsRequest,
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SessionView,
@@ -22,6 +29,7 @@ import type {
   ThreadGateStatusResponse,
   ThreadSummary,
   TrustPolicyResponse,
+  UpdateModeSemanticsRequest,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
   UpdateWorkflowPolicyRequest,
@@ -189,6 +197,28 @@ export interface WorkflowGuardPaneEmits {
   refreshRevisions: [];
 }
 
+export interface ModeSemanticsPaneProps {
+  semantics: ModeSemanticsResponse | null;
+  revisions: ModeSemanticsRevisionView[];
+  preview?: ModeSemanticsPreviewResponse | null;
+  exportedYAML?: ModeSemanticsExportResponse | null;
+  loading?: boolean;
+  saving?: boolean;
+  previewing?: boolean;
+  error?: string | null;
+}
+
+export interface ModeSemanticsPaneEmits {
+  saveSemantics: [req: UpdateModeSemanticsRequest];
+  applyPreset: [req: ApplyModeSemanticsPresetRequest];
+  resetSemanticsToYAML: [];
+  importSemanticsFromYAML: [req?: ImportModeSemanticsYAMLRequest];
+  exportSemanticsYAML: [];
+  previewSemantics: [mode: string];
+  rollbackSemantics: [req: RollbackModeSemanticsRequest];
+  refreshRevisions: [];
+}
+
 export interface PolicyCatalogPaneProps {
   policies: WorkspacePoliciesResponse | null;
   trustPolicy?: TrustPolicyResponse | null;
@@ -202,8 +232,16 @@ export interface PolicyCatalogPaneProps {
   workflowSaving?: boolean;
   workflowSimulating?: boolean;
   workflowError?: string | null;
+  semantics?: ModeSemanticsResponse | null;
+  semanticsRevisions?: ModeSemanticsRevisionView[];
+  semanticsPreview?: ModeSemanticsPreviewResponse | null;
+  semanticsExportedYAML?: ModeSemanticsExportResponse | null;
+  semanticsLoading?: boolean;
+  semanticsSaving?: boolean;
+  semanticsPreviewing?: boolean;
+  semanticsError?: string | null;
   threads?: ThreadSummary[];
-  initialFocusSection?: 'workflow' | 'trust' | 'rules' | null;
+  initialFocusSection?: 'workflow' | 'semantics' | 'trust' | 'rules' | null;
   activeMode: string;
   highlightRuleName?: string | null;
   loading: boolean;
@@ -224,6 +262,14 @@ export interface PolicyCatalogPaneEmits {
   rollbackWorkflow: [req: RollbackWorkflowRequest];
   refreshWorkflowAudits: [decision?: string];
   refreshWorkflowRevisions: [];
+  saveSemantics: [req: UpdateModeSemanticsRequest];
+  applySemanticsPreset: [req: ApplyModeSemanticsPresetRequest];
+  resetSemanticsToYAML: [];
+  importSemanticsFromYAML: [req?: ImportModeSemanticsYAMLRequest];
+  exportSemanticsYAML: [];
+  previewSemantics: [mode: string];
+  rollbackSemantics: [req: RollbackModeSemanticsRequest];
+  refreshSemanticsRevisions: [];
 }
 
 export interface AppShellProps {

@@ -2,6 +2,7 @@
 // DEV/TEST read-only.
 
 import type {
+  ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
   ApproveMessageRequest,
   ApproveMessageResponse,
@@ -12,8 +13,13 @@ import type {
   ErrorCode,
   FileContentResponse,
   HandoffsUpdatedEventData,
+  ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
+  ModeSemanticsExportResponse,
+  ModeSemanticsPreviewResponse,
+  ModeSemanticsResponse,
+  ModeSemanticsRevisionsResponse,
   OverviewResponse,
   PauseSessionRequest,
   RegisterVaultRequest,
@@ -22,6 +28,7 @@ import type {
   ResetViolationsResponse,
   ResumeSessionRequest,
   ResumeSessionResponse,
+  RollbackModeSemanticsRequest,
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
@@ -36,6 +43,7 @@ import type {
   ThreadListResponse,
   ThreadStateResponse,
   TrustPolicyResponse,
+  UpdateModeSemanticsRequest,
   UpdateSessionModeRequest,
   UpdateSessionScopeRequest,
   UpdateTrustPolicyRequest,
@@ -73,7 +81,19 @@ export interface WorkflowApiClient {
   listWorkflowAudits(params?: { decision?: string; limit?: number }): Promise<WorkflowAuditsResponse>;
 }
 
-export interface ApiClient extends Partial<WorkflowApiClient> {
+export interface SemanticsApiClient {
+  getSemantics(): Promise<ModeSemanticsResponse>;
+  updateSemantics(req: UpdateModeSemanticsRequest): Promise<ModeSemanticsResponse>;
+  applySemanticsPreset(req: ApplyModeSemanticsPresetRequest): Promise<ModeSemanticsResponse>;
+  resetSemanticsToYAML(): Promise<ModeSemanticsResponse>;
+  importSemanticsFromYAML(req?: ImportModeSemanticsYAMLRequest): Promise<ModeSemanticsResponse>;
+  exportSemanticsYAML(): Promise<ModeSemanticsExportResponse>;
+  previewSemantics(mode: string): Promise<ModeSemanticsPreviewResponse>;
+  listSemanticsRevisions(limit?: number): Promise<ModeSemanticsRevisionsResponse>;
+  rollbackSemantics(req: RollbackModeSemanticsRequest): Promise<ModeSemanticsResponse>;
+}
+
+export interface ApiClient extends Partial<WorkflowApiClient>, Partial<SemanticsApiClient> {
   getOverview(): Promise<OverviewResponse>;
   listThreads(filter?: ThreadFilter): Promise<ThreadListResponse>;
   getThread(rootId: string): Promise<ThreadDetailResponse>;

@@ -30,6 +30,7 @@ var (
 	_ contract.NewPolicyRepoFunc      = storage.NewPolicyRepo
 	_ contract.NewTrustPolicyRepoFunc = storage.NewTrustPolicyRepo
 	_ contract.NewWorkflowRepoFunc    = storage.NewWorkflowRepo
+	_ contract.NewSemanticsRepoFunc   = storage.NewSemanticsRepo
 	_ contract.NewFileReaderFunc      = storage.NewFileReader
 	_ contract.NewGitInspectorFunc    = storage.NewGitInspector
 	_ contract.NewPresetRepoFunc      = storage.NewPresetRepo
@@ -41,6 +42,7 @@ var (
 	_ contract.NewSessionServiceFunc            = service.NewSessionService
 	_ contract.NewTrustPolicyServiceFunc        = service.NewTrustPolicyService
 	_ contract.NewWorkflowServiceFunc           = service.NewWorkflowService
+	_ contract.NewSemanticsServiceFunc          = service.NewSemanticsService
 	_ contract.NewFileServiceFunc               = service.NewFileService
 	_ contract.NewEventBrokerFunc               = service.NewEventBroker
 	_ contract.NewEventBrokerWithWorkflowFunc   = service.NewEventBrokerWithWorkflow
@@ -70,6 +72,7 @@ func TestWebInternalContractSurface(t *testing.T) {
 			"NewPolicyRepo":      true,
 			"NewTrustPolicyRepo": true,
 			"NewWorkflowRepo":    true,
+			"NewSemanticsRepo":   true,
 			"NewFileReader":      true,
 			"NewGitInspector":    true,
 			"NewPresetRepo":      true,
@@ -81,6 +84,7 @@ func TestWebInternalContractSurface(t *testing.T) {
 			"NewSessionService":            true,
 			"NewTrustPolicyService":        true,
 			"NewWorkflowService":           true,
+			"NewSemanticsService":          true,
 			"NewFileService":               true,
 			"NewEventBroker":               true,
 			"NewEventBrokerWithWorkflow":   true,

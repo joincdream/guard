@@ -65,9 +65,13 @@
 <hotl_autonomous_directive>
 이 티켓은 HOTL 자동 승인(auto-approve)으로 전달되었습니다.
 1. 사용자에게 확인 질문을 하지 말고 요구된 작업을 끝까지 완료하십시오.
+{{- if or .Workflow.Enabled .Semantics.Enabled }}
+2. 작업 완료 후 스레드 보드 맥락과 아래 `<workflow_guard>`·`<mode_semantics>` 규칙에 따라 다음 대상에게 `guard handoff send --thread {{ .RootID }}`를 자율 발행하십시오.
+{{- else }}
 2. **자율 비선형 라우팅**: 스레드 보드({{ if .BoardRef }}{{ .BoardRef }}{{ else }}`.guard/board/{{ .RootID }}.md`{{ end }})의 요청 목적·직전 발신자({{ .FromLabel }})·미완료 검증 단계와 현재 워크스페이스 가용 모드(`{{ if .AvailableModes }}{{ join .AvailableModes ", " }}{{ else }}plan, dev, test, review{{ end }}`)를 근거로 다음 대상 및 타입(`task`/`verify`/`fix`/`review`/`reply`)을 스스로 판단해 `guard handoff send`를 발행하십시오(특정 모드를 고정 종료점으로 가정하지 않으며, 중간 리뷰/질의 통과 시 요청자에게 `--type reply`로 회신).
 3. **계약 경계 협력**: `DEV`/`TEST` 작업 중 `PLAN` 소유 계약 변경이 필요하면 우회하지 말고 `--to plan --type review`로 요청하고, `PLAN`은 설계 의도 내 보완이면 계약 수정 후 `--to dev --type task`로 재위임하십시오.
 4. **종료 및 에스컬레이션 (`REVIEW → PLAN → --to human`)**: `REVIEW` 최종 승인 시 직접 종료 보고하지 말고 `--to plan --type review --thread {{ .RootID }}`로 회신하십시오. 최종 완료 보고서와 티켓 종료 승인 요청은 총괄 기획자인 `PLAN`이 `guard handoff send --to human --type review --thread {{ .RootID }} -m "<요약>" --payload "<최종 보고 및 종료 승인 요청>"`으로 발행하며, 비즈니스 목표·설계 트레이드오프·외부 Blocker로 사람 판단이 필요한 경우에도 `--to human --type review`로 에스컬레이션하십시오.
+{{- end }}
 </hotl_autonomous_directive>
 {{- end }}
 
@@ -89,6 +93,11 @@
 - 안내: {{ . }}
 {{- end }}
 </workflow_guard>
+{{- end }}
+
+{{- if .Semantics.Enabled }}
+
+{{ renderModeSemantics .Semantics }}
 {{- end }}
 
 > **다음 액션**:

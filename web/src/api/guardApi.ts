@@ -1,5 +1,6 @@
-import type { ApiClient, WorkflowApiClient } from '../contract/api';
+import type { ApiClient, SemanticsApiClient, WorkflowApiClient } from '../contract/api';
 import type {
+  ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
   ApproveMessageRequest,
   ApproveMessageResponse,
@@ -7,8 +8,13 @@ import type {
   ApprovePresetListResponse,
   DeleteResponse,
   FileContentResponse,
+  ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
+  ModeSemanticsExportResponse,
+  ModeSemanticsPreviewResponse,
+  ModeSemanticsResponse,
+  ModeSemanticsRevisionsResponse,
   OverviewResponse,
   PauseSessionRequest,
   RegisterVaultRequest,
@@ -17,6 +23,7 @@ import type {
   ResetViolationsResponse,
   ResumeSessionRequest,
   ResumeSessionResponse,
+  RollbackModeSemanticsRequest,
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
@@ -28,6 +35,7 @@ import type {
   ThreadListResponse,
   ThreadStateResponse,
   TrustPolicyResponse,
+  UpdateModeSemanticsRequest,
   UpdateSessionModeRequest,
   UpdateSessionScopeRequest,
   UpdateTrustPolicyRequest,
@@ -45,7 +53,7 @@ import type {
 } from '../contract/schema';
 import { createHttpClient, type HttpClientOptions } from './httpClient';
 
-export function createGuardApi(options: HttpClientOptions = {}): ApiClient & WorkflowApiClient {
+export function createGuardApi(options: HttpClientOptions = {}): ApiClient & WorkflowApiClient & SemanticsApiClient {
   const http = createHttpClient(options);
 
   return {
@@ -249,6 +257,47 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient & Wor
       const query = qs.toString();
       const path = query ? `/api/workflow/audit?${query}` : '/api/workflow/audit';
       return http.get<WorkflowAuditsResponse>(path);
+    },
+
+    getSemantics(): Promise<ModeSemanticsResponse> {
+      return http.get<ModeSemanticsResponse>('/api/semantics');
+    },
+
+    updateSemantics(req: UpdateModeSemanticsRequest): Promise<ModeSemanticsResponse> {
+      return http.put<ModeSemanticsResponse>('/api/semantics', req);
+    },
+
+    applySemanticsPreset(req: ApplyModeSemanticsPresetRequest): Promise<ModeSemanticsResponse> {
+      return http.post<ModeSemanticsResponse>('/api/semantics/preset', req);
+    },
+
+    resetSemanticsToYAML(): Promise<ModeSemanticsResponse> {
+      return http.del<ModeSemanticsResponse>('/api/semantics');
+    },
+
+    importSemanticsFromYAML(req?: ImportModeSemanticsYAMLRequest): Promise<ModeSemanticsResponse> {
+      return http.post<ModeSemanticsResponse>('/api/semantics/import', req ?? {});
+    },
+
+    exportSemanticsYAML(): Promise<ModeSemanticsExportResponse> {
+      return http.get<ModeSemanticsExportResponse>('/api/semantics/export');
+    },
+
+    previewSemantics(mode: string): Promise<ModeSemanticsPreviewResponse> {
+      return http.get<ModeSemanticsPreviewResponse>(
+        `/api/semantics/preview?mode=${encodeURIComponent(mode)}`,
+      );
+    },
+
+    listSemanticsRevisions(limit?: number): Promise<ModeSemanticsRevisionsResponse> {
+      const path = limit && limit > 0
+        ? `/api/semantics/revisions?limit=${encodeURIComponent(String(limit))}`
+        : '/api/semantics/revisions';
+      return http.get<ModeSemanticsRevisionsResponse>(path);
+    },
+
+    rollbackSemantics(req: RollbackModeSemanticsRequest): Promise<ModeSemanticsResponse> {
+      return http.post<ModeSemanticsResponse>('/api/semantics/rollback', req);
     },
   };
 }

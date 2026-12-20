@@ -2,13 +2,17 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { DEFAULT_LABEL_MODES, type MainViewMode } from './contract/components';
 import type {
+  ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
+  ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
   RegisterVaultRequest,
+  RollbackModeSemanticsRequest,
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   ThreadBoxFilter,
+  UpdateModeSemanticsRequest,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
   UpdateWorkflowPolicyRequest,
@@ -34,6 +38,7 @@ import { useEventSync } from './stores/useEventSync';
 import { useFileStore } from './stores/useFileStore';
 import { useLogStore } from './stores/useLogStore';
 import { usePolicyStore } from './stores/usePolicyStore';
+import { useSemanticsStore } from './stores/useSemanticsStore';
 import { useSessionStore } from './stores/useSessionStore';
 import { useThreadStore } from './stores/useThreadStore';
 import { useVaultStore } from './stores/useVaultStore';
@@ -42,6 +47,7 @@ import { useWorkflowStore } from './stores/useWorkflowStore';
 const threadStore = useThreadStore();
 const sessionStore = useSessionStore();
 const policyStore = usePolicyStore();
+const semanticsStore = useSemanticsStore();
 const fileStore = useFileStore();
 const eventSync = useEventSync();
 const logStore = useLogStore();
@@ -231,6 +237,8 @@ async function handleSelectPolicies(): Promise<void> {
     workflowStore.fetchWorkflow(),
     workflowStore.fetchRevisions(),
     workflowStore.fetchAudits(),
+    semanticsStore.fetchSemantics(),
+    semanticsStore.fetchRevisions(),
   ]);
 }
 
@@ -595,6 +603,7 @@ async function handleSaveWorkflow(req: UpdateWorkflowPolicyRequest): Promise<voi
     await Promise.all([
       workflowStore.fetchRevisions(),
       threadStore.fetchOverview(),
+      semanticsStore.fetchSemantics(),
     ]);
     logger?.success('action', `워크플로우 가드 v${resp.version} 저장 완료`, { toast: true });
   } catch (err: unknown) {
@@ -609,6 +618,7 @@ async function handleApplyWorkflowPreset(req: ApplyWorkflowPresetRequest): Promi
     await Promise.all([
       workflowStore.fetchRevisions(),
       threadStore.fetchOverview(),
+      semanticsStore.fetchSemantics(),
     ]);
     logger?.success('action', `워크플로우 프리셋 '${resp.preset_id}' 적용 완료 (v${resp.version})`, {
       toast: true,
@@ -622,7 +632,10 @@ async function handleResetWorkflowToYAML(): Promise<void> {
   const logger = getOptionalLogger();
   try {
     await workflowStore.resetToYAML();
-    await threadStore.fetchOverview();
+    await Promise.all([
+      threadStore.fetchOverview(),
+      semanticsStore.fetchSemantics(),
+    ]);
     logger?.info('action', '워크플로우 가드를 YAML 기본값으로 복원했습니다', { toast: true });
   } catch (err: unknown) {
     logActionError(err, '워크플로우 YAML 복원에 실패했습니다');
@@ -636,6 +649,7 @@ async function handleImportWorkflowFromYAML(req?: ImportWorkflowYAMLRequest): Pr
     await Promise.all([
       workflowStore.fetchRevisions(),
       threadStore.fetchOverview(),
+      semanticsStore.fetchSemantics(),
     ]);
     logger?.success('action', `guard-policy.yaml을 DB v${resp.version}로 불러왔습니다`, {
       toast: true,
@@ -668,6 +682,7 @@ async function handleRollbackWorkflow(req: RollbackWorkflowRequest): Promise<voi
     await Promise.all([
       workflowStore.fetchRevisions(),
       threadStore.fetchOverview(),
+      semanticsStore.fetchSemantics(),
     ]);
     logger?.success('action', `v${req.version}로 롤백 완료 (활성 v${resp.version})`, {
       toast: true,
@@ -683,6 +698,95 @@ async function handleRefreshWorkflowAudits(decision?: string): Promise<void> {
 
 async function handleRefreshWorkflowRevisions(): Promise<void> {
   await workflowStore.fetchRevisions();
+}
+
+async function syncAfterSemanticsChange(): Promise<void> {
+  await Promise.all([
+    semanticsStore.fetchRevisions(),
+    workflowStore.fetchWorkflow(),
+    policyStore.fetchTrustPolicy(),
+  ]);
+}
+
+async function handleSaveSemantics(req: UpdateModeSemanticsRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await semanticsStore.updateSemantics(req);
+    await syncAfterSemanticsChange();
+    logger?.success('action', `모드 시맨틱 v${resp.version} 저장 완료`, { toast: true });
+  } catch (err: unknown) {
+    logActionError(err, '모드 시맨틱 저장에 실패했습니다');
+  }
+}
+
+async function handleApplySemanticsPreset(req: ApplyModeSemanticsPresetRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await semanticsStore.applyPreset(req);
+    await syncAfterSemanticsChange();
+    logger?.success('action', `모드 시맨틱 프리셋 '${resp.preset_id}' 적용 완료 (v${resp.version})`, {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '모드 시맨틱 프리셋 적용에 실패했습니다');
+  }
+}
+
+async function handleResetSemanticsToYAML(): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    await semanticsStore.resetToYAML();
+    await syncAfterSemanticsChange();
+    logger?.info('action', '모드 시맨틱을 YAML 기본값으로 복원했습니다', { toast: true });
+  } catch (err: unknown) {
+    logActionError(err, '모드 시맨틱 YAML 복원에 실패했습니다');
+  }
+}
+
+async function handleImportSemanticsFromYAML(req?: ImportModeSemanticsYAMLRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await semanticsStore.importFromYAML(req);
+    await syncAfterSemanticsChange();
+    logger?.success('action', `guard-policy.yaml modes를 DB v${resp.version}로 불러왔습니다`, {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '모드 시맨틱 YAML 불러오기에 실패했습니다');
+  }
+}
+
+async function handleExportSemanticsYAML(): Promise<void> {
+  try {
+    await semanticsStore.exportYAML();
+  } catch (err: unknown) {
+    logActionError(err, '모드 시맨틱 YAML 내보내기에 실패했습니다');
+  }
+}
+
+async function handlePreviewSemantics(mode: string): Promise<void> {
+  try {
+    await semanticsStore.fetchPreview(mode);
+  } catch (err: unknown) {
+    logActionError(err, '프롬프트 미리보기 조회에 실패했습니다');
+  }
+}
+
+async function handleRollbackSemantics(req: RollbackModeSemanticsRequest): Promise<void> {
+  const logger = getOptionalLogger();
+  try {
+    const resp = await semanticsStore.rollback(req);
+    await syncAfterSemanticsChange();
+    logger?.success('action', `모드 시맨틱 v${req.version}로 롤백 완료 (활성 v${resp.version})`, {
+      toast: true,
+    });
+  } catch (err: unknown) {
+    logActionError(err, '모드 시맨틱 롤백에 실패했습니다');
+  }
+}
+
+async function handleRefreshSemanticsRevisions(): Promise<void> {
+  await semanticsStore.fetchRevisions();
 }
 
 async function handleUpdateSessionMode(sessionId: string, mode: string): Promise<void> {
@@ -769,6 +873,7 @@ function resetVaultScopedUiState(): void {
   workflowStore.clearSimulation();
   workflowStore.exportedYAML = null;
   workflowStore.error = null;
+  semanticsStore.clear();
   if (activeView.value === 'thread_detail' || activeView.value === 'session_detail') {
     activeView.value = 'thread_list';
   }
@@ -784,6 +889,8 @@ watch(
           workflowStore.fetchWorkflow(),
           workflowStore.fetchRevisions(),
           workflowStore.fetchAudits(),
+          semanticsStore.fetchSemantics(),
+          semanticsStore.fetchRevisions(),
         ]);
       }
     }
@@ -797,6 +904,8 @@ async function handleSelectVault(id: string): Promise<void> {
     workflowStore.fetchWorkflow(),
     workflowStore.fetchRevisions(),
     workflowStore.fetchAudits(),
+    semanticsStore.fetchSemantics(),
+    semanticsStore.fetchRevisions(),
   ]);
 }
 
@@ -943,6 +1052,14 @@ onBeforeUnmount(() => {
         :workflow-saving="workflowStore.saving"
         :workflow-simulating="workflowStore.simulating"
         :workflow-error="workflowStore.error"
+        :semantics="semanticsStore.semantics"
+        :semantics-revisions="semanticsStore.revisions"
+        :semantics-preview="semanticsStore.preview"
+        :semantics-exported-y-a-m-l="semanticsStore.exportedYAML"
+        :semantics-loading="semanticsStore.loading"
+        :semantics-saving="semanticsStore.saving"
+        :semantics-previewing="semanticsStore.previewing"
+        :semantics-error="semanticsStore.error"
         :threads="threadStore.threads"
         :active-mode="policyActiveMode"
         :highlight-rule-name="highlightRuleName"
@@ -961,6 +1078,14 @@ onBeforeUnmount(() => {
         @rollback-workflow="handleRollbackWorkflow"
         @refresh-workflow-audits="handleRefreshWorkflowAudits"
         @refresh-workflow-revisions="handleRefreshWorkflowRevisions"
+        @save-semantics="handleSaveSemantics"
+        @apply-semantics-preset="handleApplySemanticsPreset"
+        @reset-semantics-to-y-a-m-l="handleResetSemanticsToYAML"
+        @import-semantics-from-y-a-m-l="handleImportSemanticsFromYAML"
+        @export-semantics-y-a-m-l="handleExportSemanticsYAML"
+        @preview-semantics="handlePreviewSemantics"
+        @rollback-semantics="handleRollbackSemantics"
+        @refresh-semantics-revisions="handleRefreshSemanticsRevisions"
       />
       <ThreadDetailPane
         v-else-if="activeView === 'thread_detail'"

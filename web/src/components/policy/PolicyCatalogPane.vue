@@ -24,6 +24,7 @@ import type {
 import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
+import ModeSemanticsPane from './ModeSemanticsPane.vue';
 import WorkflowGuardPane from './WorkflowGuardPane.vue';
 
 const props = defineProps<PolicyCatalogPaneProps>();
@@ -277,6 +278,26 @@ function isHighlighted(rule: PolicyRuleView): boolean {
       @rollback-workflow="emit('rollbackWorkflow', $event)"
       @refresh-audits="emit('refreshWorkflowAudits', $event)"
       @refresh-revisions="emit('refreshWorkflowRevisions')"
+    />
+
+    <ModeSemanticsPane
+      v-if="semantics !== undefined"
+      :semantics="semantics ?? null"
+      :revisions="semanticsRevisions ?? []"
+      :preview="semanticsPreview ?? null"
+      :exported-y-a-m-l="semanticsExportedYAML ?? null"
+      :loading="semanticsLoading"
+      :saving="semanticsSaving"
+      :previewing="semanticsPreviewing"
+      :error="semanticsError"
+      @save-semantics="emit('saveSemantics', $event)"
+      @apply-preset="emit('applySemanticsPreset', $event)"
+      @reset-semantics-to-y-a-m-l="emit('resetSemanticsToYAML')"
+      @import-semantics-from-y-a-m-l="emit('importSemanticsFromYAML', $event)"
+      @export-semantics-y-a-m-l="emit('exportSemanticsYAML')"
+      @preview-semantics="emit('previewSemantics', $event)"
+      @rollback-semantics="emit('rollbackSemantics', $event)"
+      @refresh-revisions="emit('refreshSemanticsRevisions')"
     />
 
     <section

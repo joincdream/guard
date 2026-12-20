@@ -9,6 +9,7 @@ type RouterConfig struct {
 	Sessions      SessionService
 	TrustPolicy   TrustPolicyService
 	Workflow      WorkflowService
+	Semantics     SemanticsService
 	Files         FileService
 	Presets       PresetService
 	Events        EventBroker

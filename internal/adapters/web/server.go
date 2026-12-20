@@ -158,6 +158,7 @@ func buildOpenVaultReposFunc(
 			Policies:    storage.NewPolicyRepo(),
 			TrustPolicy: storage.NewTrustPolicyRepo(normalized),
 			Workflow:    storage.NewWorkflowRepo(normalized),
+			Semantics:   storage.NewSemanticsRepo(normalized),
 			Files:       storage.NewFileReader(normalized),
 			Git:         storage.NewGitInspector(normalized),
 		}, cleanup, nil

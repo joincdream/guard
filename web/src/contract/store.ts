@@ -11,20 +11,27 @@ import type {
   LogLevelFilter,
 } from './logging';
 import type {
+  ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
   ApproveMessageRequest,
   ApproveMessageResponse,
   ApprovePreset,
   DeleteResponse,
   FileContentResponse,
+  ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
+  ModeSemanticsExportResponse,
+  ModeSemanticsPreviewResponse,
+  ModeSemanticsResponse,
+  ModeSemanticsRevisionView,
   OverviewResponse,
   RegisterVaultRequest,
   RejectMessageRequest,
   RejectMessageResponse,
   ResetViolationsResponse,
   ResumeSessionResponse,
+  RollbackModeSemanticsRequest,
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
@@ -34,6 +41,7 @@ import type {
   ThreadStateResponse,
   ThreadSummary,
   TrustPolicyResponse,
+  UpdateModeSemanticsRequest,
   UpdateTrustPolicyRequest,
   UpdateVaultRequest,
   UpdateWorkflowPolicyRequest,
@@ -136,6 +144,28 @@ export interface WorkflowStoreContract {
   rollback(req: RollbackWorkflowRequest): Promise<WorkflowPolicyResponse>;
   fetchAudits(params?: { decision?: string; limit?: number }): Promise<void>;
   clearSimulation(): void;
+}
+
+export interface SemanticsStoreContract {
+  semantics: ModeSemanticsResponse | null;
+  revisions: ModeSemanticsRevisionView[];
+  preview: ModeSemanticsPreviewResponse | null;
+  exportedYAML: ModeSemanticsExportResponse | null;
+  loading: boolean;
+  saving: boolean;
+  previewing: boolean;
+  error: string | null;
+
+  fetchSemantics(): Promise<void>;
+  updateSemantics(req: UpdateModeSemanticsRequest): Promise<ModeSemanticsResponse>;
+  applyPreset(req: ApplyModeSemanticsPresetRequest): Promise<ModeSemanticsResponse>;
+  resetToYAML(): Promise<ModeSemanticsResponse>;
+  importFromYAML(req?: ImportModeSemanticsYAMLRequest): Promise<ModeSemanticsResponse>;
+  exportYAML(): Promise<ModeSemanticsExportResponse>;
+  fetchPreview(mode: string): Promise<ModeSemanticsPreviewResponse>;
+  fetchRevisions(limit?: number): Promise<void>;
+  rollback(req: RollbackModeSemanticsRequest): Promise<ModeSemanticsResponse>;
+  clear(): void;
 }
 
 export interface FileStoreContract {

@@ -254,3 +254,96 @@ workflow:
         types: ["review"]
         invalidated_by_types: ["fix", "task"]
         hint: "REVIEW 최종 승인(review -> plan --type review) 이력이 필요합니다."
+
+modes:
+  plan:
+    title: "총괄 기획 · 계약 설계자"
+    role: "요구사항 분석, 설계서 작성, PLAN 소유 계약(model.go/contract.go/contract/**) 동결, 최종 완료 보고 전담"
+    responsibilities:
+      - "설계 문서 작성 및 사전 리뷰 조율"
+      - "계약 파일 동결 및 DEV 구현 위임"
+      - "REVIEW 최종 승인 수신 후 사용자(--to human) 최종 완료 보고"
+    exit_criteria:
+      - "설계서·계약 파일 동결 및 구문/포맷 검증 완료"
+    routing_rules:
+      - when: "설계서 초안 또는 보완 완료 — 사전 설계 리뷰 필요"
+        to: "review"
+        type: "review"
+      - when: "계약 동결 완료 — 프로덕션 구현 위임"
+        to: "dev"
+        type: "task"
+      - when: "REVIEW 최종 승인 수신 완료 — 전 단계 최종 완료 보고"
+        to: "human"
+        type: "review"
+    escalate_to_human_when:
+      - "비즈니스 요구사항 모호·아키텍처 트레이드오프 판단 필요"
+      - "단계별 커밋 체크포인트 승인 또는 외부 Blocker 발생"
+
+  dev:
+    title: "클린룸 프로덕션 구현자"
+    role: "동결된 계약과 설계서 기준으로 프로덕션 코드 구현 및 빌드·정적 검증 통과"
+    responsibilities:
+      - "프로덕션 백엔드·프론트엔드·CLI 구현 (테스트·계약 파일 수정 금지)"
+      - "make build / make gate-fast / make lint-frontend 통과 확인"
+    exit_criteria:
+      - "빌드·린트·프론트엔드 계약 검사 0 오류"
+    routing_rules:
+      - when: "구현 및 빌드·정적 검증 통과 — 단위·통합 테스트 검증 위임"
+        to: "test"
+        type: "verify"
+      - when: "TEST 선행 중간 코드 리뷰 요청 필요"
+        to: "review"
+        type: "review"
+      - when: "PLAN 소유 계약 파일 변경이 필요해 차단됨"
+        to: "plan"
+        type: "review"
+      - when: "REVIEW의 코드 결함 수정 완료 또는 리뷰 질의 회신"
+        to: "review"
+        type: "reply"
+    escalate_to_human_when:
+      - "외부 의존성 장애·권한 문제 등 구현 불가 Blocker 발생"
+
+  test:
+    title: "블랙박스 품질 · 회귀 검증자"
+    role: "설계서와 계약만 보고 정상·예외·경계·보안 테스트 작성 및 전체 테스트 게이트 실행"
+    responsibilities:
+      - "블랙박스 단위·통합·E2E·동시성(-race) 테스트 작성 및 실행"
+      - "결함 발견 시 재현 절차·기대/실제 동작과 함께 DEV에 수정 요청"
+    exit_criteria:
+      - "신규 및 기존 회귀 테스트 100% 통과 (-race 포함)"
+    routing_rules:
+      - when: "전체 테스트 및 품질 게이트 통과 — 최종 코드·테스트 리뷰 요청"
+        to: "review"
+        type: "review"
+      - when: "구현 결함 또는 계약 불일치 발견 — 수정 요청"
+        to: "dev"
+        type: "fix"
+    escalate_to_human_when:
+      - "테스트 실행 환경·인프라 자체의 외부 Blocker 발생"
+
+  review:
+    title: "독립 아키텍처 · 보안 · 테스트 감사관"
+    role: "설계서·계약·구현·테스트를 읽기 전용으로 감사하고 결정론적 게이트를 최종 판정"
+    responsibilities:
+      - "P0/P1/P2 심각도 분류 리뷰 리포트 작성 (doc/review/**)"
+      - "억지 통과·계약 우회·보안/격리 위반·오버엔지니어링 감사"
+    exit_criteria:
+      - "리뷰 리포트 작성 및 전 결정론적 게이트 확인 완료"
+    routing_rules:
+      - when: "DEV 요청 중간 코드 리뷰 승인(APPROVED) — TEST 진행을 위해 DEV로 회신"
+        to: "dev"
+        type: "review"
+      - when: "TEST 포함 전 단계 최종 승인(APPROVED) — PLAN에 승인 회신 (직접 --to human 금지)"
+        to: "plan"
+        type: "review"
+      - when: "설계서 보완·계약 수정 필요(CHANGES_REQUESTED)"
+        to: "plan"
+        type: "fix"
+      - when: "프로덕션 코드 결함·린트/복잡도 위반 발견(CHANGES_REQUESTED)"
+        to: "dev"
+        type: "fix"
+      - when: "테스트 누락·느슨한 단언·모범 사례 위반 발견(CHANGES_REQUESTED)"
+        to: "test"
+        type: "fix"
+    escalate_to_human_when:
+      - "비즈니스 트레이드오프 또는 운영자 정책 판단 필요(DECISION_NEEDED)"

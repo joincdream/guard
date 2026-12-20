@@ -29,6 +29,9 @@ func NewRouter(cfg contract.RouterConfig) http.Handler {
 	workflow := &workflowHandler{svc: cfg.Workflow, vaults: cfg.Vaults}
 	workflow.register(mux)
 
+	semantics := &semanticsHandler{svc: cfg.Semantics, vaults: cfg.Vaults}
+	semantics.register(mux)
+
 	files := &fileHandler{svc: cfg.Files, vaults: cfg.Vaults}
 	files.register(mux)
 

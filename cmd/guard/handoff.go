@@ -37,7 +37,7 @@ func (m *multiStringFlag) Set(val string) error {
 
 func (a *cliApp) knownModes() []string {
 	polRes := policy.LoadDetailed(a.workspaceRoot)
-	return core.ExtractModes(polRes.Policy)
+	return handoff.ResolveKnownModes(context.Background(), a.workspaceRoot, core.ExtractModes(polRes.Policy))
 }
 
 func (a *cliApp) loadTrustPolicy() handoff.TrustPolicy {

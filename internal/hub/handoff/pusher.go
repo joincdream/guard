@@ -43,16 +43,17 @@ func pushWakeupPromptWithContext(
 	renderer TemplateRenderer,
 	availableModes []string,
 	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
 ) bool {
 	realSock, ok := resolveLiveControlSocket(sessMgr, targetSess)
 	if !ok {
 		return false
 	}
 
-	prompt := renderWakeupPromptForPush(renderer, item, scopeLocked, availableModes, wfCtx)
+	prompt := renderWakeupPromptForPush(renderer, item, scopeLocked, availableModes, wfCtx, semCtx)
 	payload, ok := marshalPromptPayload(prompt)
 	if !ok {
-		fallbackPrompt := buildDefaultWakeupPrompt(item, scopeLocked, availableModes, wfCtx)
+		fallbackPrompt := buildDefaultWakeupPrompt(item, scopeLocked, availableModes, wfCtx, semCtx)
 		if fallbackPrompt != prompt {
 			fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] wakeup payload exceeded %d bytes, falling back to built-in\n", pushMaxPayloadSize)
 			payload, ok = marshalPromptPayload(fallbackPrompt)
@@ -113,14 +114,21 @@ func pushRejectPrompt(
 	return sendPromptOverSocket(ctx, realSock, payload)
 }
 
-func renderWakeupPromptForPush(renderer TemplateRenderer, item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) string {
+func renderWakeupPromptForPush(
+	renderer TemplateRenderer,
+	item HandoffItem,
+	scopeLocked bool,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
+) string {
 	if renderer != nil {
 		var (
 			rendered string
 			err      error
 		)
 		if tr, ok := renderer.(*templateRenderer); ok {
-			rendered, err = tr.renderWakeupPromptWithContext(item, scopeLocked, availableModes, wfCtx)
+			rendered, err = tr.renderWakeupPromptWithAllContext(item, scopeLocked, availableModes, wfCtx, semCtx)
 		} else {
 			rendered, err = renderer.RenderWakeupPrompt(item, scopeLocked)
 		}
@@ -131,17 +139,23 @@ func renderWakeupPromptForPush(renderer TemplateRenderer, item HandoffItem, scop
 			fmt.Fprintf(os.Stderr, "⚠️  [Handoff Template] render wakeup failed, falling back to built-in: %v\n", err)
 		}
 	}
-	return buildDefaultWakeupPrompt(item, scopeLocked, availableModes, wfCtx)
+	return buildDefaultWakeupPrompt(item, scopeLocked, availableModes, wfCtx, semCtx)
 }
 
-func buildDefaultWakeupPrompt(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) string {
+func buildDefaultWakeupPrompt(
+	item HandoffItem,
+	scopeLocked bool,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
+) string {
 	if defRenderer, err := getDefaultTemplateRenderer(); err == nil && defRenderer != nil {
 		var (
 			rendered string
 			rErr     error
 		)
 		if tr, ok := defRenderer.(*templateRenderer); ok {
-			rendered, rErr = tr.renderWakeupPromptWithContext(item, scopeLocked, availableModes, wfCtx)
+			rendered, rErr = tr.renderWakeupPromptWithAllContext(item, scopeLocked, availableModes, wfCtx, semCtx)
 		} else {
 			rendered, rErr = defRenderer.RenderWakeupPrompt(item, scopeLocked)
 		}

@@ -160,6 +160,16 @@ func (r *templateRenderer) renderEnvelopeWithModes(item HandoffItem, scopeLocked
 }
 
 func (r *templateRenderer) renderEnvelopeWithContext(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) (string, error) {
+	return r.renderEnvelopeWithAllContext(item, scopeLocked, availableModes, wfCtx, ModeSemanticsPromptContext{})
+}
+
+func (r *templateRenderer) renderEnvelopeWithAllContext(
+	item HandoffItem,
+	scopeLocked bool,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
+) (string, error) {
 	if strings.TrimSpace(item.ID) == "" {
 		return "", fmt.Errorf("%w: envelope requires non-empty id", ErrInvalidItem)
 	}
@@ -170,7 +180,7 @@ func (r *templateRenderer) renderEnvelopeWithContext(item HandoffItem, scopeLock
 		return "", fmt.Errorf("%w: envelope requires non-empty summary", ErrInvalidItem)
 	}
 
-	data := buildEnvelopeTemplateData(item, scopeLocked, availableModes, wfCtx)
+	data := buildEnvelopeTemplateData(item, scopeLocked, availableModes, wfCtx, semCtx)
 	body, err := r.renderWithFallback("envelope", item, r.defaultEnvelope, data)
 	if err != nil {
 		return "", err
@@ -202,6 +212,16 @@ func (r *templateRenderer) renderWakeupPromptWithModes(item HandoffItem, scopeLo
 }
 
 func (r *templateRenderer) renderWakeupPromptWithContext(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) (string, error) {
+	return r.renderWakeupPromptWithAllContext(item, scopeLocked, availableModes, wfCtx, ModeSemanticsPromptContext{})
+}
+
+func (r *templateRenderer) renderWakeupPromptWithAllContext(
+	item HandoffItem,
+	scopeLocked bool,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
+) (string, error) {
 	if strings.TrimSpace(item.ID) == "" {
 		return "", fmt.Errorf("%w: wakeup prompt requires non-empty id", ErrInvalidItem)
 	}
@@ -209,7 +229,7 @@ func (r *templateRenderer) renderWakeupPromptWithContext(item HandoffItem, scope
 		return "", fmt.Errorf("%w: wakeup prompt requires non-empty summary", ErrInvalidItem)
 	}
 
-	data := buildWakeupTemplateData(item, scopeLocked, availableModes, wfCtx)
+	data := buildWakeupTemplateData(item, scopeLocked, availableModes, wfCtx, semCtx)
 	res := r.ResolveTemplate("wakeup", item)
 	if !res.Embedded {
 		if raw, err := os.ReadFile(res.Path); err == nil {
@@ -266,8 +286,8 @@ func (r *templateRenderer) ResolveTemplate(kind string, item HandoffItem) Templa
 func (r *templateRenderer) Validate() []TemplateIssue {
 	var issues []TemplateIssue
 	sampleItem := dummyHandoffItem()
-	envDummy := buildEnvelopeTemplateData(sampleItem, true, []string{ModePlan, ModeDev, ModeTest}, WorkflowPromptContext{})
-	wakeupDummy := buildWakeupTemplateData(sampleItem, true, []string{ModePlan, ModeDev, ModeTest}, WorkflowPromptContext{})
+	envDummy := buildEnvelopeTemplateData(sampleItem, true, []string{ModePlan, ModeDev, ModeTest}, WorkflowPromptContext{}, ModeSemanticsPromptContext{})
+	wakeupDummy := buildWakeupTemplateData(sampleItem, true, []string{ModePlan, ModeDev, ModeTest}, WorkflowPromptContext{}, ModeSemanticsPromptContext{})
 	boardDummy := buildBoardTemplateData(BoardEntry{
 		Ticket:     sampleItem,
 		EventLabel: "TASK",
@@ -417,6 +437,7 @@ func templateFuncMap() template.FuncMap {
 		"escapeDirectiveBody":     escapeDirectiveBody,
 		"sanitizeDirectiveInline": sanitizeDirectiveInline,
 		"truncate":                truncateRunes,
+		"renderModeSemantics":     RenderModeSemanticsBlock,
 	}
 }
 
@@ -447,7 +468,13 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-func buildEnvelopeTemplateData(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) EnvelopeTemplateData {
+func buildEnvelopeTemplateData(
+	item HandoffItem,
+	scopeLocked bool,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
+) EnvelopeTemplateData {
 	var detailLines []string
 	if item.Details != nil {
 		detailLines = renderDetailsLines(item.Details)
@@ -464,10 +491,17 @@ func buildEnvelopeTemplateData(item HandoffItem, scopeLocked bool, availableMode
 		BoardRef:       formatBoardRef(item.BoardPath),
 		DetailLines:    detailLines,
 		Workflow:       wfCtx,
+		Semantics:      semCtx,
 	}
 }
 
-func buildWakeupTemplateData(item HandoffItem, scopeLocked bool, availableModes []string, wfCtx WorkflowPromptContext) WakeupTemplateData {
+func buildWakeupTemplateData(
+	item HandoffItem,
+	scopeLocked bool,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
+) WakeupTemplateData {
 	return WakeupTemplateData{
 		Item:           item,
 		RootID:         resolveRootID(item),
@@ -480,6 +514,7 @@ func buildWakeupTemplateData(item HandoffItem, scopeLocked bool, availableModes 
 		ToLabel:        formatNodeLabel(item.To),
 		BoardRef:       formatBoardRef(item.BoardPath),
 		Workflow:       wfCtx,
+		Semantics:      semCtx,
 	}
 }
 

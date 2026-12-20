@@ -19,8 +19,9 @@ type sqliteStore struct {
 }
 
 var (
-	_ Store         = (*sqliteStore)(nil)
-	_ WorkflowStore = (*sqliteStore)(nil)
+	_ Store              = (*sqliteStore)(nil)
+	_ WorkflowStore      = (*sqliteStore)(nil)
+	_ ModeSemanticsStore = (*sqliteStore)(nil)
 )
 
 const sqliteSchema = `
@@ -109,6 +110,25 @@ CREATE TABLE IF NOT EXISTS workflow_audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_wf_audit_created  ON workflow_audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_wf_audit_decision ON workflow_audit_logs(decision, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mode_semantics_config (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    preset_id      TEXT NOT NULL DEFAULT 'custom',
+    version        INTEGER NOT NULL DEFAULT 1,
+    semantics_json TEXT NOT NULL,
+    updated_by     TEXT NOT NULL,
+    note           TEXT NOT NULL DEFAULT '',
+    updated_at     DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mode_semantics_revisions (
+    version        INTEGER PRIMARY KEY,
+    preset_id      TEXT NOT NULL,
+    semantics_json TEXT NOT NULL,
+    actor          TEXT NOT NULL,
+    note           TEXT NOT NULL DEFAULT '',
+    created_at     DATETIME NOT NULL
+);
 `
 
 // NewSQLiteStore opens (or initializes) a SQLite WAL-mode Store at dbPath.
@@ -1397,4 +1417,217 @@ func (s *sqliteStore) LatestWorkflowAuditID(ctx context.Context) (int64, error) 
 		return 0, fmt.Errorf("latest workflow audit id: %w", err)
 	}
 	return id, nil
+}
+
+// --- ModeSemanticsStore implementation ---
+
+func (s *sqliteStore) GetModeSemanticsConfig(ctx context.Context) (*ModeSemanticsConfigRecord, error) {
+	var (
+		rec           ModeSemanticsConfigRecord
+		semanticsJSON string
+		updatedAt     time.Time
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT preset_id, version, semantics_json, updated_by, note, updated_at
+FROM mode_semantics_config
+WHERE id = 1`).Scan(&rec.PresetID, &rec.Version, &semanticsJSON, &rec.UpdatedBy, &rec.Note, &updatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get mode semantics config: %w", err)
+	}
+	if err := json.Unmarshal([]byte(semanticsJSON), &rec.Policy); err != nil {
+		return nil, fmt.Errorf("unmarshal mode semantics config: %w", err)
+	}
+	rec.UpdatedAt = updatedAt.UTC()
+	return &rec, nil
+}
+
+func (s *sqliteStore) SaveModeSemanticsConfig(ctx context.Context, presetID string, pol ModeSemanticsPolicy, actor, note string) (ModeSemanticsConfigRecord, error) {
+	if err := ValidateModeSemantics(pol); err != nil {
+		return ModeSemanticsConfigRecord{}, err
+	}
+	norm := normalizeModeSemanticsPolicy(pol)
+	semBytes, err := json.Marshal(norm)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("marshal mode semantics policy: %w", err)
+	}
+
+	pid := strings.ToLower(strings.TrimSpace(presetID))
+	if pid == "" {
+		pid = SemanticsPresetCustom
+	}
+	cleanActor := strings.TrimSpace(actor)
+	if cleanActor == "" {
+		cleanActor = "user"
+	}
+	cleanNote := strings.TrimSpace(note)
+	now := time.Now().UTC()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("begin save mode semantics tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rec, err := saveModeSemanticsConfigTx(ctx, tx, pid, norm, string(semBytes), cleanActor, cleanNote, now)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("commit save mode semantics tx: %w", err)
+	}
+	return rec, nil
+}
+
+func (s *sqliteStore) ClearModeSemanticsConfig(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM mode_semantics_config WHERE id = 1`); err != nil {
+		return fmt.Errorf("clear mode semantics config: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) ListModeSemanticsRevisions(ctx context.Context, limit int) ([]ModeSemanticsRevision, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT version, preset_id, semantics_json, actor, note, created_at
+FROM mode_semantics_revisions
+ORDER BY version DESC
+LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list mode semantics revisions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]ModeSemanticsRevision, 0)
+	for rows.Next() {
+		var (
+			rev           ModeSemanticsRevision
+			semanticsJSON string
+			createdAt     time.Time
+		)
+		if err := rows.Scan(&rev.Version, &rev.PresetID, &semanticsJSON, &rev.Actor, &rev.Note, &createdAt); err != nil {
+			return nil, fmt.Errorf("scan mode semantics revision: %w", err)
+		}
+		if err := json.Unmarshal([]byte(semanticsJSON), &rev.Policy); err != nil {
+			return nil, fmt.Errorf("unmarshal mode semantics revision v%d: %w", rev.Version, err)
+		}
+		rev.CreatedAt = createdAt.UTC()
+		out = append(out, rev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate mode semantics revisions: %w", err)
+	}
+	return out, nil
+}
+
+func (s *sqliteStore) RollbackModeSemanticsConfig(ctx context.Context, targetVersion int, actor, note string) (ModeSemanticsConfigRecord, error) {
+	if targetVersion <= 0 {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("%w: target version must be positive", ErrInvalidItem)
+	}
+	cleanActor := strings.TrimSpace(actor)
+	if cleanActor == "" {
+		cleanActor = "user"
+	}
+	cleanNote := strings.TrimSpace(note)
+	if cleanNote == "" {
+		cleanNote = fmt.Sprintf("rollback to v%d", targetVersion)
+	}
+	now := time.Now().UTC()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("begin rollback mode semantics tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		presetID      string
+		semanticsJSON string
+	)
+	err = tx.QueryRowContext(ctx, `
+SELECT preset_id, semantics_json
+FROM mode_semantics_revisions
+WHERE version = ?`, targetVersion).Scan(&presetID, &semanticsJSON)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ModeSemanticsConfigRecord{}, fmt.Errorf("%w: mode semantics revision v%d", ErrNotFound, targetVersion)
+		}
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("lookup mode semantics revision v%d: %w", targetVersion, err)
+	}
+
+	var pol ModeSemanticsPolicy
+	if err := json.Unmarshal([]byte(semanticsJSON), &pol); err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("unmarshal mode semantics revision v%d: %w", targetVersion, err)
+	}
+	if err := ValidateModeSemantics(pol); err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("invalid mode semantics revision v%d: %w", targetVersion, err)
+	}
+	norm := normalizeModeSemanticsPolicy(pol)
+	normBytes, err := json.Marshal(norm)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("marshal rollback mode semantics policy: %w", err)
+	}
+
+	rec, err := saveModeSemanticsConfigTx(ctx, tx, presetID, norm, string(normBytes), cleanActor, cleanNote, now)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("commit rollback mode semantics tx: %w", err)
+	}
+	return rec, nil
+}
+
+func saveModeSemanticsConfigTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	presetID string,
+	norm ModeSemanticsPolicy,
+	semanticsJSON string,
+	actor string,
+	note string,
+	now time.Time,
+) (ModeSemanticsConfigRecord, error) {
+	var nextVersion int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM mode_semantics_revisions`).Scan(&nextVersion); err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("allocate mode semantics revision version: %w", err)
+	}
+
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO mode_semantics_config (id, preset_id, version, semantics_json, updated_by, note, updated_at)
+VALUES (1, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	preset_id = excluded.preset_id,
+	version = excluded.version,
+	semantics_json = excluded.semantics_json,
+	updated_by = excluded.updated_by,
+	note = excluded.note,
+	updated_at = excluded.updated_at`,
+		presetID, nextVersion, semanticsJSON, actor, note, now,
+	)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("upsert mode_semantics_config: %w", err)
+	}
+
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO mode_semantics_revisions (version, preset_id, semantics_json, actor, note, created_at)
+VALUES (?, ?, ?, ?, ?, ?)`,
+		nextVersion, presetID, semanticsJSON, actor, note, now,
+	)
+	if err != nil {
+		return ModeSemanticsConfigRecord{}, fmt.Errorf("insert mode_semantics_revisions v%d: %w", nextVersion, err)
+	}
+
+	return ModeSemanticsConfigRecord{
+		PresetID:  presetID,
+		Version:   nextVersion,
+		Policy:    norm,
+		UpdatedBy: actor,
+		Note:      note,
+		UpdatedAt: now,
+	}, nil
 }

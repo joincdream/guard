@@ -135,7 +135,7 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
-	if err := item.ValidateWithModes(c.knownModes); err != nil {
+	if err := item.ValidateWithModes(c.effectiveKnownModes(ctx)); err != nil {
 		return HandoffItem{}, err
 	}
 	if err := c.enforceWorkflowGuard(ctx, item, escalate, now); err != nil {
@@ -282,14 +282,16 @@ func (c *coordinator) approveHumanTarget(
 	)
 	if senderSess != nil {
 		wfCtx := c.resolvePromptWorkflowContext(ctx, senderSess.Mode)
-		inboxPath, err = c.deliverToInbox(senderSess.ID, *updated, false, wfCtx)
+		semCtx := c.resolvePromptSemanticsContext(ctx, senderSess.Mode)
+		effModes := c.effectiveKnownModes(ctx)
+		inboxPath, err = c.deliverToInbox(senderSess.ID, *updated, false, effModes, wfCtx, semCtx)
 		if err != nil {
 			return ApproveResult{}, fmt.Errorf("deliver human reply to sender session %s: %w", senderSess.ID, err)
 		}
 		if senderSess.Paused {
 			pushReason = "session_paused"
 		} else {
-			pushed = pushWakeupPromptWithContext(ctx, c.sessMgr, senderSess, *updated, false, c.renderer, c.knownModes, wfCtx)
+			pushed = pushWakeupPromptWithContext(ctx, c.sessMgr, senderSess, *updated, false, c.renderer, effModes, wfCtx, semCtx)
 			if pushed && c.sessMgr != nil {
 				_, _ = c.sessMgr.SetActivity(senderSess.ID, session.ActivityWorking, "wakeup")
 			}
@@ -375,15 +377,17 @@ func (c *coordinator) approveAgentTarget(
 
 	scopeLocked := ShouldApplyScopeLock(*updated, targetMode, nil)
 	wfCtx := c.resolvePromptWorkflowContext(ctx, targetMode)
+	semCtx := c.resolvePromptSemanticsContext(ctx, targetMode)
+	effModes := c.effectiveKnownModes(ctx)
 	var inboxPath string
 	buffered := targetSess == nil && targetSessionID == ""
 	if targetSess != nil {
-		inboxPath, err = c.deliverToInbox(targetSess.ID, *updated, scopeLocked, wfCtx)
+		inboxPath, err = c.deliverToInbox(targetSess.ID, *updated, scopeLocked, effModes, wfCtx, semCtx)
 		if err != nil {
 			return ApproveResult{}, fmt.Errorf("deliver handoff to session %s: %w", targetSess.ID, err)
 		}
 	} else if targetSessionID != "" {
-		inboxPath, _ = c.deliverToInbox(targetSessionID, *updated, scopeLocked, wfCtx)
+		inboxPath, _ = c.deliverToInbox(targetSessionID, *updated, scopeLocked, effModes, wfCtx, semCtx)
 	}
 
 	// Reconcile scopes across active workspace sessions (binds target session and releases previous mode if thread moved).
@@ -397,7 +401,7 @@ func (c *coordinator) approveAgentTarget(
 		pushReason = "session_paused"
 	} else {
 		// Best-effort wakeup push to target session PTY control socket (non-blocking fallback on failure).
-		pushed = pushWakeupPromptWithContext(ctx, c.sessMgr, targetSess, *updated, scopeLocked, c.renderer, c.knownModes, wfCtx)
+		pushed = pushWakeupPromptWithContext(ctx, c.sessMgr, targetSess, *updated, scopeLocked, c.renderer, effModes, wfCtx, semCtx)
 		if pushed && c.sessMgr != nil && targetSess != nil {
 			_, _ = c.sessMgr.SetActivity(targetSess.ID, session.ActivityWorking, "wakeup")
 		}
@@ -830,7 +834,14 @@ func shouldAutoApproveWithPolicy(trust TrustPolicy, item HandoffItem) bool {
 	return false
 }
 
-func (c *coordinator) deliverToInbox(sessionID string, item HandoffItem, scopeLocked bool, wfCtx WorkflowPromptContext) (string, error) {
+func (c *coordinator) deliverToInbox(
+	sessionID string,
+	item HandoffItem,
+	scopeLocked bool,
+	availableModes []string,
+	wfCtx WorkflowPromptContext,
+	semCtx ModeSemanticsPromptContext,
+) (string, error) {
 	if !ValidSafeID(sessionID) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
 	}
@@ -854,7 +865,7 @@ func (c *coordinator) deliverToInbox(sessionID string, item HandoffItem, scopeLo
 		err      error
 	)
 	if tr, ok := c.renderer.(*templateRenderer); ok {
-		envelope, err = tr.renderEnvelopeWithContext(item, scopeLocked, c.knownModes, wfCtx)
+		envelope, err = tr.renderEnvelopeWithAllContext(item, scopeLocked, availableModes, wfCtx, semCtx)
 	} else {
 		envelope, err = c.renderer.RenderEnvelope(item, scopeLocked)
 	}
@@ -1146,6 +1157,27 @@ func (c *coordinator) resolvePromptWorkflowContext(ctx context.Context, recipien
 		return WorkflowPromptContext{}
 	}
 	return BuildWorkflowPromptContext(eff.Policy, eff.Version, eff.Source, eff.PresetID, recipientMode)
+}
+
+func (c *coordinator) effectiveModeSemantics(ctx context.Context) (EffectiveModeSemantics, error) {
+	semStore, _ := c.store.(ModeSemanticsStore)
+	return resolveEffectiveModeSemantics(ctx, semStore, c.workspaceRoot, false)
+}
+
+func (c *coordinator) effectiveKnownModes(ctx context.Context) []string {
+	eff, err := c.effectiveModeSemantics(ctx)
+	if err != nil || eff.Policy.IsEmpty() {
+		return c.knownModes
+	}
+	return MergeKnownModes(c.knownModes, eff.Policy)
+}
+
+func (c *coordinator) resolvePromptSemanticsContext(ctx context.Context, recipientMode string) ModeSemanticsPromptContext {
+	eff, err := c.effectiveModeSemantics(ctx)
+	if err != nil || eff.Policy.IsEmpty() {
+		return ModeSemanticsPromptContext{}
+	}
+	return BuildModeSemanticsPromptContext(eff.Policy, eff.Version, eff.Source, eff.PresetID, recipientMode)
 }
 
 func (c *coordinator) resolveEffectiveNodeMode(n HandoffNode) string {

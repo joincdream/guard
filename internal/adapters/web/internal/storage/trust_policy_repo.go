@@ -40,7 +40,7 @@ func (r *trustPolicyRepo) Get(ctx context.Context) (schema.TrustPolicyResponse, 
 	if err != nil {
 		return schema.TrustPolicyResponse{}, err
 	}
-	return r.buildResponse(ov), nil
+	return r.buildResponse(ctx, ov), nil
 }
 
 func (r *trustPolicyRepo) Update(ctx context.Context, req schema.UpdateTrustPolicyRequest, actor string) (schema.TrustPolicyResponse, error) {
@@ -95,7 +95,7 @@ func (r *trustPolicyRepo) Update(ctx context.Context, req schema.UpdateTrustPoli
 	if err != nil {
 		return schema.TrustPolicyResponse{}, err
 	}
-	return r.buildResponse(&saved), nil
+	return r.buildResponse(ctx, &saved), nil
 }
 
 func (r *trustPolicyRepo) ResetOverride(ctx context.Context) (schema.TrustPolicyResponse, error) {
@@ -110,28 +110,15 @@ func (r *trustPolicyRepo) ResetOverride(ctx context.Context) (schema.TrustPolicy
 	if err := handoff.DeleteTrustOverride(r.workspaceRoot); err != nil {
 		return schema.TrustPolicyResponse{}, err
 	}
-	return r.buildResponse(nil), nil
+	return r.buildResponse(ctx, nil), nil
 }
 
-func (r *trustPolicyRepo) buildResponse(ov *handoff.TrustOverride) schema.TrustPolicyResponse {
+func (r *trustPolicyRepo) buildResponse(ctx context.Context, ov *handoff.TrustOverride) schema.TrustPolicyResponse {
 	base := handoff.LoadBaseTrustPolicy(r.workspaceRoot)
 	effective := handoff.ResolveEffectiveTrustPolicy(base, ov)
 
 	polRes := policy.LoadDetailed(r.workspaceRoot)
-	rawModes := core.ExtractModes(polRes.Policy)
-	availableModes := make([]string, 0, len(rawModes))
-	seen := make(map[string]struct{}, len(rawModes))
-	for _, m := range rawModes {
-		norm := strings.ToLower(strings.TrimSpace(m))
-		if norm == "" || norm == handoff.ModeAll || norm == "qa" || handoff.IsHumanTarget(norm) {
-			continue
-		}
-		if _, ok := seen[norm]; ok {
-			continue
-		}
-		seen[norm] = struct{}{}
-		availableModes = append(availableModes, norm)
-	}
+	availableModes := handoff.ResolveKnownModes(ctx, r.workspaceRoot, core.ExtractModes(polRes.Policy))
 
 	var updatedAt *time.Time
 	strictHITL := false

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -70,6 +71,9 @@ func (a *cliApp) run(args []string) int {
 	case "workflow":
 		return a.runWorkflow(args[1:])
 
+	case "semantics":
+		return a.runSemantics(args[1:])
+
 	case "dev", "test", "plan", "all":
 		return a.runModeCommand(core.NormalizeMode(cmd), args[1:])
 
@@ -128,9 +132,10 @@ func (a *cliApp) run(args []string) int {
 		return 0
 
 	default:
-		// Check if cmd matches a custom mode defined in guard-policy.yaml.
+		// Check if cmd matches a custom mode defined in guard-policy.yaml rules or active mode semantics.
 		polRes := policy.LoadDetailed(a.workspaceRoot)
-		if core.HasMode(polRes.Policy, cmd) {
+		knownModes := handoff.ResolveKnownModes(context.Background(), a.workspaceRoot, core.ExtractModes(polRes.Policy))
+		if core.HasMode(polRes.Policy, cmd) || handoff.IsKnownMode(cmd, knownModes) {
 			return a.runModeCommand(core.NormalizeMode(cmd), args[1:])
 		}
 		// If the first argument is an executable command (e.g. `guard agy`, `guard bash`),

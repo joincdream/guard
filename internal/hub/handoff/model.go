@@ -100,6 +100,20 @@ const (
 	WorkflowPresetCustom        = "custom"
 )
 
+// Canonical mode semantics source identifiers.
+const (
+	SemanticsSourceNone = "none"
+	SemanticsSourceYAML = "yaml"
+	SemanticsSourceDB   = "db"
+)
+
+// Canonical built-in mode semantics preset identifiers.
+const (
+	SemanticsPresetOff           = "off"
+	SemanticsPresetStandard4Mode = "standard-4mode"
+	SemanticsPresetCustom        = "custom"
+)
+
 // Sentinel errors returned by handoff validation, storage, and coordinator operations.
 var (
 	ErrNotFound          = errors.New("handoff item not found")
@@ -472,6 +486,114 @@ type WorkflowPromptContext struct {
 	SummaryLine      string
 }
 
+// ModeRoutingGuidance describes a conditional "when -> to (type)" handoff guideline.
+type ModeRoutingGuidance struct {
+	When string `yaml:"when" json:"when"`
+	To   string `yaml:"to" json:"to"`
+	Type string `yaml:"type,omitempty" json:"type,omitempty"`
+}
+
+// ModeSemanticSpec defines the structured semantic identity and routing criteria of a single mode.
+type ModeSemanticSpec struct {
+	Title               string                `yaml:"title,omitempty" json:"title,omitempty"`
+	Role                string                `yaml:"role" json:"role"`
+	Responsibilities    []string              `yaml:"responsibilities,omitempty" json:"responsibilities,omitempty"`
+	ExitCriteria        []string              `yaml:"exit_criteria,omitempty" json:"exit_criteria,omitempty"`
+	RoutingRules        []ModeRoutingGuidance `yaml:"routing_rules,omitempty" json:"routing_rules,omitempty"`
+	EscalateToHumanWhen []string              `yaml:"escalate_to_human_when,omitempty" json:"escalate_to_human_when,omitempty"`
+}
+
+// ModeSemanticsPolicy maps normalized lowercase mode names (including custom modes) to their semantic specs.
+type ModeSemanticsPolicy struct {
+	Modes map[string]ModeSemanticSpec `yaml:"modes,omitempty" json:"modes,omitempty"`
+}
+
+// IsEmpty reports whether no mode semantic definitions are configured.
+func (p ModeSemanticsPolicy) IsEmpty() bool {
+	return len(p.Modes) == 0
+}
+
+// ModeSemanticsPresetInfo describes a built-in selectable mode semantics preset.
+type ModeSemanticsPresetInfo struct {
+	ID          string              `json:"id"`
+	Name        string              `json:"name"`
+	Description string              `json:"description"`
+	Policy      ModeSemanticsPolicy `json:"policy"`
+}
+
+// ModeSemanticsConfigRecord is the active persisted mode semantics configuration in SQLite.
+type ModeSemanticsConfigRecord struct {
+	PresetID  string              `json:"preset_id"`
+	Version   int                 `json:"version"`
+	Policy    ModeSemanticsPolicy `json:"policy"`
+	UpdatedBy string              `json:"updated_by"`
+	Note      string              `json:"note,omitempty"`
+	UpdatedAt time.Time           `json:"updated_at"`
+}
+
+// ModeSemanticsRevision is an immutable historical version stored in mode_semantics_revisions.
+type ModeSemanticsRevision struct {
+	Version   int                 `json:"version"`
+	PresetID  string              `json:"preset_id"`
+	Policy    ModeSemanticsPolicy `json:"policy"`
+	Actor     string              `json:"actor"`
+	Note      string              `json:"note,omitempty"`
+	CreatedAt time.Time           `json:"created_at"`
+}
+
+// EffectiveModeSemantics captures the resolved active mode semantics along with provenance and YAML drift state.
+type EffectiveModeSemantics struct {
+	Source    string              `json:"source"` // "db" | "yaml" | "none"
+	Version   int                 `json:"version"`
+	PresetID  string              `json:"preset_id,omitempty"`
+	Policy    ModeSemanticsPolicy `json:"policy"`
+	YAMLDrift bool                `json:"yaml_drift"`
+	UpdatedBy string              `json:"updated_by,omitempty"`
+	Note      string              `json:"note,omitempty"`
+	UpdatedAt *time.Time          `json:"updated_at,omitempty"`
+}
+
+// SemanticsWorkflowConflict reports a semantic routing rule that is blocked by the active Workflow Guard.
+type SemanticsWorkflowConflict struct {
+	FromMode      string `json:"from_mode"`
+	ToMode        string `json:"to_mode"`
+	HandoffType   string `json:"handoff_type"`
+	When          string `json:"when"`
+	ViolationCode string `json:"violation_code"`
+	Reason        string `json:"reason"`
+}
+
+// PeerModeSummary provides a 1-line role summary of another workspace mode (including custom modes).
+type PeerModeSummary struct {
+	Mode  string `json:"mode"`
+	Title string `json:"title,omitempty"`
+	Role  string `json:"role"`
+}
+
+// ModeSemanticsPromptContext carries recipient-scoped semantic context injected into Envelope/Wakeup templates.
+type ModeSemanticsPromptContext struct {
+	Enabled       bool
+	Version       int
+	Source        string
+	PresetID      string
+	RecipientMode string
+	CurrentSpec   *ModeSemanticSpec
+	PeerModes     []PeerModeSummary
+	SummaryLine   string
+}
+
+// ModeSemanticsPreview returns the exact rendered Envelope XML block and Wakeup summary for a mode.
+type ModeSemanticsPreview struct {
+	Mode          string                     `json:"mode"`
+	Enabled       bool                       `json:"enabled"`
+	Source        string                     `json:"source"`
+	Version       int                        `json:"version"`
+	PresetID      string                     `json:"preset_id,omitempty"`
+	EnvelopeBlock string                     `json:"envelope_block"`
+	WakeupSummary string                     `json:"wakeup_summary"`
+	PromptContext ModeSemanticsPromptContext `json:"-"`
+}
+
 // EnvelopeTemplateData is the canonical read-only context passed to envelope templates.
 type EnvelopeTemplateData struct {
 	Item           HandoffItem
@@ -485,6 +607,7 @@ type EnvelopeTemplateData struct {
 	BoardRef       string
 	DetailLines    []string
 	Workflow       WorkflowPromptContext
+	Semantics      ModeSemanticsPromptContext
 }
 
 // WakeupTemplateData is the canonical read-only context passed to PTY wakeup prompt templates.
@@ -500,6 +623,7 @@ type WakeupTemplateData struct {
 	ToLabel        string // e.g. "REVIEW(a1b2c3d4)"
 	BoardRef       string // "@.guard/board/<root-id>.md" when BoardPath is set
 	Workflow       WorkflowPromptContext
+	Semantics      ModeSemanticsPromptContext
 }
 
 // TemplateResolution describes which template source was selected for a given kind and item.

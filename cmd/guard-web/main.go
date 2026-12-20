@@ -187,7 +187,7 @@ func openCoordinator(wsRoot string, sessMgr *session.Manager, logger *slog.Logge
 	}
 
 	polRes := policy.LoadDetailed(wsRoot)
-	knownModes := core.ExtractModes(polRes.Policy)
+	knownModes := handoff.ResolveKnownModes(context.Background(), wsRoot, core.ExtractModes(polRes.Policy))
 	trust := loadTrustPolicy(wsRoot)
 
 	searchDirs := handoff.DefaultTemplateSearchDirs(wsRoot, trust.TemplateDir, "")

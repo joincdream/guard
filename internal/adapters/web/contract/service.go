@@ -59,6 +59,20 @@ type WorkflowService interface {
 	ListAudits(ctx context.Context, decision string, limit int) (schema.WorkflowAuditsResponse, error)
 }
 
+// SemanticsService manages workspace-scoped Mode Semantic Layer policies, presets,
+// YAML sync, prompt previews, revisions, and rollback.
+type SemanticsService interface {
+	GetSemantics(ctx context.Context) (schema.ModeSemanticsResponse, error)
+	UpdateSemantics(ctx context.Context, req schema.UpdateModeSemanticsRequest) (schema.ModeSemanticsResponse, error)
+	ApplyPreset(ctx context.Context, req schema.ApplyModeSemanticsPresetRequest) (schema.ModeSemanticsResponse, error)
+	ResetToYAML(ctx context.Context) (schema.ModeSemanticsResponse, error)
+	ImportFromYAML(ctx context.Context, req schema.ImportModeSemanticsYAMLRequest) (schema.ModeSemanticsResponse, error)
+	ExportYAML(ctx context.Context) (schema.ModeSemanticsExportResponse, error)
+	Preview(ctx context.Context, mode string) (schema.ModeSemanticsPreviewResponse, error)
+	ListRevisions(ctx context.Context, limit int) (schema.ModeSemanticsRevisionsResponse, error)
+	Rollback(ctx context.Context, req schema.RollbackModeSemanticsRequest) (schema.ModeSemanticsResponse, error)
+}
+
 // FileService exposes safe read-only access to workspace reference files.
 type FileService interface {
 	ReadFile(ctx context.Context, relPath string) (schema.FileContentResponse, error)
@@ -90,6 +104,7 @@ type VaultRepos struct {
 	Policies    PolicyRepo
 	TrustPolicy TrustPolicyRepo
 	Workflow    WorkflowRepo
+	Semantics   SemanticsRepo
 	Files       FileReader
 	Git         GitInspector
 }
@@ -102,6 +117,7 @@ type VaultRuntime interface {
 	Sessions() SessionService
 	TrustPolicy() TrustPolicyService
 	Workflow() WorkflowService
+	Semantics() SemanticsService
 	Files() FileService
 	Events() EventBroker
 }
@@ -146,6 +162,9 @@ type NewTrustPolicyServiceFunc func(repo TrustPolicyRepo, events EventBroker) Tr
 
 // NewWorkflowServiceFunc is the constructor contract for service.NewWorkflowService.
 type NewWorkflowServiceFunc func(repo WorkflowRepo, events EventBroker) WorkflowService
+
+// NewSemanticsServiceFunc is the constructor contract for service.NewSemanticsService.
+type NewSemanticsServiceFunc func(repo SemanticsRepo, events EventBroker) SemanticsService
 
 // NewFileServiceFunc is the constructor contract for service.NewFileService.
 type NewFileServiceFunc func(files FileReader) FileService
