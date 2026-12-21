@@ -39,6 +39,7 @@ var (
 	// Service constructors
 	_ contract.NewThreadServiceFunc             = service.NewThreadService
 	_ contract.NewThreadServiceWithWorkflowFunc = service.NewThreadServiceWithWorkflow
+	_ contract.NewThreadServiceWithReposFunc    = service.NewThreadServiceWithRepos
 	_ contract.NewSessionServiceFunc            = service.NewSessionService
 	_ contract.NewTrustPolicyServiceFunc        = service.NewTrustPolicyService
 	_ contract.NewWorkflowServiceFunc           = service.NewWorkflowService
@@ -81,6 +82,7 @@ func TestWebInternalContractSurface(t *testing.T) {
 		"service": {
 			"NewThreadService":             true,
 			"NewThreadServiceWithWorkflow": true,
+			"NewThreadServiceWithRepos":    true,
 			"NewSessionService":            true,
 			"NewTrustPolicyService":        true,
 			"NewWorkflowService":           true,

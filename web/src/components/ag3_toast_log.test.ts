@@ -205,10 +205,10 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
       await flushPromises();
 
       // Click approve button
-      const approveBtn = wrapper
-        .find('main')
-        .findAll('button')
-        .find((b) => /^\s*승인(\s*\(지시어 포함\))?\s*$/.test(b.text()));
+    const approveBtn = wrapper
+      .find('main')
+      .findAll('button')
+      .find((b) => /승인 및 .*전달|^\s*승인(\s*\(지시어 포함\))?\s*$/.test(b.text()));
       expect(approveBtn, tc.label).toBeDefined();
       await approveBtn!.trigger('click');
       await flushPromises();
@@ -274,9 +274,9 @@ describe('AG-3 Toast & EventLogDrawer UI Integration (TC-FE-UI-AG3-01 ~ 04)', ()
     await flushPromises();
 
     const approveBtn = wrapper
-        .find('main')
-        .findAll('button')
-        .find((b) => /^\s*승인(\s*\(지시어 포함\))?\s*$/.test(b.text()));
+      .find('main')
+      .findAll('button')
+      .find((b) => /승인 및 .*전달|^\s*승인(\s*\(지시어 포함\))?\s*$/.test(b.text()));
     await approveBtn!.trigger('click');
     await flushPromises();
 

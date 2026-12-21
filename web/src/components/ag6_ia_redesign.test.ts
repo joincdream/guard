@@ -231,12 +231,13 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
 
     const header = wrapper.find('header');
     const denyBtn = header.findAll('button').find((b) => /DENY 세션/.test(b.text()));
-    const pendingBtn = header.findAll('button').find((b) => /승인 대기.*2/.test(b.text()));
+    // AG-19 Calm Header: quick jump pill renamed from "승인 대기: 2" to "개입 2"
+    const pendingBtn = header.findAll('button').find((b) => /개입.*2/.test(b.text()));
     expect(denyBtn).toBeUndefined();
     expect(header.text()).not.toContain('DENY 세션');
     expect(pendingBtn).toBeDefined();
 
-    // Click 승인 대기: 2 -> jumps to ThreadListPane (box=pending_approval)
+    // Click 개입 2 -> jumps to ThreadListPane (box=pending_approval)
     vi.mocked(api.listThreads).mockClear();
     await pendingBtn?.trigger('click');
     await flushPromises();
@@ -346,6 +347,11 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
 
     expect(api.getPolicies).toHaveBeenCalled();
     expect(wrapper.find('main').text()).toContain('guard-policy.yaml');
+    // Stage 2: switch to 접근 규칙 sub-tab to verify workspace rules are accessible with 0 active sessions
+    const rulesTab = wrapper.find('main').findAll('button').find((b) => b.text().includes('접근 규칙'));
+    expect(rulesTab).toBeDefined();
+    await rulesTab!.trigger('click');
+    await flushPromises();
     expect(wrapper.find('main').text()).toContain('dev-deny-tests');
 
     wrapper.unmount();

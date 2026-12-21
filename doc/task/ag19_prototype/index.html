@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AG-19 Prototype v3 — Guard HOTL Control Tower</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <!-- Minimal Receding Prototype Navigation Strip -->
+    <div class="proto-strip">
+      <span>AG-19 Prototype v3.2 · 3유형 CTA · Stage 가드레일/Artifact · 13px 하한</span>
+      <div class="proto-tabs">
+        <button type="button" class="proto-tab is-active" data-jump-view="pipeline-board">Level 1 보드</button>
+        <button type="button" class="proto-tab" data-jump-thread="hnd-20261221-ag19">최종 보고</button>
+        <button type="button" class="proto-tab" data-jump-thread="hnd-20261221-mid">중간 승인(DEV)</button>
+        <button type="button" class="proto-tab" data-jump-thread="hnd-20261221-esc">에스컬레이션</button>
+        <button type="button" class="proto-tab" data-jump-view="session-detail">세션 로그</button>
+        <button type="button" class="proto-tab" data-jump-view="policy-catalog">정책 4탭</button>
+      </div>
+    </div>
+
+    <div class="app-shell">
+      <!-- ==================== CALM MONOCHROME HEADER ==================== -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="brand">
+            <span class="brand-mark">G</span>
+            <span>Guard</span>
+          </div>
+          <span class="divider-v" aria-hidden="true"></span>
+          <button type="button" class="vault-btn" title="활성 워크스페이스 Vault · SSE 실시간 연결 정상">
+            <span class="status-dot pass" aria-hidden="true"></span>
+            <span class="mono">kms/guard</span>
+            <span class="text-muted">▾</span>
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <div class="control-segment" role="group" aria-label="승인 제어 모드">
+            <button type="button" class="segment-btn is-active-hotl" id="btn-mode-hotl">
+              HOTL · 4
+            </button>
+            <button type="button" class="segment-btn" id="btn-mode-strict" title="모든 핸드오프를 수동 승인으로 즉시 잠금">
+              Strict HITL
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="header-quiet-btn mono"
+            id="btn-wf-jump"
+            data-jump-view="policy-catalog"
+            title="워크플로우 가드 정상 (standard-4mode v2)"
+          >
+            WF v2
+          </button>
+
+          <button
+            type="button"
+            class="header-attention-btn"
+            id="btn-attention-counter"
+            data-jump-view="pipeline-board"
+          >
+            <span class="status-dot wait" aria-hidden="true"></span>
+            <span>개입</span>
+            <span class="mono" id="attention-count">3</span>
+          </button>
+
+          <button type="button" class="header-quiet-btn" id="btn-log-toast">
+            <span>로그</span>
+            <span class="mono text-muted">18</span>
+          </button>
+
+          <button
+            type="button"
+            class="header-theme-btn"
+            id="btn-theme-toggle"
+            aria-label="라이트/다크 테마 전환"
+          >
+            <span id="theme-toggle-label">다크</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace-body">
+        <!-- ==================== SIDEBAR ==================== -->
+        <aside class="sidebar">
+          <nav class="nav-group" aria-label="파이프라인 관제">
+            <h2 class="nav-heading">파이프라인</h2>
+            <button type="button" class="nav-item is-active" data-nav="pipeline-board" data-filter="all">
+              <span class="nav-item-label">관제 보드</span>
+              <span class="nav-count" id="nav-open-count">5</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="pipeline-board" data-filter="attention">
+              <span class="nav-item-label">
+                <span class="status-dot wait"></span>
+                <span>개입 필요</span>
+              </span>
+              <span class="nav-count is-wait" id="nav-attention-count">3</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="pipeline-board" data-filter="closed">
+              <span class="nav-item-label">완료됨</span>
+              <span class="nav-count">7</span>
+            </button>
+          </nav>
+
+          <nav class="nav-group" aria-label="활성 세션">
+            <h2 class="nav-heading">활성 세션 (4)</h2>
+            <button type="button" class="nav-item" data-nav="session-detail">
+              <span class="nav-item-label">
+                <span class="status-dot blocked"></span>
+                <span class="mono">DEV #1</span>
+              </span>
+              <span class="tag tag-blocked">DENY 2</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="session-detail">
+              <span class="nav-item-label">
+                <span class="status-dot wait"></span>
+                <span class="mono">REVIEW</span>
+              </span>
+              <span class="tag tag-wait">PAUSED</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="session-detail">
+              <span class="nav-item-label">
+                <span class="status-dot run"></span>
+                <span class="mono">TEST</span>
+              </span>
+              <span class="nav-count">RUN</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="session-detail">
+              <span class="nav-item-label">
+                <span class="status-dot idle"></span>
+                <span class="mono">PLAN</span>
+              </span>
+              <span class="nav-count">IDLE</span>
+            </button>
+          </nav>
+
+          <nav class="nav-group" aria-label="거버넌스 설정">
+            <h2 class="nav-heading">설정</h2>
+            <button type="button" class="nav-item" data-nav="policy-catalog">
+              <span class="nav-item-label">가드레일 정책</span>
+              <span class="nav-count">4</span>
+            </button>
+          </nav>
+        </aside>
+
+        <!-- ==================== MAIN CONTENT ==================== -->
+        <main class="main-pane">
+          <!-- ======================================================== -->
+          <!-- LEVEL 1: PIPELINE CONTROL BOARD (Quiet Base, High Focus) -->
+          <!-- ======================================================== -->
+          <section class="view-panel is-visible" id="view-pipeline-board">
+            <div class="pane-header">
+              <div class="pane-title-group">
+                <h1 class="pane-title">파이프라인 관제 보드</h1>
+                <span class="pane-subtitle">
+                  개입 필요 3건 · 자율 진행 2건
+                </span>
+              </div>
+              <div class="segmented-filter" role="group" aria-label="보드 필터">
+                <button type="button" class="filter-tab is-active" data-board-filter="all">전체 5</button>
+                <button type="button" class="filter-tab" data-board-filter="attention">개입 필요 3</button>
+                <button type="button" class="filter-tab" data-board-filter="autonomous">자율 진행 2</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <!-- GROUP A: ACTION REQUIRED (Standalone 2-Tier Cards) -->
+              <section class="section-block" id="group-attention">
+                <div class="section-head">
+                  <span class="section-label">
+                    <span class="status-dot wait"></span>
+                    <span>개입 필요 (3)</span>
+                  </span>
+                  <span class="section-note">멈춘 단계를 클릭하면 10초 의사결정 화면으로 이동합니다</span>
+                </div>
+
+                <!-- Attention Card 1: Final Report (PLAN -> HUMAN) -->
+                <article class="attention-card" data-thread-id="hnd-20261221-ag19">
+                  <div class="card-top-row">
+                    <div class="card-title-wrap" data-open-thread="hnd-20261221-ag19" data-focus-stage="human">
+                      <h2 class="card-title">AG-19 Stage 1: 파이프라인 요약 API 및 Calm Header 구현</h2>
+                      <span class="tag tag-wait">최종 보고</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      data-open-thread="hnd-20261221-ag19"
+                      data-focus-stage="human"
+                    >
+                      확인 · 종료
+                    </button>
+                  </div>
+
+                  <div class="card-bottom-row">
+                    <div class="pipeline-track" aria-label="파이프라인 단계">
+                      <button type="button" class="step-chip state-passed" aria-label="PLAN 단계 · 통과" data-open-thread="hnd-20261221-ag19" data-focus-stage="plan">
+                        <span class="step-icon">✓</span><span>PLAN</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-passed" aria-label="DEV 단계 · 통과" data-open-thread="hnd-20261221-ag19" data-focus-stage="dev">
+                        <span class="step-icon">✓</span><span>DEV</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-passed" aria-label="TEST 단계 · 통과" data-open-thread="hnd-20261221-ag19" data-focus-stage="test">
+                        <span class="step-icon">✓</span><span>TEST</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-passed" aria-label="REVIEW 단계 · 통과" data-open-thread="hnd-20261221-ag19" data-focus-stage="review">
+                        <span class="step-icon">✓</span><span>REVIEW</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-paused" aria-label="HUMAN 단계 · 최종 확인 대기" data-open-thread="hnd-20261221-ag19" data-focus-stage="human">
+                        <span class="step-icon">⏸</span><span>HUMAN</span>
+                      </button>
+                    </div>
+
+                    <div class="card-meta-inline">
+                      <span class="mono">PLAN → HUMAN</span>
+                      <span>·</span>
+                      <span class="mono">hnd-20261221-ag19</span>
+                      <span>·</span>
+                      <span>방금 전</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Attention Card 2: Mid-stage Approval (PLAN -> DEV, Scope Lock) -->
+                <article class="attention-card" data-thread-id="hnd-20261221-mid">
+                  <div class="card-top-row">
+                    <div class="card-title-wrap" data-open-thread="hnd-20261221-mid" data-focus-stage="dev">
+                      <h2 class="card-title">AG-19 Stage 2: 의사결정 카드 및 Stage Inspector 위임</h2>
+                      <span class="tag tag-wait">승인 대기 · Scope Lock</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      data-open-thread="hnd-20261221-mid"
+                      data-focus-stage="dev"
+                    >
+                      검토 · 전달
+                    </button>
+                  </div>
+
+                  <div class="card-bottom-row">
+                    <div class="pipeline-track" aria-label="파이프라인 단계">
+                      <button type="button" class="step-chip state-passed" aria-label="PLAN 단계 · 통과" data-open-thread="hnd-20261221-mid" data-focus-stage="plan">
+                        <span class="step-icon">✓</span><span>PLAN</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-paused" aria-label="DEV 단계 · 전달 승인 대기" data-open-thread="hnd-20261221-mid" data-focus-stage="dev">
+                        <span class="step-icon">⏸</span><span>DEV</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" aria-label="TEST 단계 · 대기" data-open-thread="hnd-20261221-mid" data-focus-stage="test">
+                        <span class="step-icon">○</span><span>TEST</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" aria-label="REVIEW 단계 · 대기" data-open-thread="hnd-20261221-mid" data-focus-stage="review">
+                        <span class="step-icon">○</span><span>REVIEW</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" aria-label="HUMAN 단계 · 대기" data-open-thread="hnd-20261221-mid" data-focus-stage="human">
+                        <span class="step-icon">○</span><span>HUMAN</span>
+                      </button>
+                    </div>
+
+                    <div class="card-meta-inline">
+                      <span class="mono">PLAN → DEV</span>
+                      <span>·</span>
+                      <span class="mono">hnd-20261221-mid</span>
+                      <span>·</span>
+                      <span>1분 전</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Attention Card 2: Escalation + DENY + Gate Invalidated -->
+                <article class="attention-card is-blocked" data-thread-id="hnd-20261221-esc">
+                  <div class="card-top-row">
+                    <div class="card-title-wrap" data-open-thread="hnd-20261221-esc" data-focus-stage="dev">
+                      <h2 class="card-title">AG-13 파일 Diff 스키마 계약 변경 요청</h2>
+                      <span class="tag tag-blocked">ESCALATION</span>
+                      <span class="tag tag-blocked">DENY 2</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn-danger-solid"
+                      data-open-thread="hnd-20261221-esc"
+                      data-focus-stage="dev"
+                    >
+                      원인 · 판단
+                    </button>
+                  </div>
+
+                  <div class="card-bottom-row">
+                    <div class="pipeline-track" aria-label="파이프라인 단계">
+                      <button type="button" class="step-chip state-passed" data-open-thread="hnd-20261221-esc" data-focus-stage="plan">
+                        <span class="step-icon">✓</span><span>PLAN</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-blocked" data-open-thread="hnd-20261221-esc" data-focus-stage="dev">
+                        <span class="step-icon">✕</span><span>DEV</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-invalidated" data-open-thread="hnd-20261221-esc" data-focus-stage="test" title="fix 이후 테스트 관문 무효화">
+                        <span class="step-icon">↺</span><span>TEST</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" data-open-thread="hnd-20261221-esc" data-focus-stage="review">
+                        <span class="step-icon">○</span><span>REVIEW</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-blocked" data-open-thread="hnd-20261221-esc" data-focus-stage="human">
+                        <span class="step-icon">!</span><span>HUMAN</span>
+                      </button>
+                    </div>
+
+                    <div class="card-meta-inline">
+                      <span class="mono">DEV → HUMAN</span>
+                      <span>·</span>
+                      <span class="mono">hnd-20261221-esc</span>
+                      <span>·</span>
+                      <span>3분 전</span>
+                    </div>
+                  </div>
+                </article>
+              </section>
+
+              <!-- GROUP B: AUTONOMOUS RUNNING (Unified Quiet List Container) -->
+              <section class="section-block" id="group-autonomous">
+                <div class="section-head">
+                  <span class="section-label is-muted">
+                    <span class="status-dot run"></span>
+                    <span>자율 진행 중 (2)</span>
+                  </span>
+                  <span class="section-note">HOTL 자동 승인 경로로 정상 진행 중 — 개입 불필요</span>
+                </div>
+
+                <div class="calm-list-panel">
+                  <div class="calm-row" data-open-thread="hnd-20261221-ag19" data-focus-stage="test">
+                    <div>
+                      <h3 class="calm-row-title">AG-18 guardd 데몬 소켓 헬스체크 단위 테스트</h3>
+                      <div class="calm-row-meta mono">DEV → TEST · 42초 경과 · hnd-20261221-ag18</div>
+                    </div>
+
+                    <div class="pipeline-track">
+                      <button type="button" class="step-chip state-passed" data-open-thread="hnd-20261221-ag19" data-focus-stage="plan">
+                        <span class="step-icon">✓</span><span>PLAN</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-passed" data-open-thread="hnd-20261221-ag19" data-focus-stage="dev">
+                        <span class="step-icon">✓</span><span>DEV</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-running" data-open-thread="hnd-20261221-ag19" data-focus-stage="test">
+                        <span class="step-icon">●</span><span>TEST</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" data-open-thread="hnd-20261221-ag19" data-focus-stage="review">
+                        <span class="step-icon">○</span><span>REVIEW</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" data-open-thread="hnd-20261221-ag19" data-focus-stage="human">
+                        <span class="step-icon">○</span><span>HUMAN</span>
+                      </button>
+                    </div>
+
+                    <span class="text-meta text-muted">상세 ›</span>
+                  </div>
+
+                  <div class="calm-row" data-open-thread="hnd-20261221-ag19" data-focus-stage="dev">
+                    <div>
+                      <h3 class="calm-row-title">OKF 인덱스 문서 및 라우팅 맵 최신화</h3>
+                      <div class="calm-row-meta mono">PLAN → DEV · 1분 경과 · hnd-20261221-okf</div>
+                    </div>
+
+                    <div class="pipeline-track">
+                      <button type="button" class="step-chip state-passed" data-open-thread="hnd-20261221-ag19" data-focus-stage="plan">
+                        <span class="step-icon">✓</span><span>PLAN</span>
+                      </button>
+                      <span class="step-line is-passed"></span>
+                      <button type="button" class="step-chip state-running" data-open-thread="hnd-20261221-ag19" data-focus-stage="dev">
+                        <span class="step-icon">●</span><span>DEV</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" data-open-thread="hnd-20261221-ag19" data-focus-stage="test">
+                        <span class="step-icon">○</span><span>TEST</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" data-open-thread="hnd-20261221-ag19" data-focus-stage="review">
+                        <span class="step-icon">○</span><span>REVIEW</span>
+                      </button>
+                      <span class="step-line"></span>
+                      <button type="button" class="step-chip state-idle" data-open-thread="hnd-20261221-ag19" data-focus-stage="human">
+                        <span class="step-icon">○</span><span>HUMAN</span>
+                      </button>
+                    </div>
+
+                    <span class="text-meta text-muted">상세 ›</span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <!-- ======================================================== -->
+          <!-- LEVEL 2 + LEVEL 3: 10-SECOND DECISION WORKSPACE          -->
+          <!-- ======================================================== -->
+          <section class="view-panel" id="view-thread-detail">
+            <div class="pane-header">
+              <div class="pane-title-group">
+                <button type="button" class="btn btn-ghost" data-jump-view="pipeline-board">
+                  ← 보드
+                </button>
+                <h1 class="pane-title" id="detail-subject">
+                  AG-19 Stage 1: 파이프라인 요약 API 및 Calm Header 구현
+                </h1>
+                <span class="mono pane-subtitle" id="detail-root-id">hnd-20261221-ag19</span>
+              </div>
+              <div class="decision-cta-col">
+                <button type="button" class="btn btn-ghost" id="btn-prev-thread" aria-label="이전 스레드">‹ 이전</button>
+                <button type="button" class="btn btn-ghost" id="btn-next-thread" aria-label="다음 스레드">다음 ›</button>
+                <button type="button" class="btn btn-ghost" id="btn-close-thread">스레드 종료</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <!-- Integrated Pipeline Stepper -->
+              <div class="stepper-strip">
+                <div class="pipeline-track" id="detail-stepper"></div>
+                <div class="gate-summary-text" id="detail-gate-status">
+                  <span class="status-dot pass"></span>
+                  <span>필수 관문 통과 (test_passed · review_approved) — 최종 보고 가능</span>
+                </div>
+              </div>
+
+              <!-- LEVEL 2: Primary Decision Surface (F-Pattern: Question + CTA on Top) -->
+              <section class="decision-surface" id="decision-card" aria-label="10초 의사결정 요약">
+                <div class="decision-top">
+                  <div class="decision-title-col">
+                    <div class="decision-eyebrow">
+                      <span class="tag tag-wait" id="decision-badge">승인 대기</span>
+                      <span class="mono text-meta text-secondary" id="decision-route-text">
+                        PLAN → HUMAN · review
+                      </span>
+                      <span class="mono text-meta text-muted" id="decision-msg-id">msg-05</span>
+                    </div>
+                    <h2 class="decision-question" id="decision-headline">
+                      Stage 1 구현·테스트·리뷰 전량 통과 — 최종 완료 보고 및 종료 승인 요청
+                    </h2>
+                  </div>
+
+                  <div class="decision-cta-col" id="decision-cta-group">
+                    <button type="button" class="btn btn-danger-outline" id="btn-reject-now">
+                      반려
+                    </button>
+                    <button type="button" class="btn btn-ghost is-hidden" id="btn-secondary-ack">
+                      확인만 처리
+                    </button>
+                    <button type="button" class="btn btn-approve" id="btn-approve-now">
+                      ✓ 확인 및 스레드 종료
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Inline Directive Row (AG-14 — Context-Aware by Handoff Kind) -->
+                <div class="directive-bar" id="directive-bar">
+                  <span class="directive-label" id="directive-label">승인 지시어 (선택 · AG-14)</span>
+                  <input
+                    type="text"
+                    class="directive-input"
+                    id="inline-directive-input"
+                    placeholder="승인 시 대상 에이전트에 함께 전달할 운영자 지시어..."
+                  />
+                  <div class="directive-tools" id="directive-tools">
+                    <button type="button" class="btn btn-ghost btn-compact" id="btn-preset-picker">프리셋 ▾</button>
+                    <label class="preset-save-toggle">
+                      <input type="checkbox" id="chk-save-preset" />
+                      <span>기본값 저장</span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- 3-Metric Safety Gate Strip -->
+                <div class="evidence-grid">
+                  <div class="evidence-cell">
+                    <div class="evidence-kicker">
+                      <span>① 변경 범위 · 민감 경계</span>
+                      <span class="mono" id="pillar-files-count">워크스페이스 미커밋 8 files</span>
+                    </div>
+                    <div class="evidence-value" id="pillar-diff-stat">워크스페이스 미커밋 기준</div>
+                    <div class="evidence-tags" id="pillar-boundaries">
+                      <span class="tag tag-neutral">contract/schema</span>
+                      <span class="tag tag-pass">토큰 위반 0</span>
+                    </div>
+                    <ul class="evidence-bullets" id="pillar-scope-list">
+                      <li><code>guard-policy.yaml</code> 미변경 (미커밋 기준)</li>
+                    </ul>
+                    <div class="artifact-chips" id="pillar-quick-refs"></div>
+                  </div>
+
+                  <div class="evidence-cell">
+                    <div class="evidence-kicker">
+                      <span>② 검증 · 관문 · 안전 (결정론적 / AI 분리)</span>
+                      <span class="mono" id="pillar-safety-badge">SAFE</span>
+                    </div>
+                    <div class="evidence-value" id="pillar-review-verdict">관문 통과 · DENY 0 (AI: APPROVED)</div>
+                    <ul class="evidence-bullets" id="pillar-evidence-list">
+                      <li><span class="track-pill is-det">결정론적</span> 관문 <code>test-verify</code> · <code>review-approve</code> 통과</li>
+                      <li><span class="track-pill is-det">결정론적</span> 참여 세션 정책 위반 <strong>DENY 0건</strong></li>
+                      <li><span class="track-pill is-ai">AI 보고</span> REVIEW APPROVED (P0: 0 · P1: 0) · <code>make review-web</code></li>
+                    </ul>
+                  </div>
+
+                  <div class="evidence-cell">
+                    <div class="evidence-kicker">
+                      <span>③ 핵심 판단 포인트</span>
+                      <span class="mono">DECISION</span>
+                    </div>
+                    <div class="evidence-value" id="pillar-decision-title">최종 확인 후 티켓 종료 가능</div>
+                    <ul class="evidence-bullets" id="pillar-decision-list">
+                      <li>기존 <code>ThreadSummary</code> API 하위 호환 유지</li>
+                      <li>AG-13 Diff 필드는 optional 확장점 예약</li>
+                      <li>승인 시 에이전트 재호출 없이 확인 처리</li>
+                    </ul>
+                  </div>
+                </div>
+              </section>
+
+              <!-- LEVEL 2-B: Stage Guardrail & Handoff Artifact Inspector -->
+              <section class="stage-inspector" id="stage-inspector" aria-label="단계별 가드레일 및 Handoff Artifact">
+                <div class="stage-inspector-head">
+                  <div class="stage-inspector-title-wrap">
+                    <span class="mono stage-inspector-mode" id="inspector-mode-badge">PLAN</span>
+                    <span class="tag tag-pass" id="inspector-state-badge">통과</span>
+                    <h3 class="stage-inspector-title" id="inspector-title">총괄 기획 · 계약 설계 단계</h3>
+                  </div>
+                  <div class="stage-inspector-actions">
+                    <span class="text-meta text-muted" id="inspector-hint">다른 단계 칩을 클릭해 가드레일과 전달 Artifact를 확인하세요</span>
+                    <button type="button" class="btn btn-ghost is-hidden" id="btn-focus-human">
+                      승인 카드로 돌아가기
+                    </button>
+                  </div>
+                </div>
+
+                <div class="stage-inspector-grid">
+                  <!-- Left Column: Guardrails Applied (Deterministic vs Non-Deterministic) -->
+                  <div class="inspector-col">
+                    <div class="inspector-col-head">
+                      <span>적용 · 실행된 가드레일</span>
+                      <span class="mono text-meta text-muted" id="inspector-guardrail-summary">결정론적 3 · 비결정론적 2</span>
+                    </div>
+
+                    <div class="guardrail-group">
+                      <div class="guardrail-group-label">
+                        <span class="track-pill is-det">결정론적</span>
+                        <span>엔진 강제 · 실행 여부 확인</span>
+                      </div>
+                      <ul class="guardrail-list" id="inspector-det-list"></ul>
+                    </div>
+
+                    <div class="guardrail-group">
+                      <div class="guardrail-group-label">
+                        <span class="track-pill is-ai">비결정론적</span>
+                        <span>규범 주입 · AI 보고</span>
+                      </div>
+                      <ul class="guardrail-list" id="inspector-ai-list"></ul>
+                    </div>
+                  </div>
+
+                  <!-- Right Column: Handoff Artifact (= Context passed to next agent) -->
+                  <div class="inspector-col inspector-artifact-col">
+                    <div class="inspector-col-head">
+                      <span>전달 Handoff Artifact (= 다음 세션 Context)</span>
+                      <span class="mono text-meta text-muted" id="inspector-artifact-route">PLAN → DEV · task</span>
+                    </div>
+
+                    <div class="artifact-card" id="inspector-artifact-body"></div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- LEVEL 3: Deep Evidence (Collapsed by Default in Single Clean Container) -->
+              <section class="section-block">
+                <div class="section-head">
+                  <span class="section-label is-muted">심층 근거 (기본 접힘 — 필요 시 펼쳐 확인)</span>
+                  <button type="button" class="header-quiet-btn" id="btn-toggle-all-deep">모두 펼치기</button>
+                </div>
+
+                <div class="disclosure-panel">
+                  <!-- Deep 1: Message Timeline -->
+                  <div class="disclosure-item" data-disclosure>
+                    <button type="button" class="disclosure-trigger">
+                      <span><span class="chevron">▸</span> 메시지 타래 원문 (5건)</span>
+                      <span class="text-meta text-muted mono">PLAN → DEV → TEST → REVIEW → HUMAN</span>
+                    </button>
+                    <div class="disclosure-body">
+                      <div class="msg-list">
+                        <div class="msg-row" data-msg-row>
+                          <button type="button" class="msg-row-head">
+                            <span class="msg-row-main">
+                              <span class="tag tag-wait">승인 대기</span>
+                              <strong class="mono">PLAN → HUMAN</strong>
+                              <span>Stage 1 최종 완료 보고 및 종료 승인 요청</span>
+                            </span>
+                            <span class="mono text-meta text-muted">방금 전 ▾</span>
+                          </button>
+                          <div class="msg-row-body">
+                            <p>
+                              <strong>검증 요약:</strong> 백엔드 <code>ThreadPipelineSummary</code> 도출 로직과 Calm Header 개편이
+                              <code>make review-web</code> 및 <code>make contract-check-frontend</code>를 0 오류로 통과했습니다.
+                            </p>
+                            <p>
+                              <strong>참조:</strong> <code>doc/task/28_ag19_hotl_pipeline_ui_plan.md</code>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div class="msg-row" data-msg-row>
+                          <button type="button" class="msg-row-head">
+                            <span class="msg-row-main">
+                              <span class="tag tag-pass">통과</span>
+                              <strong class="mono">REVIEW → PLAN</strong>
+                              <span>APPROVED — P0/P1 결함 0건, 토큰 계약 준수</span>
+                            </span>
+                            <span class="mono text-meta text-muted">4분 전 ▾</span>
+                          </button>
+                          <div class="msg-row-body">
+                            <p><code>web/src/styles/tokens.css</code> 시맨틱 토큰 위반 0건, <code>go test -race</code> 전량 통과.</p>
+                          </div>
+                        </div>
+
+                        <div class="msg-row" data-msg-row>
+                          <button type="button" class="msg-row-head">
+                            <span class="msg-row-main">
+                              <span class="tag tag-pass">통과</span>
+                              <strong class="mono">TEST → REVIEW</strong>
+                              <span>단위·계약 테스트 42/42 통과</span>
+                            </span>
+                            <span class="mono text-meta text-muted">11분 전 ▾</span>
+                          </button>
+                          <div class="msg-row-body">
+                            <p>실행: <code>go test -race ./internal/adapters/web/...</code>, <code>make test-frontend</code></p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Deep 2: Diff Preview -->
+                  <div class="disclosure-item" data-disclosure>
+                    <button type="button" class="disclosure-trigger">
+                      <span><span class="chevron">▸</span> 변경 파일 &amp; Unified Diff (8 files · +412 / -118)</span>
+                      <span class="text-meta text-muted">AG-13 인라인 Diff 슬롯</span>
+                    </button>
+                    <div class="disclosure-body">
+                      <div class="diff-box">
+                        <div class="diff-head">
+                          <span>internal/adapters/web/contract/schema/thread.go</span>
+                          <span class="tag tag-neutral">CONTRACT · +38 / -0</span>
+                        </div>
+                        <pre class="diff-pre"><span class="diff-hunk">@@ -96,6 +96,12 @@ type ThreadSummary struct {</span>
+ 	MessageCount       int                    `json:"message_count"`
+ 	UpdatedAt          time.Time              `json:"updated_at"`
+<span class="diff-add">+	Pipeline           *ThreadPipelineSummary `json:"pipeline,omitempty"`</span>
+ }</pre>
+                      </div>
+                      <div class="diff-box">
+                        <div class="diff-head">
+                          <span>web/src/components/layout/AppShell.vue</span>
+                          <span class="tag tag-neutral">UI · +54 / -71</span>
+                        </div>
+                        <pre class="diff-pre"><span class="diff-hunk">@@ -58,9 +58,6 @@</span>
+<span class="diff-del">-        &lt;StatusBadge :label="connectionState" /&gt;</span>
+<span class="diff-add">+        &lt;!-- Calm UI: 정상 SSE 연결은 Vault 도트로 통합 --&gt;</span></pre>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Deep 3: Shared Board -->
+                  <div class="disclosure-item" data-disclosure>
+                    <button type="button" class="disclosure-trigger">
+                      <span><span class="chevron">▸</span> 공유 보드 원문 (.guard/board/hnd-20261221-ag19.md)</span>
+                      <span class="text-meta text-muted">원시 마크다운</span>
+                    </button>
+                    <div class="disclosure-body">
+                      <pre class="diff-pre"># Thread hnd-20261221-ag19
+- Status: open
+- Workflow Preset: standard-4mode (v2)
+- Gates: test_passed=OK, review_approved=OK
+- Last Handoff: PLAN -> HUMAN (review, pending_approval)</pre>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <!-- ======================================================== -->
+          <!-- LEVEL 3: SESSION LOGS (DENY Expanded, ALLOW Collapsed)   -->
+          <!-- ======================================================== -->
+          <section class="view-panel" id="view-session-detail">
+            <div class="pane-header">
+              <div class="pane-title-group">
+                <button type="button" class="btn btn-ghost" data-jump-view="pipeline-board">← 보드</button>
+                <h1 class="pane-title mono">DEV #1</h1>
+                <span class="tag tag-blocked">DENY 2</span>
+                <span class="pane-subtitle mono">sess-a91f4c · WORKING 18s</span>
+              </div>
+              <div class="decision-cta-col">
+                <button type="button" class="btn btn-ghost" id="btn-pause-session">세션 일시정지</button>
+                <button type="button" class="btn btn-ghost" id="btn-reset-deny">위반 초기화</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <div class="section-block">
+                <div class="section-head">
+                  <span class="section-label">도구 호출 감사 로그</span>
+                  <span class="section-note">정책 위반(DENY)만 펼쳐지고, 연속 정상 호출(ALLOW)은 자동 접힘됩니다</span>
+                </div>
+
+                <div class="log-stack">
+                  <article class="deny-row">
+                    <div class="deny-row-top">
+                      <div class="msg-row-main">
+                        <span class="tag tag-blocked">DENY</span>
+                        <strong class="mono">edit_file</strong>
+                        <code>internal/adapters/web/contract/schema/thread.go</code>
+                      </div>
+                      <span class="mono text-meta text-muted">00:08:41</span>
+                    </div>
+                    <div class="deny-row-desc">
+                      <span>위반 규칙</span>
+                      <button type="button" class="rule-link" data-jump-view="policy-catalog">guard-contract-files-write</button>
+                      <span>— DEV 모드에서는 PLAN 소유 계약 파일을 수정할 수 없습니다.</span>
+                    </div>
+                  </article>
+
+                  <div class="allow-group" data-allow-group>
+                    <button type="button" class="allow-trigger">
+                      <span>
+                        <span class="chevron">▸</span>
+                        정상 도구 호출 <strong>11건</strong> 접힘
+                        <span class="text-muted">(read_file 7 · edit_file 3 · run_command 1)</span>
+                      </span>
+                      <span class="mono text-meta text-muted">00:05:12 ~ 00:08:30</span>
+                    </button>
+                    <div class="allow-rows">
+                      <div>00:08:30 · ALLOW · edit_file · web/src/components/layout/AppShell.vue</div>
+                      <div>00:08:14 · ALLOW · run_command · make lint-frontend</div>
+                      <div>00:07:52 · ALLOW · edit_file · web/src/components/thread/PipelineGraph.vue</div>
+                      <div>00:05:12 · ALLOW · read_file · doc/task/28_ag19_hotl_pipeline_ui_plan.md (+7 more)</div>
+                    </div>
+                  </div>
+
+                  <article class="deny-row">
+                    <div class="deny-row-top">
+                      <div class="msg-row-main">
+                        <span class="tag tag-blocked">DENY</span>
+                        <strong class="mono">run_command</strong>
+                        <code>go test ./internal/adapters/web/...</code>
+                      </div>
+                      <span class="mono text-meta text-muted">00:04:55</span>
+                    </div>
+                    <div class="deny-row-desc">
+                      <span>위반 규칙</span>
+                      <button type="button" class="rule-link" data-jump-view="policy-catalog">dev-block-test-exec</button>
+                      <span>— DEV 모드에서 테스트 실행은 차단됩니다. TEST 모드로 핸드오프하세요.</span>
+                    </div>
+                  </article>
+
+                  <div class="allow-group" data-allow-group>
+                    <button type="button" class="allow-trigger">
+                      <span>
+                        <span class="chevron">▸</span>
+                        정상 도구 호출 <strong>6건</strong> 접힘
+                        <span class="text-muted">(read_file 6)</span>
+                      </span>
+                      <span class="mono text-meta text-muted">00:02:01 ~ 00:04:40</span>
+                    </button>
+                    <div class="allow-rows">
+                      <div>00:04:40 · ALLOW · read_file · internal/adapters/web/internal/service/thread_service.go</div>
+                      <div>00:03:11 · ALLOW · read_file · doc/okf/routing-map.md (+4 more)</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======================================================== -->
+          <!-- LEVEL 3: POLICY CATALOG (4 Clean Sub-tabs)               -->
+          <!-- ======================================================== -->
+          <section class="view-panel" id="view-policy-catalog">
+            <div class="pane-header">
+              <div class="pane-title-group">
+                <h1 class="pane-title">가드레일 정책</h1>
+                <span class="pane-subtitle">워크플로우 · 모드 시맨틱 · 승인 모드 · 접근 규칙을 탭으로 분리</span>
+              </div>
+            </div>
+
+            <nav class="subtab-bar" role="tablist" aria-label="정책 카테고리">
+              <button type="button" class="subtab-btn is-active" data-policy-tab="workflow">
+                <span>워크플로우 가드</span>
+                <span class="mono text-meta text-muted">v2</span>
+              </button>
+              <button type="button" class="subtab-btn" data-policy-tab="semantics">
+                <span>모드 시맨틱</span>
+                <span class="mono text-meta text-muted">4</span>
+              </button>
+              <button type="button" class="subtab-btn" data-policy-tab="trust">
+                <span>승인 모드 (HITL/HOTL)</span>
+                <span class="mono text-meta text-muted">HOTL</span>
+              </button>
+              <button type="button" class="subtab-btn" data-policy-tab="rules">
+                <span>접근 규칙 카탈로그</span>
+                <span class="mono text-meta text-muted">19</span>
+              </button>
+            </nav>
+
+            <div class="policy-panel is-visible" id="policy-tab-workflow">
+              <div class="clean-panel">
+                <h3>Workflow Guard · standard-4mode v2</h3>
+                <p>허용 전이 그래프, 최종 보고 필수 관문, 전이 시뮬레이터 및 리비전 이력을 이 전용 탭에서 관리합니다.</p>
+                <table class="clean-table">
+                  <thead>
+                    <tr>
+                      <th>From</th>
+                      <th>Allowed To</th>
+                      <th>Types</th>
+                      <th>Gate Effect</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="mono">PLAN</td>
+                      <td class="mono">DEV, HUMAN</td>
+                      <td class="mono">task, review</td>
+                      <td>최종 보고 시 필수 관문 검증</td>
+                    </tr>
+                    <tr>
+                      <td class="mono">DEV</td>
+                      <td class="mono">TEST, REVIEW, PLAN</td>
+                      <td class="mono">verify, review, reply</td>
+                      <td>—</td>
+                    </tr>
+                    <tr>
+                      <td class="mono">TEST</td>
+                      <td class="mono">REVIEW, DEV, PLAN</td>
+                      <td class="mono">review, fix</td>
+                      <td><code>test_passed</code> 충족 / fix 시 무효화</td>
+                    </tr>
+                    <tr>
+                      <td class="mono">REVIEW</td>
+                      <td class="mono">PLAN, DEV, TEST</td>
+                      <td class="mono">review, fix</td>
+                      <td><code>review_approved</code> 충족 / fix 시 무효화</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="policy-panel" id="policy-tab-semantics">
+              <div class="clean-panel">
+                <h3>Mode Semantic Layer (AG-16)</h3>
+                <p>각 모드의 역할·책임·종료 기준·라우팅 가이드와 Workflow 충돌 진단을 관리합니다.</p>
+              </div>
+            </div>
+
+            <div class="policy-panel" id="policy-tab-trust">
+              <div class="clean-panel">
+                <h3>동적 HITL / HOTL 승인 제어 (AG-11)</h3>
+                <p><code>Strict HITL</code> 킬스위치, 자동 승인 화이트리스트(4규칙), <code>max_auto_hops=6</code>을 관리합니다.</p>
+              </div>
+            </div>
+
+            <div class="policy-panel" id="policy-tab-rules">
+              <div class="clean-panel">
+                <h3>guard-policy.yaml 접근 차단 규칙 (19 rules)</h3>
+                <p>모드별 파일 읽기·쓰기·명령어 차단 규칙 카탈로그입니다. 세션 <code>DENY</code>의 규칙 링크 클릭 시 바로 이동합니다.</p>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js"></script>
+  </body>
+</html>

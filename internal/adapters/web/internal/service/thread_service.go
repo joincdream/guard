@@ -29,9 +29,11 @@ type threadService struct {
 	workspaceRoot string
 	handoffs      contract.HandoffRepo
 	sessions      contract.SessionRepo
+	policies      contract.PolicyRepo
 	files         contract.FileReader
 	git           contract.GitInspector
 	workflow      contract.WorkflowRepo
+	semantics     contract.SemanticsRepo
 	events        contract.EventBroker
 }
 
@@ -60,13 +62,31 @@ func NewThreadServiceWithWorkflow(
 	workflow contract.WorkflowRepo,
 	events contract.EventBroker,
 ) contract.ThreadService {
+	return NewThreadServiceWithRepos(workspaceRoot, contract.VaultRepos{
+		Handoffs: handoffs,
+		Sessions: sessions,
+		Files:    files,
+		Git:      git,
+		Workflow: workflow,
+	}, events)
+}
+
+// NewThreadServiceWithRepos creates a contract.ThreadService with full VaultRepos
+// for AG-19 pipeline summaries, stage guardrails, and handoff artifacts.
+func NewThreadServiceWithRepos(
+	workspaceRoot string,
+	repos contract.VaultRepos,
+	events contract.EventBroker,
+) contract.ThreadService {
 	return &threadService{
 		workspaceRoot: workspaceRoot,
-		handoffs:      handoffs,
-		sessions:      sessions,
-		files:         files,
-		git:           git,
-		workflow:      workflow,
+		handoffs:      repos.Handoffs,
+		sessions:      repos.Sessions,
+		policies:      repos.Policies,
+		files:         repos.Files,
+		git:           repos.Git,
+		workflow:      repos.Workflow,
+		semantics:     repos.Semantics,
 		events:        events,
 	}
 }
@@ -153,6 +173,19 @@ func (s *threadService) ListThreads(ctx context.Context, filter schema.ThreadFil
 		return schema.ThreadListResponse{}, err
 	}
 
+	var activeSessions []schema.SessionView
+	if s.sessions != nil {
+		list, sessErr := s.sessions.ListActive(ctx)
+		if sessErr != nil {
+			return schema.ThreadListResponse{}, sessErr
+		}
+		activeSessions = list
+	}
+	wfPolicy := s.loadWorkflowPolicy(ctx)
+	semPolicy := s.loadSemanticsPolicy(ctx)
+	msgRootByID := indexMsgRootByID(msgs)
+
+	now := time.Now()
 	groups := groupMessagesByRoot(msgs)
 	threads := make([]schema.ThreadSummary, 0, len(groups))
 	for rootID, group := range groups {
@@ -166,16 +199,22 @@ func (s *threadService) ListThreads(ctx context.Context, filter schema.ThreadFil
 		if !matchesThreadFilter(group, summary, box, filter.Mode, filter.ToMode, filter.SessionID) {
 			continue
 		}
+		summary.Pipeline = buildThreadPipeline(pipelineBuildInput{
+			RootID:         rootID,
+			ThreadStatus:   summary.ThreadStatus,
+			Messages:       group,
+			ActiveSessions: activeSessions,
+			MsgRootByID:    msgRootByID,
+			WorkflowGates:  s.evaluateWorkflowGates(ctx, rootID),
+			WorkflowPolicy: wfPolicy,
+			Semantics:      semPolicy,
+			IncludeDetail:  false,
+			Now:            now,
+		})
 		threads = append(threads, summary)
 	}
 
-	sort.Slice(threads, func(i, j int) bool {
-		if threads[i].UpdatedAt.Equal(threads[j].UpdatedAt) {
-			return threads[i].RootID < threads[j].RootID
-		}
-		return threads[i].UpdatedAt.After(threads[j].UpdatedAt)
-	})
-
+	sortThreadSummaries(threads, box)
 	return schema.ThreadListResponse{Threads: threads}, nil
 }
 
@@ -197,38 +236,23 @@ func (s *threadService) GetThread(ctx context.Context, rootID string) (schema.Th
 	}
 
 	sortMessagesChronologically(msgs)
+	chronologicalMsgs := make([]schema.Message, len(msgs))
+	copy(chronologicalMsgs, msgs)
+
 	rootMsg := findRootMessage(trimmedRoot, msgs)
 	boardPath := normalizeBoardPath(s.workspaceRoot, rootMsg.BoardPath, trimmedRoot)
 
 	// Sort messages latest-first (created_at DESC) for the detail thread pane.
 	sortMessagesLatestFirst(msgs)
 
-	threadStatus := threadStatusOpen
-	var closedBy string
-	var closedAt *time.Time
-	st, stErr := s.handoffs.GetThreadState(ctx, trimmedRoot)
-	if stErr != nil {
-		if !errors.Is(stErr, contract.ErrNotFound) {
-			return schema.ThreadDetailResponse{}, stErr
-		}
-	} else if st != nil {
-		if st.Status != "" {
-			threadStatus = st.Status
-		}
-		closedBy = st.ClosedBy
-		closedAt = st.ClosedAt
+	threadStatus, closedBy, closedAt, err := s.loadThreadState(ctx, trimmedRoot)
+	if err != nil {
+		return schema.ThreadDetailResponse{}, err
 	}
 
-	boardMarkdown := ""
-	if s.files != nil {
-		fc, readErr := s.files.ReadWorkspaceFile(ctx, boardPath)
-		if readErr != nil {
-			if !errors.Is(readErr, contract.ErrNotFound) {
-				return schema.ThreadDetailResponse{}, readErr
-			}
-		} else {
-			boardMarkdown = fc.Content
-		}
+	boardMarkdown, err := s.loadBoardMarkdown(ctx, boardPath)
+	if err != nil {
+		return schema.ThreadDetailResponse{}, err
 	}
 
 	gitDiff := schema.GitDiffStat{Available: false}
@@ -236,24 +260,113 @@ func (s *threadService) GetThread(ctx context.Context, rootID string) (schema.Th
 		gitDiff = s.git.DiffStat(ctx)
 	}
 
-	senderViolations, err := s.collectSenderViolations(ctx, msgs)
+	var activeSessions []schema.SessionView
+	if s.sessions != nil {
+		list, sessErr := s.sessions.ListActive(ctx)
+		if sessErr != nil {
+			return schema.ThreadDetailResponse{}, sessErr
+		}
+		activeSessions = list
+	}
+
+	msgRootByID, err := s.buildSessionMsgRootMap(ctx, chronologicalMsgs, activeSessions)
 	if err != nil {
 		return schema.ThreadDetailResponse{}, err
 	}
 
+	senderViolations := collectSenderViolationsFromSessions(msgs, activeSessions)
+	wfGates := s.evaluateWorkflowGates(ctx, trimmedRoot)
+	pipeline := buildThreadPipeline(pipelineBuildInput{
+		RootID:         trimmedRoot,
+		ThreadStatus:   threadStatus,
+		Messages:       chronologicalMsgs,
+		ActiveSessions: activeSessions,
+		MsgRootByID:    msgRootByID,
+		WorkflowGates:  wfGates,
+		WorkflowPolicy: s.loadWorkflowPolicy(ctx),
+		Semantics:      s.loadSemanticsPolicy(ctx),
+		PolicySnapshot: s.loadPolicySnapshot(),
+		IncludeDetail:  true,
+		Now:            time.Now(),
+	})
+
 	return schema.ThreadDetailResponse{
-		RootID:           trimmedRoot,
-		Subject:          rootMsg.Summary,
-		ThreadStatus:     threadStatus,
-		ClosedBy:         closedBy,
-		ClosedAt:         closedAt,
-		BoardPath:        boardPath,
-		BoardMarkdown:    boardMarkdown,
-		GitDiffStat:      gitDiff,
-		SenderViolations: senderViolations,
-		WorkflowGates:    s.evaluateWorkflowGates(ctx, trimmedRoot),
-		Messages:         msgs,
+		RootID:            trimmedRoot,
+		Subject:           rootMsg.Summary,
+		ThreadStatus:      threadStatus,
+		ClosedBy:          closedBy,
+		ClosedAt:          closedAt,
+		BoardPath:         boardPath,
+		BoardMarkdown:     boardMarkdown,
+		GitDiffStat:       gitDiff,
+		SenderViolations:  senderViolations,
+		WorkflowGates:     wfGates,
+		Pipeline:          pipeline,
+		SensitiveBoundary: buildSensitiveBoundary(gitDiff, chronologicalMsgs),
+		Messages:          msgs,
 	}, nil
+}
+
+func (s *threadService) loadThreadState(ctx context.Context, rootID string) (string, string, *time.Time, error) {
+	st, err := s.handoffs.GetThreadState(ctx, rootID)
+	if err != nil {
+		if errors.Is(err, contract.ErrNotFound) {
+			return threadStatusOpen, "", nil, nil
+		}
+		return "", "", nil, err
+	}
+	if st == nil {
+		return threadStatusOpen, "", nil, nil
+	}
+	status := st.Status
+	if status == "" {
+		status = threadStatusOpen
+	}
+	return status, st.ClosedBy, st.ClosedAt, nil
+}
+
+func (s *threadService) loadBoardMarkdown(ctx context.Context, boardPath string) (string, error) {
+	if s.files == nil {
+		return "", nil
+	}
+	fc, err := s.files.ReadWorkspaceFile(ctx, boardPath)
+	if err != nil {
+		if errors.Is(err, contract.ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return fc.Content, nil
+}
+
+func indexMsgRootByID(msgs []schema.Message) map[string]string {
+	m := make(map[string]string, len(msgs))
+	for _, msg := range msgs {
+		m[msg.ID] = effectiveRootID(msg)
+	}
+	return m
+}
+
+func sortThreadSummaries(threads []schema.ThreadSummary, box string) {
+	sort.Slice(threads, func(i, j int) bool {
+		if box == threadStatusOpen {
+			ri := schema.AttentionNone
+			if threads[i].Pipeline != nil {
+				ri = threads[i].Pipeline.AttentionLevel
+			}
+			rj := schema.AttentionNone
+			if threads[j].Pipeline != nil {
+				rj = threads[j].Pipeline.AttentionLevel
+			}
+			if rankI, rankJ := attentionSortRank(ri), attentionSortRank(rj); rankI != rankJ {
+				return rankI < rankJ
+			}
+		}
+		if threads[i].UpdatedAt.Equal(threads[j].UpdatedAt) {
+			return threads[i].RootID < threads[j].RootID
+		}
+		return threads[i].UpdatedAt.After(threads[j].UpdatedAt)
+	})
 }
 
 func (s *threadService) evaluateWorkflowGates(ctx context.Context, rootID string) *schema.ThreadGateStatusResponse {
@@ -265,6 +378,92 @@ func (s *threadService) evaluateWorkflowGates(ctx context.Context, rootID string
 		return nil
 	}
 	return gates
+}
+
+func (s *threadService) loadWorkflowPolicy(ctx context.Context) *schema.WorkflowPolicyResponse {
+	if s.workflow == nil {
+		return nil
+	}
+	wf, err := s.workflow.Get(ctx)
+	if err != nil {
+		return nil
+	}
+	return &wf
+}
+
+func (s *threadService) loadSemanticsPolicy(ctx context.Context) *schema.ModeSemanticsResponse {
+	if s.semantics == nil {
+		return nil
+	}
+	sem, err := s.semantics.Get(ctx)
+	if err != nil {
+		return nil
+	}
+	return &sem
+}
+
+func (s *threadService) loadPolicySnapshot() *contract.PolicySnapshot {
+	if s.policies == nil {
+		return nil
+	}
+	snap := s.policies.LoadForWorkspace(strings.TrimSpace(s.workspaceRoot))
+	return &snap
+}
+
+func (s *threadService) buildSessionMsgRootMap(
+	ctx context.Context,
+	threadMsgs []schema.Message,
+	activeSessions []schema.SessionView,
+) (map[string]string, error) {
+	m := make(map[string]string, len(threadMsgs)+len(activeSessions))
+	for _, msg := range threadMsgs {
+		m[msg.ID] = effectiveRootID(msg)
+	}
+	if s.handoffs == nil {
+		return m, nil
+	}
+	for _, sess := range activeSessions {
+		hid := strings.TrimSpace(sess.ActiveHandoffID)
+		if hid == "" || strings.TrimSpace(sess.ActiveRootID) != "" {
+			continue
+		}
+		if _, exists := m[hid]; exists {
+			continue
+		}
+		fetched, err := s.handoffs.Get(ctx, hid)
+		if err != nil {
+			if errors.Is(err, contract.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if fetched != nil {
+			m[hid] = effectiveRootID(*fetched)
+		}
+	}
+	return m, nil
+}
+
+func collectSenderViolationsFromSessions(msgs []schema.Message, activeSessions []schema.SessionView) map[string]int {
+	violations := make(map[string]int)
+	if len(activeSessions) == 0 {
+		return violations
+	}
+	senderIDs := make(map[string]struct{})
+	for _, msg := range msgs {
+		if sid := strings.TrimSpace(msg.From.SessionID); sid != "" {
+			senderIDs[sid] = struct{}{}
+		}
+	}
+	if len(senderIDs) == 0 {
+		return violations
+	}
+	for _, sess := range activeSessions {
+		if _, ok := senderIDs[sess.ID]; ok {
+			violations[sess.ID] = sess.ViolationCount
+		}
+	}
+	return violations
 }
 
 func (s *threadService) SendMessage(ctx context.Context, req schema.SendMessageRequest) (schema.Message, error) {
@@ -429,32 +628,6 @@ func (s *threadService) notify() {
 	if s.events != nil {
 		s.events.Notify()
 	}
-}
-
-func (s *threadService) collectSenderViolations(ctx context.Context, msgs []schema.Message) (map[string]int, error) {
-	violations := make(map[string]int)
-	if s.sessions == nil {
-		return violations, nil
-	}
-	senderIDs := make(map[string]struct{})
-	for _, msg := range msgs {
-		if sid := strings.TrimSpace(msg.From.SessionID); sid != "" {
-			senderIDs[sid] = struct{}{}
-		}
-	}
-	if len(senderIDs) == 0 {
-		return violations, nil
-	}
-	active, err := s.sessions.ListActive(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, sess := range active {
-		if _, ok := senderIDs[sess.ID]; ok {
-			violations[sess.ID] = sess.ViolationCount
-		}
-	}
-	return violations, nil
 }
 
 func newEmptyStatusCounts() map[string]int {

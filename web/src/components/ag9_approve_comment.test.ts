@@ -388,16 +388,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     await threadRow!.trigger('click');
     await flushPromises();
 
-    // Open inline directive editor in MessageCard
-    const addDirectiveBtn = wrapper
-      .find('main')
-      .findAll('button')
-      .find((b) => b.text().includes('운영자 지시어 추가'));
-    expect(addDirectiveBtn).toBeDefined();
-    await addDirectiveBtn!.trigger('click');
-    await flushPromises();
-
-    // Enter comment & check save as default preset
+    // Stage 2: inline directive textarea is directly visible inside DecisionSummaryCard
     const textarea = wrapper.find('main textarea').element as HTMLTextAreaElement;
     expect(textarea).not.toBeNull();
     textarea.value = '통합 테스트 통과 후 머지';
@@ -410,7 +401,7 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     const approveBtn = wrapper
       .find('main')
       .findAll('button')
-      .find((b) => /승인 \(지시어 포함\)/.test(b.text()));
+      .find((b) => /승인 및 DEV로 전달|승인 \(지시어 포함\)/.test(b.text()));
     expect(approveBtn).toBeDefined();
     await approveBtn!.trigger('click');
     await flushPromises();
@@ -424,6 +415,10 @@ describe('AG-9 Approve Comment & Route Presets (MessageCard, ApproveModal, App/u
     expect(api.approveMessage).toHaveBeenCalledWith(pendingMsg.id, {
       comment: '통합 테스트 통과 후 머지',
     });
+    // Expand Level 3 메시지 타래 원문 to inspect rendered approve_comment banner
+    const msgAccordion = wrapper.find('main').findAll('button').find((b) => b.text().includes('메시지 타래 원문'));
+    await msgAccordion?.trigger('click');
+    await flushPromises();
     expect(wrapper.find('main').text()).toContain('승인 코멘트');
     expect(wrapper.find('main').text()).toContain('통합 테스트 통과 후 머지');
 

@@ -344,16 +344,12 @@ describe('AG-14 Inline Directive Prefill & 1-Click Approve UX', () => {
     await threadRow!.trigger('click');
     await flushPromises();
 
-    // Open inline editor, enter comment, check saveAsDefault, click approve
-    const addBtn = wrapper.find('main').findAll('button').find((b) => b.text().includes('운영자 지시어 추가'));
-    await addBtn!.trigger('click');
-    await flushPromises();
-
+    // Stage 2: inline directive textarea is directly visible inside DecisionSummaryCard
     await wrapper.find('main textarea').setValue('저장 실패해도 승인 진행');
     await wrapper.find('main input[type="checkbox"]').setValue(true);
     await flushPromises();
 
-    const approveBtn = wrapper.find('main').findAll('button').find((b) => /승인 \(지시어 포함\)/.test(b.text()));
+    const approveBtn = wrapper.find('main').findAll('button').find((b) => /승인 및 DEV로 전달|승인 \(지시어 포함\)/.test(b.text()));
     await approveBtn!.trigger('click');
     await flushPromises();
 
@@ -1181,11 +1177,10 @@ describe('AG-14 Inline Directive Prefill & 1-Click Approve UX', () => {
     await wrapper.find('main').findAll('button').find((b) => b.text().includes(pendingMsg.summary))!.trigger('click');
     await flushPromises();
 
-    // Non-dirty card initially shows '기존 기본 1'
-    expect(wrapper.find('main').text()).toContain('기존 기본 1');
+    // Non-dirty DecisionSummaryCard initially prefills '기존 기본 1' in textarea
+    expect((wrapper.find('main textarea').element as HTMLTextAreaElement).value).toBe('기존 기본 1');
 
     // Open modal, promote '새 기본 2', close modal -> non-dirty card MUST update to '새 기본 2'
-    await wrapper.find('main').findAll('button').find((b) => b.text().includes('변경'))!.trigger('click');
     await wrapper.find('main').findAll('button').find((b) => b.text().includes('프리셋 관리'))!.trigger('click');
     await flushPromises();
 
@@ -1201,15 +1196,13 @@ describe('AG-14 Inline Directive Prefill & 1-Click Approve UX', () => {
     closeBtn!.click();
     await flushPromises();
 
-    expect(wrapper.find('main').text()).toContain('새 기본 2');
+    expect((wrapper.find('main textarea').element as HTMLTextAreaElement).value).toBe('새 기본 2');
 
-    // Now make card dirty by editing -> open modal & unset default -> dirty card MUST keep user's text!
-    await wrapper.find('main').findAll('button').find((b) => b.text().trim() === '편집')!.trigger('click');
+    // Now make card dirty by editing textarea -> open modal & unset default -> dirty card MUST keep user's text!
     await wrapper.find('main textarea').setValue('사용자 직접 수정본');
-    await wrapper.find('main').findAll('button').find((b) => b.text().trim() === '적용')!.trigger('click');
+    await wrapper.find('main textarea').trigger('input');
     await flushPromises();
 
-    await wrapper.find('main').findAll('button').find((b) => b.text().includes('변경'))!.trigger('click');
     await wrapper.find('main').findAll('button').find((b) => b.text().includes('프리셋 관리'))!.trigger('click');
     await flushPromises();
 
@@ -1225,7 +1218,7 @@ describe('AG-14 Inline Directive Prefill & 1-Click Approve UX', () => {
     closeBtn2!.click();
     await flushPromises();
 
-    expect(wrapper.find('main').text()).toContain('사용자 직접 수정본');
+    expect((wrapper.find('main textarea').element as HTMLTextAreaElement).value).toBe('사용자 직접 수정본');
 
     wrapper.unmount();
   });
@@ -1582,9 +1575,8 @@ describe('AG-14 Inline Directive Prefill & 1-Click Approve UX', () => {
 
     await wrapper.find('main').findAll('button').find((b) => b.text().includes(pendingMsg.summary))!.trigger('click');
     await flushPromises();
-    expect(wrapper.find('main').text()).toContain('삭제될 기본 지시어');
+    expect((wrapper.find('main textarea').element as HTMLTextAreaElement).value).toBe('삭제될 기본 지시어');
 
-    await wrapper.find('main').findAll('button').find((b) => b.text().includes('변경'))!.trigger('click');
     await wrapper.find('main').findAll('button').find((b) => b.text().includes('프리셋 관리'))!.trigger('click');
     await flushPromises();
 
@@ -1600,15 +1592,14 @@ describe('AG-14 Inline Directive Prefill & 1-Click Approve UX', () => {
     expect(api.approveMessage).not.toHaveBeenCalled();
     expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
 
-    // Close modal -> MessageCard must fall back to empty state (no stale deleted directive!)
+    // Close modal -> non-dirty DecisionSummaryCard must clear stale deleted preset!
     const closeBtn = Array.from(document.body.querySelector('[role="dialog"]')!.querySelectorAll('button')).find((b) =>
       /^\s*닫기\s*$/.test(b.textContent ?? ''),
     );
     closeBtn!.click();
     await flushPromises();
 
-    expect(wrapper.find('main').text()).not.toContain('삭제될 기본 지시어');
-    expect(wrapper.find('main').text()).toContain('운영자 지시어 추가');
+    expect((wrapper.find('main textarea').element as HTMLTextAreaElement).value).toBe('');
     wrapper.unmount();
   });
 

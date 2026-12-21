@@ -118,6 +118,74 @@ export interface ThreadFilter {
   session_id?: string;
 }
 
+export type PipelineStageState =
+  | 'passed'
+  | 'running'
+  | 'paused'
+  | 'invalidated'
+  | 'blocked'
+  | 'idle';
+
+export type AttentionLevel = 'none' | 'wait' | 'blocked';
+
+export type GuardrailKind = 'deterministic' | 'semantic';
+
+export type GuardrailCheckStatus = 'applied' | 'violated' | 'pending' | 'unobserved';
+
+export interface StageGuardrailCheck {
+  kind: GuardrailKind;
+  category: string;
+  label: string;
+  status: GuardrailCheckStatus;
+  detail?: string;
+  rule_name?: string;
+}
+
+export interface StageArtifact {
+  message_id: string;
+  from_mode: string;
+  to_mode: string;
+  handoff_type: string;
+  status: string;
+  attempt_count?: number;
+  description: string;
+  details_summary?: string;
+  references?: string[];
+  targets?: string[];
+  approve_comment?: string;
+  approval_mode?: string;
+  board_path?: string;
+}
+
+export interface PipelineStageNode {
+  mode: string;
+  state: PipelineStageState;
+  session_id?: string;
+  active_tool?: string;
+  gate_name?: string;
+  gate_invalidated?: boolean;
+  deny_count?: number;
+  latest_message_id?: string;
+  reason?: string;
+  guardrails?: StageGuardrailCheck[];
+  artifact?: StageArtifact;
+}
+
+export interface ThreadPipelineSummary {
+  attention_level: AttentionLevel;
+  attention_reason?: string;
+  has_escalation?: boolean;
+  total_deny_count?: number;
+  focus_stage?: string;
+  stages: PipelineStageNode[];
+}
+
+export interface SensitiveBoundarySummary {
+  touched_files_count: number;
+  boundary_tags?: string[];
+  sensitive_paths?: string[];
+}
+
 export interface ThreadSummary {
   root_id: string;
   subject: string;
@@ -134,6 +202,7 @@ export interface ThreadSummary {
   has_waiting_response: boolean;
   message_count: number;
   updated_at: string;
+  pipeline?: ThreadPipelineSummary;
 }
 
 export interface ThreadListResponse {
@@ -157,6 +226,8 @@ export interface ThreadDetailResponse {
   git_diff_stat: GitDiffStat;
   sender_violations: Record<string, number>;
   workflow_gates?: ThreadGateStatusResponse;
+  pipeline?: ThreadPipelineSummary;
+  sensitive_boundary?: SensitiveBoundarySummary;
   messages: Message[];
 }
 

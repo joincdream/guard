@@ -98,22 +98,125 @@ type ThreadFilter struct {
 	SessionID string
 }
 
+// PipelineStageState represents the visual execution state of one stage in a thread pipeline.
+type PipelineStageState string
+
+// Canonical pipeline stage visual states ordered by visual priority in the board.
+const (
+	PipelineStagePassed      PipelineStageState = "passed"
+	PipelineStageRunning     PipelineStageState = "running"
+	PipelineStagePaused      PipelineStageState = "paused"
+	PipelineStageInvalidated PipelineStageState = "invalidated"
+	PipelineStageBlocked     PipelineStageState = "blocked"
+	PipelineStageIdle        PipelineStageState = "idle"
+)
+
+// AttentionLevel classifies whether a thread requires operator intervention.
+type AttentionLevel string
+
+// Canonical operator attention levels for grouping threads on the Level 1 board.
+const (
+	AttentionNone    AttentionLevel = "none"
+	AttentionWait    AttentionLevel = "wait"
+	AttentionBlocked AttentionLevel = "blocked"
+)
+
+// GuardrailKind distinguishes deterministic engine-enforced guardrails from semantic/AI signals.
+type GuardrailKind string
+
+// Canonical guardrail track kinds shown in the Stage Inspector.
+const (
+	GuardrailDeterministic GuardrailKind = "deterministic"
+	GuardrailSemantic      GuardrailKind = "semantic"
+)
+
+// GuardrailCheckStatus indicates whether a stage guardrail was applied, violated, pending, or unobserved.
+type GuardrailCheckStatus string
+
+// Canonical stage guardrail check evaluation statuses.
+const (
+	GuardrailCheckApplied    GuardrailCheckStatus = "applied"
+	GuardrailCheckViolated   GuardrailCheckStatus = "violated"
+	GuardrailCheckPending    GuardrailCheckStatus = "pending"
+	GuardrailCheckUnobserved GuardrailCheckStatus = "unobserved"
+)
+
+// StageGuardrailCheck represents one deterministic or semantic guardrail applied in a pipeline stage.
+type StageGuardrailCheck struct {
+	Kind     GuardrailKind        `json:"kind"`
+	Category string               `json:"category"`
+	Label    string               `json:"label"`
+	Status   GuardrailCheckStatus `json:"status"`
+	Detail   string               `json:"detail,omitempty"`
+	RuleName string               `json:"rule_name,omitempty"`
+}
+
+// StageArtifact represents the handoff context produced by a stage and passed to the next stage/agent.
+type StageArtifact struct {
+	MessageID      string   `json:"message_id"`
+	FromMode       string   `json:"from_mode"`
+	ToMode         string   `json:"to_mode"`
+	HandoffType    string   `json:"handoff_type"`
+	Status         string   `json:"status"`
+	AttemptCount   int      `json:"attempt_count,omitempty"`
+	Description    string   `json:"description"`
+	DetailsSummary string   `json:"details_summary,omitempty"`
+	References     []string `json:"references,omitempty"`
+	Targets        []string `json:"targets,omitempty"`
+	ApproveComment string   `json:"approve_comment,omitempty"`
+	ApprovalMode   string   `json:"approval_mode,omitempty"`
+	BoardPath      string   `json:"board_path,omitempty"`
+}
+
+// PipelineStageNode describes a single stage node along a thread's execution pipeline.
+type PipelineStageNode struct {
+	Mode            string                `json:"mode"`
+	State           PipelineStageState    `json:"state"`
+	SessionID       string                `json:"session_id,omitempty"`
+	ActiveTool      string                `json:"active_tool,omitempty"`
+	GateName        string                `json:"gate_name,omitempty"`
+	GateInvalidated bool                  `json:"gate_invalidated,omitempty"`
+	DenyCount       int                   `json:"deny_count,omitempty"`
+	LatestMessageID string                `json:"latest_message_id,omitempty"`
+	Reason          string                `json:"reason,omitempty"`
+	Guardrails      []StageGuardrailCheck `json:"guardrails,omitempty"`
+	Artifact        *StageArtifact        `json:"artifact,omitempty"`
+}
+
+// ThreadPipelineSummary aggregates pipeline stage states and operator attention signals for a thread.
+type ThreadPipelineSummary struct {
+	AttentionLevel  AttentionLevel      `json:"attention_level"`
+	AttentionReason string              `json:"attention_reason,omitempty"`
+	HasEscalation   bool                `json:"has_escalation,omitempty"`
+	TotalDenyCount  int                 `json:"total_deny_count,omitempty"`
+	FocusStage      string              `json:"focus_stage,omitempty"`
+	Stages          []PipelineStageNode `json:"stages"`
+}
+
+// SensitiveBoundarySummary reports whether workspace uncommitted changes or targets touch sensitive contract/policy paths.
+type SensitiveBoundarySummary struct {
+	TouchedFilesCount int      `json:"touched_files_count"`
+	BoundaryTags      []string `json:"boundary_tags,omitempty"`
+	SensitivePaths    []string `json:"sensitive_paths,omitempty"`
+}
+
 // ThreadSummary represents one email thread grouped by RootID in the thread list.
 type ThreadSummary struct {
-	RootID             string     `json:"root_id"`
-	Subject            string     `json:"subject"`
-	ThreadStatus       string     `json:"thread_status"` // "open" | "closed"
-	ClosedBy           string     `json:"closed_by,omitempty"`
-	ClosedAt           *time.Time `json:"closed_at,omitempty"`
-	LatestMessageID    string     `json:"latest_message_id"`
-	LatestType         string     `json:"latest_type"`
-	LatestStatus       string     `json:"latest_status"`
-	LatestFrom         NodeRef    `json:"latest_from"`
-	LatestTo           NodeRef    `json:"latest_to"`
-	HasPendingApproval bool       `json:"has_pending_approval"`
-	HasWaitingResponse bool       `json:"has_waiting_response"` // Deprecated: always false in v3 Fire-and-Forget model
-	MessageCount       int        `json:"message_count"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	RootID             string                 `json:"root_id"`
+	Subject            string                 `json:"subject"`
+	ThreadStatus       string                 `json:"thread_status"` // "open" | "closed"
+	ClosedBy           string                 `json:"closed_by,omitempty"`
+	ClosedAt           *time.Time             `json:"closed_at,omitempty"`
+	LatestMessageID    string                 `json:"latest_message_id"`
+	LatestType         string                 `json:"latest_type"`
+	LatestStatus       string                 `json:"latest_status"`
+	LatestFrom         NodeRef                `json:"latest_from"`
+	LatestTo           NodeRef                `json:"latest_to"`
+	HasPendingApproval bool                   `json:"has_pending_approval"`
+	HasWaitingResponse bool                   `json:"has_waiting_response"` // Deprecated: always false in v3 Fire-and-Forget model
+	MessageCount       int                    `json:"message_count"`
+	UpdatedAt          time.Time              `json:"updated_at"`
+	Pipeline           *ThreadPipelineSummary `json:"pipeline,omitempty"`
 }
 
 // ThreadListResponse wraps a list of thread summaries.
@@ -130,17 +233,19 @@ type GitDiffStat struct {
 
 // ThreadDetailResponse returns all messages in a thread together with review context.
 type ThreadDetailResponse struct {
-	RootID           string                    `json:"root_id"`
-	Subject          string                    `json:"subject"`
-	ThreadStatus     string                    `json:"thread_status"` // "open" | "closed"
-	ClosedBy         string                    `json:"closed_by,omitempty"`
-	ClosedAt         *time.Time                `json:"closed_at,omitempty"`
-	BoardPath        string                    `json:"board_path"`
-	BoardMarkdown    string                    `json:"board_markdown"`
-	GitDiffStat      GitDiffStat               `json:"git_diff_stat"`
-	SenderViolations map[string]int            `json:"sender_violations"`
-	WorkflowGates    *ThreadGateStatusResponse `json:"workflow_gates,omitempty"`
-	Messages         []Message                 `json:"messages"`
+	RootID            string                    `json:"root_id"`
+	Subject           string                    `json:"subject"`
+	ThreadStatus      string                    `json:"thread_status"` // "open" | "closed"
+	ClosedBy          string                    `json:"closed_by,omitempty"`
+	ClosedAt          *time.Time                `json:"closed_at,omitempty"`
+	BoardPath         string                    `json:"board_path"`
+	BoardMarkdown     string                    `json:"board_markdown"`
+	GitDiffStat       GitDiffStat               `json:"git_diff_stat"`
+	SenderViolations  map[string]int            `json:"sender_violations"`
+	WorkflowGates     *ThreadGateStatusResponse `json:"workflow_gates,omitempty"`
+	Pipeline          *ThreadPipelineSummary    `json:"pipeline,omitempty"`
+	SensitiveBoundary *SensitiveBoundarySummary `json:"sensitive_boundary,omitempty"`
+	Messages          []Message                 `json:"messages"`
 }
 
 // ThreadStateResponse is returned when toggling a thread's open/closed state.

@@ -390,7 +390,7 @@ func (m *vaultManager) Resolve(ctx context.Context, vaultID string) (contract.Va
 	}
 
 	broker := NewEventBrokerWithWorkflow(repos.Handoffs, repos.Sessions, repos.Workflow, m.pollInterval, m.logger)
-	threads := NewThreadServiceWithWorkflow(wsPath, repos.Handoffs, repos.Sessions, repos.Files, repos.Git, repos.Workflow, broker)
+	threads := NewThreadServiceWithRepos(wsPath, repos, broker)
 	sessions := NewSessionService(wsPath, repos.Sessions, repos.Handoffs, repos.Policies, broker)
 	trustPolicy := NewTrustPolicyService(repos.TrustPolicy, broker)
 	workflow := NewWorkflowService(repos.Workflow, broker)

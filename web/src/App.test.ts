@@ -284,17 +284,21 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await flushPromises();
 
     expect(api.getThread).toHaveBeenCalledWith('hnd-root-1');
+    // Expand Level 3 message thread accordion to inspect Scope Lock targets
+    const msgAccordionBtn = findMainButton(wrapper, /메시지 타래 원문/);
+    await msgAccordionBtn?.trigger('click');
+    await flushPromises();
     expect(wrapper.text()).toContain('web/src/components/**');
 
-    // Approve message (exact match to avoid sidebar "승인 대기" filter button)
-    const approveBtn = findButtonByText(wrapper, /^\s*(승인|Approve)\s*$/i);
+    // Approve message via DecisionSummaryCard CTA or MessageCard
+    const approveBtn = findMainButton(wrapper, /승인 및 DEV로 전달|^\s*(승인|Approve)\s*$/i);
     expect(approveBtn).toBeDefined();
     await approveBtn?.trigger('click');
     await flushPromises();
     expect(api.approveMessage).toHaveBeenCalledWith('hnd-msg-1', undefined);
 
     // Open Reject modal & submit reason (modal may teleport to document.body)
-    const rejectBtn = findButtonByText(wrapper, /^\s*(반려|Reject)\s*$/i);
+    const rejectBtn = findMainButton(wrapper, /^\s*(반려|Reject)\s*$/i);
     expect(rejectBtn).toBeDefined();
     await rejectBtn?.trigger('click');
     await flushPromises();
@@ -347,7 +351,10 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await threadBtn?.trigger('click');
     await flushPromises();
 
-    const refBtn = findButtonByText(wrapper, /doc\/spec\.md/);
+    const refBtn = wrapper
+      .find('main')
+      .findAll('button')
+      .find((b) => b.text().includes('doc/spec.md') || b.text().includes('spec.md') || (b.attributes('title') ?? '').includes('doc/spec.md'));
     expect(refBtn).toBeDefined();
     await refBtn?.trigger('click');
     await flushPromises();
@@ -454,6 +461,11 @@ describe('App.vue (UI Integration Blackbox)', () => {
       await threadBtn?.trigger('click');
       await flushPromises();
 
+      // Stage 2: Level 3 메시지 타래 원문 is collapsed by default; expand to inspect MessageCard actions & badges
+      const msgAccordion = findMainButton(wrapper, /메시지 타래 원문/);
+      await msgAccordion?.trigger('click');
+      await flushPromises();
+
       const btnTexts = wrapper.findAll('button').map((b) => b.text().trim());
       for (const want of tc.wantButtons) {
         expect(btnTexts, `${tc.name}: expected button "${want}"`).toContain(want);
@@ -512,6 +524,10 @@ describe('App.vue (UI Integration Blackbox)', () => {
     await findButtonByText(wrapper, /Frontend Stage 4 Review/)?.trigger('click');
     await flushPromises();
 
+    // Stage 2: expand Level 3 메시지 타래 원문 accordion
+    await findMainButton(wrapper, /메시지 타래 원문/)?.trigger('click');
+    await flushPromises();
+
     const mainText = wrapper.find('main').text();
     // FE-UI-07: 최신 메시지 상단 렌더링
     expect(mainText.indexOf('Latest Pending Message')).toBeGreaterThanOrEqual(0);
@@ -553,6 +569,12 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(api.reopenThread).toHaveBeenCalledWith('hnd-root-1');
 
     // FE-UI-06: 개별 메시지 삭제 모달 취소 -> deleteMessage 미호출 / 확인 -> deleteMessage 호출
+    // Ensure Level 3 메시지 타래 원문 is expanded after reopen
+    const expandAfterReopen = findMainButton(wrapper, /메시지 타래 원문.*펼치기/);
+    if (expandAfterReopen) {
+      await expandAfterReopen.trigger('click');
+      await flushPromises();
+    }
     const deleteBtns = wrapper.find('main').findAll('button').filter((b) => /^\s*삭제\s*$/.test(b.text()));
     // deleteBtns[0]은 상단 툴바 스레드 삭제, deleteBtns[1]은 첫 번째 메시지 카드 삭제
     expect(deleteBtns.length).toBeGreaterThanOrEqual(2);
@@ -659,10 +681,10 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(devSess?.text()).toContain('DENY 3');
     expect(testSess?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
 
-    // Thread list header shows unified title "진행 중" and thread count
+    // Thread list header shows unified title "진행 중" and AG-19 2-group board summary counts
     const { heading, containerText } = findListViewHeader(wrapper, '진행 중');
     expect(heading).toBeDefined();
-    expect(containerText).toMatch(/진행 중\s*1\b/);
+    expect(containerText).toMatch(/진행 중.*개입 필요 1건 · 자율 진행 0건/);
 
     wrapper.unmount();
   });
@@ -887,7 +909,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
 
     const { heading, containerText } = findListViewHeader(wrapper, '진행 중');
     expect(heading).toBeDefined();
-    expect(containerText).toMatch(/진행 중\s*3\b/);
+    expect(containerText).toMatch(/진행 중.*개입 필요 1건 · 자율 진행 2건/);
 
     wrapper.unmount();
   });
@@ -923,7 +945,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
 
     const { heading, containerText } = findListViewHeader(wrapper, '진행 중');
     expect(heading).toBeDefined();
-    expect(containerText).toMatch(/진행 중\s*0\b/);
+    expect(containerText).toMatch(/진행 중.*개입 필요 0건 · 자율 진행 0건/);
     expect(wrapper.text()).not.toContain('Initial Thread');
 
     wrapper.unmount();
@@ -1033,7 +1055,7 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(api.listThreads).toHaveBeenCalledTimes(1);
     const { heading, containerText } = findListViewHeader(wrapper, '진행 중');
     expect(heading).toBeDefined();
-    expect(containerText).toMatch(/진행 중\s*1\b/);
+    expect(containerText).toMatch(/진행 중.*개입 필요 0건 · 자율 진행 1건/);
     expect(wrapper.text()).toContain('Recovered Thread');
     expect(wrapper.text()).not.toContain('Frontend Stage 4 Review');
 

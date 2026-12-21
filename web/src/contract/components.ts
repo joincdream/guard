@@ -19,14 +19,17 @@ import type {
   ModeSemanticsResponse,
   ModeSemanticsRevisionView,
   OverviewResponse,
+  PipelineStageNode,
   RegisterVaultRequest,
   RollbackModeSemanticsRequest,
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
+  SessionEvent,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
   ThreadGateStatusResponse,
+  ThreadStatus,
   ThreadSummary,
   TrustPolicyResponse,
   UpdateModeSemanticsRequest,
@@ -45,6 +48,10 @@ import type {
 import type { ToastItem } from './store';
 
 export type LabelMode = 'plan' | 'dev' | 'test' | 'review';
+
+export type ThemeMode = 'light' | 'dark';
+
+export type PolicyCatalogTab = 'workflow' | 'semantics' | 'trust' | 'rules';
 
 export type MainViewMode =
   | 'thread_list'
@@ -91,8 +98,57 @@ export interface ThreadListPaneProps {
 }
 
 export interface ThreadListPaneEmits {
-  selectThread: [rootId: string];
+  selectThread: [rootId: string, focusStage?: string];
   selectModeFilter: [mode: string];
+}
+
+export interface PipelineGraphProps {
+  stages: PipelineStageNode[];
+  focusedStage?: string | null;
+  compact?: boolean;
+  interactive?: boolean;
+}
+
+export interface PipelineGraphEmits {
+  selectStage: [stageMode: string];
+}
+
+export interface DecisionSummaryCardProps {
+  thread: ThreadDetailResponse;
+  targetMessage: Message;
+  extraPendingCount?: number;
+  sessions: SessionView[];
+  presets: ApprovePreset[];
+  actionPendingId: string | null;
+}
+
+export interface DecisionSummaryCardEmits {
+  approve: [id: string, comment?: string, savePreset?: SaveApprovePresetRequest];
+  approveAndClose: [id: string, rootId: string];
+  reject: [message: Message];
+  managePresets: [message: Message];
+  openFile: [path: string];
+  openSession: [sessionId: string];
+}
+
+export interface StageInspectorProps {
+  stage: PipelineStageNode;
+  threadStatus: ThreadStatus;
+}
+
+export interface StageInspectorEmits {
+  openFile: [path: string];
+  openPolicyRule: [mode: string, ruleName: string];
+  openSession: [sessionId: string];
+}
+
+export interface SessionEventAccordionProps {
+  events: SessionEvent[];
+  sessionMode: string;
+}
+
+export interface SessionEventAccordionEmits {
+  openPolicyRule: [mode: string, ruleName: string];
 }
 
 export interface ThreadDetailPaneProps {
@@ -105,12 +161,14 @@ export interface ThreadDetailPaneProps {
   backLabel?: string;
   prevRootId?: string | null;
   nextRootId?: string | null;
+  initialFocusStage?: string | null;
 }
 
 export interface ThreadDetailPaneEmits {
   back: [];
   navigate: [rootId: string];
   approve: [id: string, comment?: string, savePreset?: SaveApprovePresetRequest];
+  approveAndClose: [id: string, rootId: string];
   managePresets: [message: Message];
   reject: [message: Message];
   closeThread: [rootId: string];
@@ -119,6 +177,7 @@ export interface ThreadDetailPaneEmits {
   deleteMessage: [message: Message];
   openFile: [path: string];
   openSession: [sessionId: string];
+  openPolicyRule: [mode: string, ruleName: string];
 }
 
 export interface ApproveModalProps {
@@ -241,7 +300,7 @@ export interface PolicyCatalogPaneProps {
   semanticsPreviewing?: boolean;
   semanticsError?: string | null;
   threads?: ThreadSummary[];
-  initialFocusSection?: 'workflow' | 'semantics' | 'trust' | 'rules' | null;
+  initialFocusSection?: PolicyCatalogTab | null;
   activeMode: string;
   highlightRuleName?: string | null;
   loading: boolean;
@@ -283,6 +342,7 @@ export interface AppShellProps {
   otherVaultsPendingCount?: number;
   trustPolicy?: TrustPolicyResponse | null;
   togglingStrictHitl?: boolean;
+  theme?: ThemeMode;
 }
 
 export interface AppShellEmits {
@@ -291,6 +351,7 @@ export interface AppShellEmits {
   jumpPending: [];
   jumpWorkflow: [];
   toggleStrictHitl: [];
+  toggleTheme: [];
   selectVault: [id: string];
   openAddVault: [];
   updateVault: [id: string, req: UpdateVaultRequest];

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   RotateCcw,
@@ -12,25 +13,55 @@ import type {
   ThreadDetailPaneEmits,
   ThreadDetailPaneProps,
 } from '../../contract/components';
+import type { Message, PipelineStageNode } from '../../contract/schema';
+import { normalizeMessageStatus } from '../../utils/format';
 import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 import BoardViewer from './BoardViewer.vue';
+import DecisionSummaryCard from './DecisionSummaryCard.vue';
 import GitDiffPanel from './GitDiffPanel.vue';
 import MessageCard from './MessageCard.vue';
+import PipelineGraph from './PipelineGraph.vue';
+import StageInspector from './StageInspector.vue';
 import WorkflowGateStrip from './WorkflowGateStrip.vue';
 
 const props = defineProps<ThreadDetailPaneProps>();
-
 const emit = defineEmits<ThreadDetailPaneEmits>();
 
-type DetailTab = 'messages' | 'board' | 'diff';
-const activeTab = ref<DetailTab>('messages');
+const focusedStage = ref<string | null>(null);
+const messagesOpen = ref<boolean>(false);
+const diffOpen = ref<boolean>(false);
+const boardOpen = ref<boolean>(false);
+
+function resolveDefaultFocusStage(): string | null {
+  if (props.initialFocusStage) {
+    return props.initialFocusStage.toLowerCase();
+  }
+  const pf = props.thread?.pipeline?.focus_stage;
+  if (pf) {
+    return pf.toLowerCase();
+  }
+  return null;
+}
 
 watch(
-  () => props.thread?.root_id,
+  () => [props.thread?.root_id, props.initialFocusStage] as const,
   () => {
-    activeTab.value = 'messages';
+    focusedStage.value = resolveDefaultFocusStage();
+    messagesOpen.value = false;
+    diffOpen.value = false;
+    boardOpen.value = false;
+  },
+  { immediate: true },
+);
+
+watch(
+  () => props.thread?.pipeline?.focus_stage,
+  (nextFocus) => {
+    if (!focusedStage.value && nextFocus) {
+      focusedStage.value = nextFocus.toLowerCase();
+    }
   },
 );
 
@@ -39,25 +70,97 @@ const isThreadActionPending = computed(
   () => props.thread !== null && props.actionPendingId === props.thread.root_id,
 );
 
+const pipelineStages = computed<PipelineStageNode[]>(
+  () => props.thread?.pipeline?.stages ?? [],
+);
+
+function parseTimestampMs(raw: string | undefined): number {
+  if (!raw) {
+    return 0;
+  }
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+const pendingMessages = computed<Message[]>(() => {
+  if (!props.thread || isThreadClosed.value) {
+    return [];
+  }
+  return props.thread.messages
+    .filter((m) => normalizeMessageStatus(m.status) === 'pending_approval')
+    .sort((a, b) => {
+      const createdDiff = parseTimestampMs(b.created_at) - parseTimestampMs(a.created_at);
+      if (createdDiff !== 0) {
+        return createdDiff;
+      }
+      const updatedDiff = parseTimestampMs(b.updated_at) - parseTimestampMs(a.updated_at);
+      if (updatedDiff !== 0) {
+        return updatedDiff;
+      }
+      return b.id.localeCompare(a.id);
+    });
+});
+
+const primaryPendingMessage = computed<Message | null>(
+  () => pendingMessages.value[0] ?? null,
+);
+
+const extraPendingCount = computed<number>(() =>
+  Math.max(0, pendingMessages.value.length - 1),
+);
+
+const selectedStageNode = computed<PipelineStageNode | null>(() => {
+  if (!focusedStage.value) {
+    return null;
+  }
+  const norm = focusedStage.value.toLowerCase();
+  if (norm === 'human') {
+    return null;
+  }
+  return (
+    pipelineStages.value.find((s) => s.mode.toLowerCase() === norm) ?? null
+  );
+});
+
 const violationEntries = computed(() => {
   if (!props.thread) {
     return [];
   }
   return Object.entries(props.thread.sender_violations).filter(([, count]) => count > 0);
 });
+
+const diffFilesCount = computed<number>(
+  () => props.thread?.git_diff_stat.files?.length ?? 0,
+);
+
+const allLevel3Expanded = computed<boolean>(
+  () => messagesOpen.value && diffOpen.value && boardOpen.value,
+);
+
+function handleSelectStage(stageMode: string): void {
+  focusedStage.value = stageMode.toLowerCase();
+}
+
+function toggleAllLevel3(): void {
+  const next = !allLevel3Expanded.value;
+  messagesOpen.value = next;
+  diffOpen.value = next;
+  boardOpen.value = next;
+}
 </script>
 
 <template>
   <div class="flex flex-col">
+    <!-- Top Action Bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2.5">
       <div class="flex items-center gap-2">
         <button
           type="button"
-          class="flex items-center gap-1.5 rounded-control px-2.5 py-1 text-body font-medium text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary"
+          class="flex cursor-pointer items-center gap-1.5 rounded-control px-2.5 py-1 text-body font-medium text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
           @click="emit('back')"
         >
           <ArrowLeft class="h-4 w-4" />
-          <span>{{ backLabel ?? '목록으로' }}</span>
+          <span>{{ backLabel ?? '보드' }}</span>
         </button>
         <StatusBadge
           v-if="thread"
@@ -97,7 +200,7 @@ const violationEntries = computed(() => {
         </template>
         <button
           type="button"
-          class="flex items-center gap-1 rounded-control border border-border-subtle px-2.5 py-1 text-meta font-medium transition-colors"
+          class="flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle px-2.5 py-1 text-meta font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
           :class="
             prevRootId
               ? 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
@@ -111,7 +214,7 @@ const violationEntries = computed(() => {
         </button>
         <button
           type="button"
-          class="flex items-center gap-1 rounded-control border border-border-subtle px-2.5 py-1 text-meta font-medium transition-colors"
+          class="flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle px-2.5 py-1 text-meta font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
           :class="
             nextRootId
               ? 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
@@ -143,14 +246,15 @@ const violationEntries = computed(() => {
     <EmptyState
       v-else-if="!thread && !error"
       title="스레드를 선택하세요"
-      description="목록에서 스레드를 선택하면 메시지 타래, 공유 보드, Git Diff를 한 번에 검토할 수 있습니다."
+      description="목록에서 스레드를 선택하면 파이프라인 단계, 의사결정 카드, 심층 근거를 한 번에 검토할 수 있습니다."
     />
 
     <div
       v-else-if="thread"
-      class="flex flex-col gap-4 p-5"
+      class="flex flex-col gap-5 p-5"
     >
-      <header class="flex flex-col gap-2 border-b border-border-subtle pb-4">
+      <!-- Thread Header & Integrated Pipeline Stepper -->
+      <header class="flex flex-col gap-3 rounded-panel border border-border-subtle bg-surface p-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-page-title font-semibold text-fg-primary">
             {{ thread.subject }}
@@ -160,6 +264,13 @@ const violationEntries = computed(() => {
           </span>
         </div>
 
+        <PipelineGraph
+          v-if="pipelineStages.length > 0"
+          :stages="pipelineStages"
+          :focused-stage="focusedStage"
+          @select-stage="handleSelectStage"
+        />
+
         <div
           v-if="violationEntries.length > 0"
           class="flex flex-wrap items-center gap-2"
@@ -168,7 +279,7 @@ const violationEntries = computed(() => {
             v-for="[sid, count] in violationEntries"
             :key="sid"
             type="button"
-            class="inline-flex cursor-pointer items-center rounded-badge border border-status-blocked-border bg-status-blocked-bg px-2 py-0.5 font-mono text-meta font-medium text-status-blocked transition-opacity hover:opacity-85"
+            class="inline-flex cursor-pointer items-center rounded-badge border border-status-blocked-border bg-status-blocked-bg px-2 py-0.5 font-mono text-meta font-medium text-status-blocked transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
             :title="`세션 ${sid} 상세로 이동`"
             @click="emit('openSession', sid)"
           >
@@ -177,76 +288,170 @@ const violationEntries = computed(() => {
         </div>
 
         <WorkflowGateStrip :workflow-gates="thread.workflow_gates" />
-
-        <nav class="mt-1 flex items-center gap-2">
-          <button
-            type="button"
-            class="rounded-control px-3 py-1.5 text-body font-medium transition-colors"
-            :class="
-              activeTab === 'messages'
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
-            "
-            @click="activeTab = 'messages'"
-          >
-            메시지 타래 ({{ thread.messages.length }})
-          </button>
-          <button
-            type="button"
-            class="rounded-control px-3 py-1.5 text-body font-medium transition-colors"
-            :class="
-              activeTab === 'board'
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
-            "
-            @click="activeTab = 'board'"
-          >
-            공유 보드
-          </button>
-          <button
-            type="button"
-            class="rounded-control px-3 py-1.5 text-body font-medium transition-colors"
-            :class="
-              activeTab === 'diff'
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
-            "
-            @click="activeTab = 'diff'"
-          >
-            Git Diff
-          </button>
-        </nav>
       </header>
 
-      <div
-        v-if="activeTab === 'messages'"
-        class="flex flex-col gap-3"
+      <!-- Level 2-A: 10-Second Decision Summary Card (Kept visible whenever pending_approval exists) -->
+      <DecisionSummaryCard
+        v-if="primaryPendingMessage"
+        :thread="thread"
+        :target-message="primaryPendingMessage"
+        :extra-pending-count="extraPendingCount"
+        :sessions="sessions"
+        :presets="presets"
+        :action-pending-id="actionPendingId"
+        @approve="(id, comment, savePreset) => emit('approve', id, comment, savePreset)"
+        @approve-and-close="(id, rootId) => emit('approveAndClose', id, rootId)"
+        @reject="emit('reject', $event)"
+        @manage-presets="emit('managePresets', $event)"
+        @open-file="emit('openFile', $event)"
+        @open-session="emit('openSession', $event)"
+      />
+
+      <!-- Level 2-B: Stage Inspector (Execution stages only — never duplicated for HUMAN) -->
+      <StageInspector
+        v-if="selectedStageNode"
+        :stage="selectedStageNode"
+        :thread-status="thread.thread_status"
+        @open-file="emit('openFile', $event)"
+        @open-policy-rule="(mode, ruleName) => emit('openPolicyRule', mode, ruleName)"
+        @open-session="emit('openSession', $event)"
+      />
+
+      <!-- Level 3: Deep Evidence Accordions (Collapsed by default) -->
+      <section
+        aria-label="심층 근거"
+        class="flex flex-col gap-2.5"
       >
-        <MessageCard
-          v-for="msg in thread.messages"
-          :key="msg.id"
-          :message="msg"
-          :action-pending-id="actionPendingId"
-          :sessions="sessions"
-          :presets="presets"
-          @approve="(id, comment, savePreset) => emit('approve', id, comment, savePreset)"
-          @manage-presets="emit('managePresets', $event)"
-          @reject="emit('reject', $event)"
-          @delete-message="emit('deleteMessage', $event)"
-          @open-file="emit('openFile', $event)"
-        />
-      </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-meta font-semibold text-fg-secondary">
+            심층 근거 (필요 시 펼침)
+          </span>
+          <button
+            type="button"
+            class="cursor-pointer rounded-control border border-border-subtle bg-surface px-2.5 py-1 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="toggleAllLevel3"
+          >
+            {{ allLevel3Expanded ? '모두 접기' : '모두 펼치기' }}
+          </button>
+        </div>
 
-      <BoardViewer
-        v-else-if="activeTab === 'board'"
-        :board-path="thread.board_path"
-        :markdown="thread.board_markdown"
-      />
+        <!-- Accordion 1: Raw Message Thread -->
+        <div class="overflow-hidden rounded-panel border border-border-subtle bg-surface">
+          <button
+            type="button"
+            class="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :aria-expanded="messagesOpen"
+            @click="messagesOpen = !messagesOpen"
+          >
+            <div class="flex items-center gap-2">
+              <ChevronDown
+                v-if="messagesOpen"
+                class="h-4 w-4 text-fg-muted"
+              />
+              <ChevronRight
+                v-else
+                class="h-4 w-4 text-fg-muted"
+              />
+              <span class="text-body font-medium text-fg-primary">
+                메시지 타래 원문 ({{ thread.messages.length }}건)
+              </span>
+            </div>
+            <span class="font-mono text-code text-fg-muted">
+              {{ messagesOpen ? '접기' : '펼치기' }}
+            </span>
+          </button>
+          <div
+            v-if="messagesOpen"
+            class="flex flex-col gap-3 border-t border-border-subtle bg-canvas p-4"
+          >
+            <MessageCard
+              v-for="msg in thread.messages"
+              :key="msg.id"
+              :message="msg"
+              :action-pending-id="actionPendingId"
+              :sessions="sessions"
+              :presets="presets"
+              @approve="(id, comment, savePreset) => emit('approve', id, comment, savePreset)"
+              @manage-presets="emit('managePresets', $event)"
+              @reject="emit('reject', $event)"
+              @delete-message="emit('deleteMessage', $event)"
+              @open-file="emit('openFile', $event)"
+            />
+          </div>
+        </div>
 
-      <GitDiffPanel
-        v-else
-        :diff="thread.git_diff_stat"
-      />
+        <!-- Accordion 2: Changed Files & Git Diff -->
+        <div class="overflow-hidden rounded-panel border border-border-subtle bg-surface">
+          <button
+            type="button"
+            class="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :aria-expanded="diffOpen"
+            @click="diffOpen = !diffOpen"
+          >
+            <div class="flex items-center gap-2">
+              <ChevronDown
+                v-if="diffOpen"
+                class="h-4 w-4 text-fg-muted"
+              />
+              <ChevronRight
+                v-else
+                class="h-4 w-4 text-fg-muted"
+              />
+              <span class="text-body font-medium text-fg-primary">
+                변경 파일 &amp; Diff ({{ diffFilesCount }} files)
+              </span>
+            </div>
+            <span class="font-mono text-code text-fg-muted">
+              {{ diffOpen ? '접기' : '펼치기' }}
+            </span>
+          </button>
+          <div
+            v-if="diffOpen"
+            class="border-t border-border-subtle bg-canvas p-4"
+          >
+            <GitDiffPanel :diff="thread.git_diff_stat" />
+          </div>
+        </div>
+
+        <!-- Accordion 3: Shared Board Markdown -->
+        <div class="overflow-hidden rounded-panel border border-border-subtle bg-surface">
+          <button
+            type="button"
+            class="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :aria-expanded="boardOpen"
+            @click="boardOpen = !boardOpen"
+          >
+            <div class="flex items-center gap-2">
+              <ChevronDown
+                v-if="boardOpen"
+                class="h-4 w-4 text-fg-muted"
+              />
+              <ChevronRight
+                v-else
+                class="h-4 w-4 text-fg-muted"
+              />
+              <span class="text-body font-medium text-fg-primary">
+                공유 보드 원문
+              </span>
+              <span class="hidden font-mono text-code text-fg-muted sm:inline">
+                ({{ thread.board_path }})
+              </span>
+            </div>
+            <span class="font-mono text-code text-fg-muted">
+              {{ boardOpen ? '접기' : '펼치기' }}
+            </span>
+          </button>
+          <div
+            v-if="boardOpen"
+            class="border-t border-border-subtle bg-canvas p-4"
+          >
+            <BoardViewer
+              :board-path="thread.board_path"
+              :markdown="thread.board_markdown"
+            />
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 </template>

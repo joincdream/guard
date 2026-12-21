@@ -20,6 +20,7 @@ import { formatElapsed, isSessionWorking } from '../../utils/format';
 import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
+import SessionEventAccordion from './SessionEventAccordion.vue';
 
 const props = defineProps<SessionDetailPaneProps>();
 
@@ -119,10 +120,6 @@ const filteredEvents = computed(() => {
   }
   return reversed;
 });
-
-function isDenyDecision(decision: string): boolean {
-  return decision.trim().toLowerCase() === 'deny';
-}
 
 function handleReset(): void {
   if (!props.session || props.resetting) {
@@ -543,47 +540,13 @@ function handleResume(): void {
           표시할 이벤트가 없습니다.
         </div>
 
-        <div
+        <SessionEventAccordion
           v-else
-          class="flex flex-col gap-2"
-        >
-          <article
-            v-for="(ev, idx) in filteredEvents"
-            :key="`${ev.timestamp}-${ev.tool_call_id ?? idx}`"
-            class="rounded-panel border border-border-subtle bg-surface p-3"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-2">
-                <StatusBadge :label="ev.decision" />
-                <span class="font-mono text-code font-semibold text-fg-primary">
-                  {{ ev.tool }}
-                </span>
-                <button
-                  v-if="isDenyDecision(ev.decision) && ev.rule_name"
-                  type="button"
-                  class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code text-status-blocked transition-opacity hover:opacity-85"
-                  :title="`정책 규칙 ${ev.rule_name} 보기`"
-                  @click="emit('openPolicyRule', session.mode, ev.rule_name)"
-                >
-                  <span>[{{ ev.rule_name }}]</span>
-                  <ExternalLink class="h-3 w-3" />
-                </button>
-              </div>
-              <span class="font-mono text-code text-fg-muted">
-                {{ ev.timestamp }}
-              </span>
-            </div>
-            <p class="mt-1.5 break-all font-mono text-code text-fg-secondary">
-              {{ ev.target }}
-            </p>
-            <p
-              v-if="ev.reason"
-              class="mt-1 text-meta text-status-blocked"
-            >
-              {{ ev.reason }}
-            </p>
-          </article>
-        </div>
+          :key="session.id"
+          :events="filteredEvents"
+          :session-mode="session.mode"
+          @open-policy-rule="(mode, ruleName) => emit('openPolicyRule', mode, ruleName)"
+        />
       </section>
     </div>
   </div>

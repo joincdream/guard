@@ -197,8 +197,17 @@ describe('AG-11 HITL/HOTL & Runtime Session Control', () => {
 
     expect(api.updateTrustPolicy).toHaveBeenCalledWith(expect.objectContaining({ strict_hitl: true }));
 
-    // Toggle back OFF -> exact payload preserves stored runtime rules on backend
-    await strictBtn!.trigger('click');
+    // AG-19 asymmetric unlock: clicking the left HOTL/HITL unlock button once arms 2-step confirmation ("해제 확인"), 2nd click unlocks
+    const unlockBtn = wrapper
+      .find('header')
+      .findAll('button')
+      .find((b) => /\b(HOTL|HITL)\b/.test(b.text()) && !b.text().includes('Strict HITL'));
+    expect(unlockBtn, `header buttons: ${wrapper.find('header').findAll('button').map((b) => b.text()).join(' | ')}`).toBeDefined();
+    await unlockBtn!.trigger('click');
+    await flushPromises();
+    const confirmUnlockBtn = wrapper.findAll('button').find((b) => b.text().includes('해제 확인'));
+    expect(confirmUnlockBtn).toBeDefined();
+    await confirmUnlockBtn!.trigger('click');
     await flushPromises();
     expect(api.updateTrustPolicy).toHaveBeenLastCalledWith({
       strict_hitl: false,

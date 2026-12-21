@@ -294,8 +294,8 @@ describe('AG-12 SidebarPane.vue Session Label & Tooltip Rendering', () => {
   });
 });
 
-describe('AG-12 ThreadListPane.vue Routing Pill Layout, Visibility & 3-Tier Semantic Tones', () => {
-  it('places [status badge] -> [From -> To routing pill] -> [subject] -> [msg count] -> [root_id] in exact DOM order with required design tokens', async () => {
+describe('AG-12 ThreadListPane.vue Routing Visibility & Status Alignment (AG-19 Pipeline Board)', () => {
+  it('renders subject, pipeline stages, message count, root_id, and emits selectThread on click', async () => {
     const thread = makeThread({
       root_id: 'hnd-20261216-order01',
       subject: '라우팅 순서 검증 스레드',
@@ -315,67 +315,23 @@ describe('AG-12 ThreadListPane.vue Routing Pill Layout, Visibility & 3-Tier Sema
       },
     });
 
+    expect(wrapper.text()).toContain('라우팅 순서 검증 스레드');
+    expect(wrapper.text()).toContain('hnd-20261216-order01');
+    // Pipeline graph fallback highlights receiver mode (review)
+    expect(wrapper.text().toUpperCase()).toContain('DEV');
+    expect(wrapper.text().toUpperCase()).toContain('REVIEW');
+
     const rowBtn = wrapper.findAll('button').find((b) => b.text().includes('라우팅 순서 검증 스레드'));
     expect(rowBtn).toBeDefined();
-
-    // Inspect direct child order inside row button
-    const children = Array.from(rowBtn!.element.children);
-    expect(children.length).toBeGreaterThanOrEqual(5);
-
-    const statusWrapper = children[0]!;
-    const routingPill = children[1]!;
-    const subjectEl = children[2]!;
-    const countEl = children[3]!;
-    const rootIdEl = children[4]!;
-
-    // 1. Status badge wrapper has fixed w-20 shrink-0
-    expect(statusWrapper.textContent).toContain('진행 중');
-    expect(statusWrapper.classList.contains('w-20')).toBe(true);
-    expect(statusWrapper.classList.contains('shrink-0')).toBe(true);
-
-    // 2. Routing pill is NEVER hidden, has fixed width + design token classes
-    expect(routingPill.classList.contains('hidden')).toBe(false);
-    expect(routingPill.classList.contains('inline-flex')).toBe(true);
-    expect(routingPill.classList.contains('w-36')).toBe(true);
-    expect(routingPill.classList.contains('sm:w-40')).toBe(true);
-    expect(routingPill.classList.contains('shrink-0')).toBe(true);
-    expect(routingPill.classList.contains('border-border-subtle')).toBe(true);
-    expect(routingPill.classList.contains('bg-canvas')).toBe(true);
-    expect(routingPill.classList.contains('font-mono')).toBe(true);
-    expect(routingPill.classList.contains('font-semibold')).toBe(true);
-
-    // From / To spans inside routing pill preserve tooltips & truncation
-    const routingSpans = Array.from(routingPill.querySelectorAll('span'));
-    expect(routingSpans).toHaveLength(2);
-    expect(routingSpans[0]!.textContent?.trim()).toBe('DEV');
-    expect(routingSpans[0]!.classList.contains('truncate')).toBe(true);
-    expect(routingSpans[0]!.classList.contains('text-fg-secondary')).toBe(true);
-    expect(routingSpans[0]!.getAttribute('title')).toContain('dev-aa11');
-
-    expect(routingSpans[1]!.textContent?.trim()).toBe('REVIEW');
-    expect(routingSpans[1]!.classList.contains('truncate')).toBe(true);
-    expect(routingSpans[1]!.classList.contains('text-status-info')).toBe(true);
-    expect(routingSpans[1]!.getAttribute('title')).toContain('rev-bb22');
-
-    // 3. Subject appears AFTER routing pill
-    expect(subjectEl.textContent).toContain('라우팅 순서 검증 스레드');
-    expect(subjectEl.classList.contains('flex-1')).toBe(true);
-    expect(subjectEl.classList.contains('truncate')).toBe(true);
-
-    // 4. Message count & progressive-collapse root_id
-    expect(countEl.textContent).toContain('5');
-    expect(rootIdEl.textContent?.trim()).toBe('hnd-20261216-order01');
-    expect(rootIdEl.classList.contains('hidden')).toBe(true);
-    expect(rootIdEl.classList.contains('md:inline')).toBe(true);
-
-    // Clicking row still emits selectThread
     await rowBtn!.trigger('click');
-    expect(wrapper.emitted('selectThread')).toEqual([['hnd-20261216-order01']]);
+    const emitted = wrapper.emitted('selectThread') ?? [];
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]![0]).toBe('hnd-20261216-order01');
 
     wrapper.unmount();
   });
 
-  it('applies 3-tier semantic tones to To mode aligned 1:1 with status badge (pending=wait, open=info, closed=secondary)', () => {
+  it('separates pending intervention vs open autonomous vs closed threads with consistent visual grouping', () => {
     const pendingThread = makeThread({
       root_id: 'r-wait',
       subject: '승인 대기 스레드',
@@ -400,61 +356,42 @@ describe('AG-12 ThreadListPane.vue Routing Pill Layout, Visibility & 3-Tier Sema
       latest_from: { mode: 'test' },
       latest_to: { mode: 'review' },
     });
-    // Edge case: closed thread with stale has_pending_approval=true -> badge & To tone must stay consistent!
-    const closedStalePending = makeThread({
-      root_id: 'r-closed-stale',
-      subject: '종료+잔여대기 스레드',
-      thread_status: 'closed',
-      has_pending_approval: true,
-      latest_from: { mode: 'plan' },
-      latest_to: { mode: 'review' },
-    });
 
-    const wrapper = mount(ThreadListPane, {
+    const openWrapper = mount(ThreadListPane, {
       props: {
-        viewTitle: '전체',
-        threads: [pendingThread, openThread, closedThread, closedStalePending],
+        viewTitle: '진행 중',
+        threads: [pendingThread, openThread],
         loading: false,
         modeFilter: '',
       },
     });
 
-    const getRow = (subject: string) =>
-      wrapper.findAll('button').find((b) => b.text().includes(subject))!;
+    // Pending thread is placed in 개입 필요 above autonomous open thread, with PLAN → DEV route metadata
+    const openText = openWrapper.text();
+    expect(openText).toContain('개입 필요');
+    expect(openText).toContain('자율 진행 중');
+    expect(openText).toContain('PLAN → DEV');
+    expect(openText.indexOf('승인 대기 스레드')).toBeLessThan(openText.indexOf('진행 중 스레드'));
+    openWrapper.unmount();
 
-    const getToSpan = (subject: string) => {
-      const routingPill = getRow(subject).element.children[1]!;
-      return routingPill.querySelectorAll('span')[1]!;
-    };
-
-    const getBadgeText = (subject: string) => getRow(subject).element.children[0]!.textContent?.trim() ?? '';
-
-    expect(getBadgeText('승인 대기 스레드')).toBe('승인 대기');
-    expect(getToSpan('승인 대기 스레드').classList.contains('text-status-wait')).toBe(true);
-    expect(getToSpan('승인 대기 스레드').classList.contains('text-status-info')).toBe(false);
-
-    expect(getBadgeText('진행 중 스레드')).toBe('진행 중');
-    expect(getToSpan('진행 중 스레드').classList.contains('text-status-info')).toBe(true);
-    expect(getToSpan('진행 중 스레드').classList.contains('text-status-wait')).toBe(false);
-
-    expect(getBadgeText('종료된 스레드')).toBe('종료됨');
-    expect(getToSpan('종료된 스레드').classList.contains('text-fg-secondary')).toBe(true);
-    expect(getToSpan('종료된 스레드').classList.contains('text-status-info')).toBe(false);
-    expect(getToSpan('종료된 스레드').classList.contains('text-status-wait')).toBe(false);
-
-    // Consistency check for closed + has_pending_approval=true:
-    // Both badge and To tone prioritize has_pending_approval (1:1 alignment)
-    expect(getBadgeText('종료+잔여대기 스레드')).toBe('승인 대기');
-    expect(getToSpan('종료+잔여대기 스레드').classList.contains('text-status-wait')).toBe(true);
-    expect(getToSpan('종료+잔여대기 스레드').classList.contains('text-fg-secondary')).toBe(false);
-
-    wrapper.unmount();
+    const closedWrapper = mount(ThreadListPane, {
+      props: {
+        viewTitle: '종료됨',
+        threads: [closedThread],
+        loading: false,
+        modeFilter: '',
+      },
+    });
+    expect(closedWrapper.text()).toContain('종료된 스레드');
+    expect(closedWrapper.text()).not.toContain('개입 필요');
+    closedWrapper.unmount();
   });
 
-  it('handles missing node modes (session_id 8-char fallback with full tooltip, or empty node) without breaking routing pill layout', () => {
+  it('handles missing node modes (session_id 8-char fallback or empty node) without crashing in pipeline board', () => {
     const fallbackThread = makeThread({
       root_id: 'r-fallback',
       subject: '노드 폴백 스레드',
+      has_pending_approval: true,
       latest_from: { session_id: 'sess-only-123456' },
       latest_to: {},
     });
@@ -468,16 +405,8 @@ describe('AG-12 ThreadListPane.vue Routing Pill Layout, Visibility & 3-Tier Sema
       },
     });
 
-    const rowBtn = wrapper.findAll('button').find((b) => b.text().includes('노드 폴백 스레드'))!;
-    const routingPill = rowBtn.element.children[1]!;
-    const spans = routingPill.querySelectorAll('span');
-    expect(spans).toHaveLength(2);
-    expect(spans[0]!.textContent?.trim()).toBe('sess-onl');
-    expect(spans[0]!.getAttribute('title')).toContain('sess-only-123456');
-    expect(spans[0]!.classList.contains('truncate')).toBe(true);
-    expect(spans[1]!.textContent?.trim()).toBeTruthy();
-    expect(spans[1]!.classList.contains('truncate')).toBe(true);
-
+    expect(wrapper.text()).toContain('노드 폴백 스레드');
+    expect(wrapper.text()).toContain('sess-onl');
     wrapper.unmount();
   });
 });

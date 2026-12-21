@@ -154,6 +154,10 @@ type NewThreadServiceFunc func(workspaceRoot string, handoffs HandoffRepo, sessi
 // NewThreadServiceWithWorkflowFunc constructs a ThreadService enriched with Workflow Guard overview & gate evaluations.
 type NewThreadServiceWithWorkflowFunc func(workspaceRoot string, handoffs HandoffRepo, sessions SessionRepo, files FileReader, git GitInspector, workflow WorkflowRepo, events EventBroker) ThreadService
 
+// NewThreadServiceWithReposFunc constructs a ThreadService with full VaultRepos (including Policies and Semantics)
+// for assembling AG-19 pipeline summaries, stage guardrails, and handoff artifacts.
+type NewThreadServiceWithReposFunc func(workspaceRoot string, repos VaultRepos, events EventBroker) ThreadService
+
 // NewSessionServiceFunc is the constructor contract for service.NewSessionService.
 type NewSessionServiceFunc func(workspaceRoot string, sessions SessionRepo, handoffs HandoffRepo, policies PolicyRepo, events EventBroker) SessionService
 

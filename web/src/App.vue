@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { DEFAULT_LABEL_MODES, type MainViewMode } from './contract/components';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { DEFAULT_LABEL_MODES } from './contract/components';
+import type { MainViewMode, PolicyCatalogTab, ThemeMode } from './contract/components';
 import type {
   ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
@@ -57,6 +58,45 @@ const workflowStore = useWorkflowStore();
 const activeView = ref<MainViewMode>('thread_list');
 const policyActiveMode = ref<string>('dev');
 const highlightRuleName = ref<string | null>(null);
+const policyInitialTab = ref<PolicyCatalogTab | null>(null);
+const initialFocusStage = ref<string | null>(null);
+
+const THEME_STORAGE_KEY = 'guard-web-theme';
+
+function readInitialTheme(): ThemeMode {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      const saved = globalThis.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'dark' || saved === 'light') {
+        return saved;
+      }
+    }
+  } catch {
+    // Ignore storage access failures in restricted environments.
+  }
+  return 'light';
+}
+
+function applyThemeToDocument(next: ThemeMode): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.theme = next;
+  }
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      globalThis.localStorage.setItem(THEME_STORAGE_KEY, next);
+    }
+  } catch {
+    // Ignore storage access failures.
+  }
+}
+
+const theme = ref<ThemeMode>(readInitialTheme());
+applyThemeToDocument(theme.value);
+
+function handleToggleTheme(): void {
+  theme.value = theme.value === 'dark' ? 'light' : 'dark';
+  applyThemeToDocument(theme.value);
+}
 
 const approveOpen = ref(false);
 const submittingApprove = ref(false);
@@ -187,6 +227,7 @@ async function handleSelectBox(box: ThreadBoxFilter): Promise<void> {
   sessionStore.clearSelection();
   threadStore.clearSelection();
   highlightRuleName.value = null;
+  initialFocusStage.value = null;
   activeView.value = 'thread_list';
   await threadStore.setBoxFilter(box);
 }
@@ -197,6 +238,7 @@ async function handleSelectModeFilter(mode: string): Promise<void> {
 
 function handleBackFromThread(): void {
   threadStore.clearSelection();
+  initialFocusStage.value = null;
   activeView.value = 'thread_list';
 }
 
@@ -212,9 +254,10 @@ function handleBackFromSession(): void {
   activeView.value = 'session_list';
 }
 
-async function handleSelectThread(rootId: string): Promise<void> {
+async function handleSelectThread(rootId: string, focusStage?: string): Promise<void> {
   sessionStore.clearSelection();
   highlightRuleName.value = null;
+  initialFocusStage.value = focusStage ?? null;
   activeView.value = 'thread_detail';
   await threadStore.selectThread(rootId);
 }
@@ -226,11 +269,16 @@ async function handleSelectSession(sessionId: string): Promise<void> {
   await sessionStore.selectSession(sessionId);
 }
 
-async function handleSelectPolicies(): Promise<void> {
+async function handleSelectPolicies(tab?: PolicyCatalogTab): Promise<void> {
   threadStore.clearSelection();
   sessionStore.clearSelection();
   highlightRuleName.value = null;
+  policyInitialTab.value = null;
   activeView.value = 'policy_catalog';
+  if (tab) {
+    await nextTick();
+    policyInitialTab.value = tab;
+  }
   await Promise.all([
     policyStore.fetchPolicies(),
     policyStore.fetchTrustPolicy(),
@@ -247,7 +295,7 @@ async function handleJumpPending(): Promise<void> {
 }
 
 async function handleJumpWorkflow(): Promise<void> {
-  await handleSelectPolicies();
+  await handleSelectPolicies('workflow');
 }
 
 async function handleOpenPolicyRule(mode: string, ruleName: string): Promise<void> {
@@ -255,7 +303,10 @@ async function handleOpenPolicyRule(mode: string, ruleName: string): Promise<voi
   sessionStore.clearSelection();
   policyActiveMode.value = mode.trim().toLowerCase() || 'dev';
   highlightRuleName.value = ruleName;
+  policyInitialTab.value = null;
   activeView.value = 'policy_catalog';
+  await nextTick();
+  policyInitialTab.value = 'rules';
   await policyStore.fetchPolicies();
 }
 
@@ -422,6 +473,22 @@ function openDeleteMessageModal(msg: Message): void {
   deleteTargetId.value = msg.id;
   deleteTargetSummary.value = msg.summary;
   deleteConfirmOpen.value = true;
+}
+
+async function handleApproveAndClose(id: string, rootId: string): Promise<void> {
+  if (submittingApprove.value) {
+    return;
+  }
+  submittingApprove.value = true;
+  try {
+    const ok = await handleApprove(id, '');
+    if (!ok) {
+      return;
+    }
+    await handleCloseThread(rootId);
+  } finally {
+    submittingApprove.value = false;
+  }
 }
 
 async function handleCloseThread(rootId: string): Promise<void> {
@@ -866,6 +933,7 @@ function resetVaultScopedUiState(): void {
   activeTargetMessage.value = null;
   modalError.value = null;
   highlightRuleName.value = null;
+  initialFocusStage.value = null;
   workflowStore.workflow = null;
   workflowStore.revisions = [];
   workflowStore.audits = [];
@@ -988,11 +1056,13 @@ onBeforeUnmount(() => {
     :other-vaults-pending-count="vaultStore.otherVaultsPendingCount"
     :trust-policy="policyStore.trustPolicy"
     :toggling-strict-hitl="policyStore.savingTrustPolicy"
+    :theme="theme"
     @request-notification="handleRequestNotification"
     @toggle-log-drawer="logStore.toggleDrawer"
     @jump-pending="handleJumpPending"
     @jump-workflow="handleJumpWorkflow"
     @toggle-strict-hitl="handleToggleStrictHitl"
+    @toggle-theme="handleToggleTheme"
     @select-vault="handleSelectVault"
     @open-add-vault="handleOpenAddVault"
     @update-vault="handleUpdateVault"
@@ -1061,6 +1131,7 @@ onBeforeUnmount(() => {
         :semantics-previewing="semanticsStore.previewing"
         :semantics-error="semanticsStore.error"
         :threads="threadStore.threads"
+        :initial-focus-section="policyInitialTab"
         :active-mode="policyActiveMode"
         :highlight-rule-name="highlightRuleName"
         :loading="policyStore.loading"
@@ -1098,9 +1169,11 @@ onBeforeUnmount(() => {
         :back-label="currentListTitle"
         :prev-root-id="prevRootId"
         :next-root-id="nextRootId"
+        :initial-focus-stage="initialFocusStage"
         @back="handleBackFromThread"
         @navigate="handleSelectThread"
         @approve="handleSubmitApprove"
+        @approve-and-close="handleApproveAndClose"
         @manage-presets="openApproveModal"
         @reject="openRejectModal"
         @close-thread="handleCloseThread"
@@ -1109,6 +1182,7 @@ onBeforeUnmount(() => {
         @delete-message="openDeleteMessageModal"
         @open-file="fileStore.openFile"
         @open-session="handleSelectSession"
+        @open-policy-rule="handleOpenPolicyRule"
       />
       <ThreadListPane
         v-else
