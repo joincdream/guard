@@ -26,13 +26,13 @@ const emit = defineEmits<{
 const variantClasses = computed<string>(() => {
   switch (props.variant) {
     case 'approve':
-      return 'bg-action-approve hover:bg-action-approve-hover text-fg-primary border-transparent';
+      return 'bg-action-approve hover:bg-action-approve-hover text-fg-on-accent border-transparent';
     case 'danger':
-      return 'bg-action-danger hover:bg-action-danger-hover text-fg-primary border-transparent';
+      return 'bg-status-blocked-bg text-status-blocked border-status-blocked-border hover:bg-action-danger hover:text-fg-on-accent hover:border-transparent';
     case 'ghost':
       return 'bg-transparent hover:bg-surface-hover text-fg-secondary hover:text-fg-primary border-border-strong';
     default:
-      return 'bg-action-primary hover:bg-action-primary-hover text-fg-primary border-transparent';
+      return 'bg-action-primary hover:bg-action-primary-hover text-fg-inverse border-transparent';
   }
 });
 

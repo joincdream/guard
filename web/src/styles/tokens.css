@@ -28,6 +28,7 @@
   --color-fg-secondary: #374151;
   --color-fg-muted: #6b7280;
   --color-fg-inverse: #ffffff;
+  --color-fg-on-accent: #ffffff;
 
   /* === Actions / Brand === */
   --color-action-primary: #111827;
@@ -116,6 +117,7 @@
   --color-fg-secondary: #b1bac4;
   --color-fg-muted: #8b949e;
   --color-fg-inverse: #0d1117;
+  --color-fg-on-accent: #ffffff;
 
   --color-action-primary: #e6edf3;
   --color-action-primary-hover: #ffffff;

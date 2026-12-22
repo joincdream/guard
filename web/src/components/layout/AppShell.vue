@@ -226,7 +226,7 @@ onBeforeUnmount(() => {
             class="inline-flex cursor-pointer items-center rounded-tag px-2.5 py-1 font-mono text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-50"
             :class="
               isStrictHitl
-                ? 'bg-action-danger text-fg-inverse font-semibold'
+                ? 'bg-action-danger text-fg-on-accent font-semibold'
                 : 'text-fg-muted hover:bg-surface-hover hover:text-fg-primary'
             "
             :disabled="Boolean(togglingStrictHitl)"

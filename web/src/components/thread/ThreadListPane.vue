@@ -303,11 +303,11 @@ function openThreadWithStage(thread: ThreadSummary, stageMode?: string): void {
 
               <button
                 type="button"
-                class="inline-flex shrink-0 cursor-pointer items-center rounded-control px-3 py-1.5 text-meta font-medium text-fg-inverse transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus-ring"
+                class="inline-flex shrink-0 cursor-pointer items-center rounded-control px-3 py-1.5 text-meta font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus-ring"
                 :class="
                   isBlockedThread(thread)
-                    ? 'bg-action-danger hover:bg-action-danger-hover'
-                    : 'bg-action-primary hover:bg-action-primary-hover'
+                    ? 'bg-action-danger hover:bg-action-danger-hover text-fg-on-accent'
+                    : 'bg-action-primary hover:bg-action-primary-hover text-fg-inverse'
                 "
                 @click="openThreadWithStage(thread)"
               >
@@ -448,11 +448,11 @@ function openThreadWithStage(thread: ThreadSummary, stageMode?: string): void {
             </button>
             <button
               type="button"
-              class="inline-flex shrink-0 cursor-pointer items-center rounded-control px-3 py-1.5 text-meta font-medium text-fg-inverse transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus-ring"
+              class="inline-flex shrink-0 cursor-pointer items-center rounded-control px-3 py-1.5 text-meta font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus-ring"
               :class="
                 isBlockedThread(thread)
-                  ? 'bg-action-danger hover:bg-action-danger-hover'
-                  : 'bg-action-primary hover:bg-action-primary-hover'
+                  ? 'bg-action-danger hover:bg-action-danger-hover text-fg-on-accent'
+                  : 'bg-action-primary hover:bg-action-primary-hover text-fg-inverse'
               "
               @click="openThreadWithStage(thread)"
             >

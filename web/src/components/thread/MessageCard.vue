@@ -553,7 +553,7 @@ const isLongLegacySummary = computed<boolean>(() => {
             </button>
             <button
               type="button"
-              class="rounded-control bg-action-primary px-2.5 py-1 text-meta font-medium text-fg-primary transition-colors hover:bg-action-primary-hover"
+              class="rounded-control bg-action-primary px-2.5 py-1 text-meta font-medium text-fg-inverse transition-colors hover:bg-action-primary-hover"
               @click="applyEditing"
             >
               적용
