@@ -31,6 +31,12 @@ const semanticChecks = computed<StageGuardrailCheck[]>(() =>
 
 const artifact = computed(() => props.stage.artifact ?? null);
 
+const artifactSectionTitle = computed<string>(() =>
+  artifact.value?.direction === 'incoming'
+    ? '수신 Handoff Artifact (현재 작업 컨텍스트)'
+    : '전달 Handoff Artifact (다음 단계 컨텍스트)',
+);
+
 function statusLabel(status: GuardrailCheckStatus): string {
   switch (status) {
     case 'applied':
@@ -97,7 +103,18 @@ function approvalModeLabel(mode?: string): string {
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-4 py-2.5">
       <div class="flex flex-wrap items-center gap-2">
         <span class="font-mono text-section-title font-semibold uppercase text-fg-primary">
-          {{ stage.mode }} 단계 인스펙터
+          <template v-if="stage.step_index">#{{ stage.step_index }} </template>{{ stage.mode }} 단계 인스펙터
+        </span>
+        <span
+          v-if="stage.step_index"
+          class="rounded-tag border px-1.5 py-0.5 font-mono text-code font-medium"
+          :class="
+            stage.is_current
+              ? 'border-status-info-border bg-status-info-bg text-status-info'
+              : 'border-border-subtle bg-canvas text-fg-muted'
+          "
+        >
+          {{ stage.is_current ? '현재 단계' : '과거 단계' }}
         </span>
         <span
           v-if="stage.reason"
@@ -230,7 +247,7 @@ function approvalModeLabel(mode?: string): string {
       <div class="flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
           <span class="text-meta font-semibold text-fg-primary">
-            전달 Handoff Artifact (다음 단계 컨텍스트)
+            {{ artifactSectionTitle }}
           </span>
           <span
             v-if="artifact && (artifact.attempt_count ?? 1) > 1"
@@ -327,6 +344,16 @@ function approvalModeLabel(mode?: string): string {
             <span class="text-code font-semibold text-fg-secondary">운영자 승인 지시어</span>
             <p class="text-meta text-fg-primary">
               {{ artifact.approve_comment }}
+            </p>
+          </div>
+
+          <div
+            v-if="artifact.reject_reason"
+            class="flex flex-col gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg p-2.5"
+          >
+            <span class="text-code font-semibold text-status-blocked">반려 사유</span>
+            <p class="text-meta text-fg-primary">
+              {{ artifact.reject_reason }}
             </p>
           </div>
 

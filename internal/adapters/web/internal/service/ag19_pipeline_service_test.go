@@ -151,9 +151,10 @@ func findStage(t *testing.T, p *schema.ThreadPipelineSummary, mode string) schem
 	if p == nil {
 		t.Fatalf("pipeline is nil while looking for stage %q", mode)
 	}
-	for _, st := range p.Stages {
-		if st.Mode == mode {
-			return st
+	// AG-21: return the latest chronological step matching mode
+	for i := len(p.Stages) - 1; i >= 0; i-- {
+		if p.Stages[i].Mode == mode {
+			return p.Stages[i]
 		}
 	}
 	t.Fatalf("stage %q not found in pipeline stages: %+v", mode, p.Stages)
@@ -267,30 +268,32 @@ func TestAG19_PipelineStatePriority_AllLevels(t *testing.T) {
 	}
 	p := detail.Pipeline
 
-	gotModes := make([]string, len(p.Stages))
-	for i, s := range p.Stages {
-		gotModes[i] = s.Mode
+	// AG-21: chronological step trail without unexecuted idle slots; live session binds only to current step.
+	if p.TotalSteps != len(p.Stages) || len(p.Stages) == 0 {
+		t.Fatalf("unexpected total_steps/stages: total=%d len=%d", p.TotalSteps, len(p.Stages))
 	}
-	wantModes := []string{"plan", "dev", "test", "review", "qa", "human"}
-	if strings.Join(gotModes, ",") != strings.Join(wantModes, ",") {
-		t.Fatalf("stage order mismatch: want %v, got %v", wantModes, gotModes)
-	}
-
-	wantStates := map[string]schema.PipelineStageState{
-		"plan":   schema.PipelineStagePassed,
-		"dev":    schema.PipelineStageBlocked,
-		"test":   schema.PipelineStageInvalidated,
-		"review": schema.PipelineStagePaused,
-		"qa":     schema.PipelineStageRunning,
-		"human":  schema.PipelineStageIdle,
-	}
-	for mode, want := range wantStates {
-		if st := findStage(t, p, mode); st.State != want {
-			t.Errorf("stage %s: want %s, got %s", mode, want, st.State)
+	for i, st := range p.Stages {
+		if st.StepIndex != i+1 || st.StepID == "" {
+			t.Errorf("step[%d] missing chronological index/id: %+v", i, st)
+		}
+		if st.State == schema.PipelineStageIdle {
+			t.Errorf("AG-21 must not emit unexecuted idle slot: %+v", st)
+		}
+		if st.Mode == "human" {
+			t.Errorf("AG-21 must not emit unexecuted human slot: %+v", st)
+		}
+		wantCurrent := i == len(p.Stages)-1
+		if st.IsCurrent != wantCurrent {
+			t.Errorf("step[%d] IsCurrent want %v, got %v", i, wantCurrent, st.IsCurrent)
 		}
 	}
-	if p.AttentionLevel != schema.AttentionBlocked || p.TotalDenyCount != 2 {
-		t.Errorf("want AttentionBlocked & TotalDenyCount=2, got %+v", p)
+	// Latest step is review receiving m6 (pending_approval) -> paused
+	last := p.Stages[len(p.Stages)-1]
+	if last.Mode != "review" || last.State != schema.PipelineStagePaused {
+		t.Errorf("latest step want review/paused, got %+v", last)
+	}
+	if p.AttentionLevel != schema.AttentionWait {
+		t.Errorf("want AttentionWait for pending review/test steps, got %+v", p)
 	}
 }
 
@@ -319,16 +322,21 @@ func TestAG19_IntermediatePending_PausesReceiverNotHuman(t *testing.T) {
 		t.Fatalf("ListThreads: err=%v len=%d", err, len(list.Threads))
 	}
 	p := list.Threads[0].Pipeline
+	if len(p.Stages) != 2 || p.TotalSteps != 2 {
+		t.Fatalf("AG-21 want 2 steps [plan, dev], got total=%d stages=%+v", p.TotalSteps, p.Stages)
+	}
 	if st := findStage(t, p, "plan"); st.State != schema.PipelineStagePassed {
 		t.Errorf("plan want passed, got %s", st.State)
 	}
 	if st := findStage(t, p, "dev"); st.State != schema.PipelineStagePaused {
 		t.Errorf("dev want paused, got %s", st.State)
 	}
-	if st := findStage(t, p, "human"); st.State != schema.PipelineStageIdle {
-		t.Errorf("human must remain idle for intermediate pending approval, got %s", st.State)
+	for _, st := range p.Stages {
+		if st.Mode == "human" {
+			t.Errorf("AG-21 must not synthesize unexecuted human stage for intermediate pending approval")
+		}
 	}
-	if p.FocusStage != "dev" || p.AttentionLevel != schema.AttentionWait || p.HasEscalation {
+	if p.FocusStage != "dev" || p.FocusStepID != "step-2" || p.AttentionLevel != schema.AttentionWait || p.HasEscalation {
 		t.Errorf("unexpected intermediate pipeline summary: %+v", p)
 	}
 }
@@ -650,8 +658,9 @@ func TestAG19_GetThread_GuardrailsArtifactsAndSensitiveBoundary(t *testing.T) {
 		t.Errorf("switched session bled DenyCount into r-detail: dev=%d total=%d", devSt.DenyCount, p.TotalDenyCount)
 	}
 	assertPolicyGuardrailStatus(t, devSt, schema.GuardrailCheckUnobserved)
-	if devSt.Artifact == nil || devSt.Artifact.MessageID != "m4" || devSt.Artifact.AttemptCount != 2 {
-		t.Errorf("DEV artifact want m4 with AttemptCount=2, got %+v", devSt.Artifact)
+	// AG-21: each step binds 1:1 to its own message (m4 on latest dev step #4)
+	if devSt.Artifact == nil || devSt.Artifact.MessageID != "m4" || devSt.Artifact.Direction != "outgoing" {
+		t.Errorf("DEV artifact want m4 outgoing, got %+v", devSt.Artifact)
 	}
 	if semCheck, ok := findGuardrail(devSt.Guardrails, "mode_semantics"); !ok || semCheck.Kind != schema.GuardrailSemantic {
 		t.Errorf("DEV missing semantic mode_semantics check")
@@ -663,6 +672,7 @@ func TestAG19_GetThread_GuardrailsArtifactsAndSensitiveBoundary(t *testing.T) {
 		t.Errorf("PLAN artifact unexpected: %+v", planSt.Artifact)
 	}
 
+	// Latest test step (#5, is_current=true) binds live session -> applied; earlier test step (#3) is past -> unobserved
 	assertPolicyGuardrailStatus(t, findStage(t, p, "test"), schema.GuardrailCheckApplied)
 
 	if sb := detail.SensitiveBoundary; sb == nil || sb.TouchedFilesCount != 3 || len(sb.BoundaryTags) < 3 {
@@ -764,10 +774,15 @@ func TestAG19_Adversarial_NonApplicableGateNotReportedFulfilled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetThread failed: %v", err)
 	}
-	testSt := findStage(t, detail.Pipeline, "test")
-	if wg, ok := findGuardrail(testSt.Guardrails, "workflow_gate"); ok {
-		if wg.Status == schema.GuardrailCheckApplied && strings.Contains(wg.Detail, "충족") {
-			t.Errorf("DEF-3 BUG (False Certainty): non-applicable gate (Applicable=false, Satisfied=true) falsely reported as %q: %q", wg.Status, wg.Detail)
+	// AG-21: unexecuted test stage must not appear at all, and no stage may falsely report non-applicable gate as fulfilled
+	for _, st := range detail.Pipeline.Stages {
+		if st.Mode == "test" {
+			t.Errorf("unexecuted test stage should not exist in AG-21 trail: %+v", detail.Pipeline.Stages)
+		}
+		if wg, ok := findGuardrail(st.Guardrails, "workflow_gate"); ok {
+			if wg.Status == schema.GuardrailCheckApplied && strings.Contains(wg.Detail, "충족") {
+				t.Errorf("DEF-3 BUG (False Certainty): non-applicable gate falsely reported as %q: %q", wg.Status, wg.Detail)
+			}
 		}
 	}
 }
@@ -866,15 +881,17 @@ func TestAG19_CustomModesWildcardsAndSensitivePathBoundaries(t *testing.T) {
 		t.Fatalf("GetThread(r-wild) failed: %v", err)
 	}
 	p := detail.Pipeline
-	seen := map[string]bool{}
-	for _, st := range p.Stages {
-		if st.Mode == "all" || st.Mode == "*" || st.Mode == "" || st.Mode != strings.ToLower(st.Mode) || seen[st.Mode] {
-			t.Errorf("invalid/duplicate stage mode %q in %+v", st.Mode, p.Stages)
+	// AG-21: m1 (PLAN -> all) + m2 (SEC -> plan) produces chronological trail [plan, sec, plan];
+	// wildcards/all and unexecuted qa/human must NOT be synthesized.
+	gotModes := make([]string, len(p.Stages))
+	for i, st := range p.Stages {
+		if st.Mode == "all" || st.Mode == "*" || st.Mode == "" || st.Mode != strings.ToLower(st.Mode) {
+			t.Errorf("invalid stage mode %q in %+v", st.Mode, p.Stages)
 		}
-		seen[st.Mode] = true
+		gotModes[i] = st.Mode
 	}
-	if p.Stages[len(p.Stages)-1].Mode != "human" || !seen["sec"] || !seen["qa"] {
-		t.Errorf("expected custom modes sec & qa before human, got %+v", p.Stages)
+	if strings.Join(gotModes, ",") != "plan,sec,plan" {
+		t.Errorf("AG-21 chronological trail want [plan,sec,plan], got %v", gotModes)
 	}
 	if detail.SensitiveBoundary != nil && len(detail.SensitiveBoundary.BoundaryTags) > 0 {
 		t.Errorf("false positive SensitiveBoundary on my_model.go / non_contract.go: %+v", detail.SensitiveBoundary)
@@ -1009,9 +1026,26 @@ func TestAG19_SecondOrder_BoundReceiverAndSensitiveDeduplication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetThread(r-bound): %v", err)
 	}
-	devSt := findStage(t, det.Pipeline, "dev")
-	if devSt.State != schema.PipelineStageBlocked || devSt.DenyCount != 2 {
-		t.Errorf("bound active session regression: want DEV blocked & DenyCount=2, got state=%s deny=%d", devSt.State, devSt.DenyCount)
+	// AG-21: DEV already handed off to TEST (m2), so DEV (#2) is a past step and must NOT bleed live session DenyCount;
+	// verify live session binding on a current DEV step separately below.
+	devPast := findStage(t, det.Pipeline, "dev")
+	if devPast.IsCurrent || devPast.DenyCount != 0 {
+		t.Errorf("AG-21 past DEV step must not bind live session DenyCount: %+v", devPast)
+	}
+
+	// Bound active session on CURRENT step (m1 PLAN->DEV only) MUST surface blocked & DenyCount=2
+	svcCurrent := newAG19Service(contract.VaultRepos{
+		Handoffs: &ag19MockHandoffRepo{mockHandoffRepo: mockHandoffRepo{messages: hRepo.messages[:1]}},
+		Sessions: sRepo,
+		Git:      gitInsp,
+	})
+	detCur, err := svcCurrent.GetThread(ctx, "r-bound")
+	if err != nil {
+		t.Fatalf("GetThread(r-bound current): %v", err)
+	}
+	devCur := findStage(t, detCur.Pipeline, "dev")
+	if !devCur.IsCurrent || devCur.State != schema.PipelineStageBlocked || devCur.DenyCount != 2 {
+		t.Errorf("bound active session on current step: want DEV blocked & DenyCount=2, got %+v", devCur)
 	}
 
 	// 2. DEF-5 deduplication check: no duplicate BoundaryTags or duplicate SensitivePaths

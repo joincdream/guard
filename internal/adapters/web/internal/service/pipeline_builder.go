@@ -11,7 +11,7 @@ import (
 	"guard/internal/adapters/web/contract/schema"
 )
 
-var defaultBasePipelineModes = []string{"plan", "dev", "test", "review"}
+const listThreadsMaxVisibleSteps = 20
 
 type pipelineBuildInput struct {
 	RootID         string
@@ -20,30 +20,27 @@ type pipelineBuildInput struct {
 	ActiveSessions []schema.SessionView
 	MsgRootByID    map[string]string
 	WorkflowGates  *schema.ThreadGateStatusResponse
-	WorkflowPolicy *schema.WorkflowPolicyResponse
 	Semantics      *schema.ModeSemanticsResponse
 	PolicySnapshot *contract.PolicySnapshot
 	IncludeDetail  bool
 	Now            time.Time
 }
 
-type indexedThreadMessages struct {
-	sentByMode           map[string][]schema.Message
-	recvByMode           map[string][]schema.Message
-	latestMsgByMode      map[string]schema.Message
-	pendingToMode        map[string]schema.Message
-	latestPendingMsg     *schema.Message
-	latestThreadMsg      *schema.Message
-	hasPendingEscalation bool
+type stepDraft struct {
+	stepIndex         int
+	stepID            string
+	mode              string
+	incomingMsg       *schema.Message
+	outgoingMsg       *schema.Message
+	outgoingHasTarget bool
 }
 
-type stageTracker struct {
-	totalDenyCount        int
-	firstBlockedStage     string
-	firstPausedStage      string
-	firstRunningStage     string
-	firstInvalidatedStage string
-	latestPassedStage     string
+type stepTracker struct {
+	totalDenyCount       int
+	hasPendingEscalation bool
+	blockedStep          *schema.PipelineStageNode
+	pausedStep           *schema.PipelineStageNode
+	pausedPendingMsg     *schema.Message
 }
 
 func buildThreadPipeline(in pipelineBuildInput) *schema.ThreadPipelineSummary {
@@ -53,65 +50,86 @@ func buildThreadPipeline(in pipelineBuildInput) *schema.ThreadPipelineSummary {
 	}
 
 	sessModeByID := buildSessionModeIndex(in.ActiveSessions)
-	orderedModes := collectOrderedPipelineModes(in.Messages, sessModeByID, in.WorkflowPolicy, in.Semantics)
-	idx := indexThreadMessages(in.Messages, sessModeByID, len(orderedModes))
-	gateByMode := indexGatesByMode(in.WorkflowGates)
-
-	stages := make([]schema.PipelineStageNode, 0, len(orderedModes))
-	var tracker stageTracker
-
-	for _, mode := range orderedModes {
-		node := buildPipelineStageNode(mode, in, idx, gateByMode, now)
-		tracker.record(node)
-		stages = append(stages, node)
+	steps := deriveExecutionSteps(in.Messages, sessModeByID)
+	if len(steps) == 0 {
+		return &schema.ThreadPipelineSummary{
+			AttentionLevel: schema.AttentionNone,
+			TotalSteps:     0,
+			Stages:         []schema.PipelineStageNode{},
+		}
 	}
 
-	attentionLevel, attentionReason, focusStage := derivePipelineAttention(in.ThreadStatus, idx, tracker, orderedModes)
+	gateByMode := indexGatesByMode(in.WorkflowGates)
+	allStages := make([]schema.PipelineStageNode, 0, len(steps))
+	var tracker stepTracker
+
+	for i := range steps {
+		isCurrent := i == len(steps)-1
+		node, pendingMsg := buildExecutionStepNode(steps, i, isCurrent, in, sessModeByID, gateByMode, now)
+		tracker.record(node, pendingMsg, in.ThreadStatus)
+		allStages = append(allStages, node)
+	}
+
+	attentionLevel, attentionReason, focusStepID, focusStage := deriveExecutionTrailAttention(in.ThreadStatus, allStages, tracker)
+
+	visibleStages := allStages
+	if !in.IncludeDetail && len(allStages) > listThreadsMaxVisibleSteps {
+		visibleStages = allStages[len(allStages)-listThreadsMaxVisibleSteps:]
+	}
 
 	return &schema.ThreadPipelineSummary{
 		AttentionLevel:  attentionLevel,
 		AttentionReason: attentionReason,
-		HasEscalation:   in.ThreadStatus != threadStatusClosed && idx.hasPendingEscalation,
+		HasEscalation:   in.ThreadStatus != threadStatusClosed && tracker.hasPendingEscalation,
 		TotalDenyCount:  tracker.totalDenyCount,
 		FocusStage:      focusStage,
-		Stages:          stages,
+		FocusStepID:     focusStepID,
+		TotalSteps:      len(allStages),
+		Stages:          visibleStages,
 	}
 }
 
-func indexThreadMessages(msgs []schema.Message, sessModeByID map[string]string, capHint int) indexedThreadMessages {
-	res := indexedThreadMessages{
-		sentByMode:      make(map[string][]schema.Message, capHint),
-		recvByMode:      make(map[string][]schema.Message, capHint),
-		latestMsgByMode: make(map[string]schema.Message, capHint),
-		pendingToMode:   make(map[string]schema.Message),
+func deriveExecutionSteps(msgs []schema.Message, sessModeByID map[string]string) []stepDraft {
+	if len(msgs) == 0 {
+		return nil
 	}
-	for _, msg := range msgs {
+	steps := make([]stepDraft, 0, len(msgs)+1)
+	for i := range msgs {
+		msg := msgs[i]
 		fromMode := resolveTargetMode(msg.From, sessModeByID)
+		if fromMode == "" {
+			fromMode = "unknown"
+		}
 		toMode := resolveTargetMode(msg.To, sessModeByID)
-		if fromMode != "" {
-			res.sentByMode[fromMode] = append(res.sentByMode[fromMode], msg)
-			res.latestMsgByMode[fromMode] = msg
+
+		msgCopy := msg
+		if len(steps) > 0 && steps[len(steps)-1].outgoingMsg == nil && steps[len(steps)-1].mode == fromMode {
+			steps[len(steps)-1].outgoingMsg = &msgCopy
+		} else {
+			steps = append(steps, stepDraft{
+				mode:        fromMode,
+				outgoingMsg: &msgCopy,
+			})
 		}
-		if toMode != "" {
-			res.recvByMode[toMode] = append(res.recvByMode[toMode], msg)
-			res.latestMsgByMode[toMode] = msg
+		senderIdx := len(steps) - 1
+
+		if msg.Status == statusRejected {
+			continue
 		}
-		if msg.Status == statusPendingApproval {
-			mCopy := msg
-			res.latestPendingMsg = &mCopy
-			if toMode != "" {
-				res.pendingToMode[toMode] = msg
-			}
-			if msg.Details != nil && msg.Details.Escalation {
-				res.hasPendingEscalation = true
-			}
+		if (msg.Status == statusSent || msg.Status == statusPendingApproval) && toMode != "" && toMode != "all" {
+			steps[senderIdx].outgoingHasTarget = true
+			steps = append(steps, stepDraft{
+				mode:        toMode,
+				incomingMsg: &msgCopy,
+			})
 		}
 	}
-	if len(msgs) > 0 {
-		last := msgs[len(msgs)-1]
-		res.latestThreadMsg = &last
+
+	for i := range steps {
+		steps[i].stepIndex = i + 1
+		steps[i].stepID = fmt.Sprintf("step-%d", i+1)
 	}
-	return res
+	return steps
 }
 
 func buildSessionModeIndex(activeSessions []schema.SessionView) map[string]string {
@@ -147,73 +165,94 @@ func indexGatesByMode(wfGates *schema.ThreadGateStatusResponse) map[string]schem
 	return gateByMode
 }
 
-func buildPipelineStageNode(
-	mode string,
+func stepPrimaryMessage(step stepDraft) *schema.Message {
+	if step.outgoingMsg != nil {
+		return step.outgoingMsg
+	}
+	return step.incomingMsg
+}
+
+func stepPendingMessage(step stepDraft) *schema.Message {
+	if step.outgoingMsg != nil && !step.outgoingHasTarget && step.outgoingMsg.Status == statusPendingApproval {
+		return step.outgoingMsg
+	}
+	if step.incomingMsg != nil && step.incomingMsg.Status == statusPendingApproval {
+		return step.incomingMsg
+	}
+	return nil
+}
+
+func isBroadcastPending(step stepDraft, pendingMsg *schema.Message) bool {
+	return pendingMsg != nil && step.outgoingMsg != nil && !step.outgoingHasTarget && pendingMsg.ID == step.outgoingMsg.ID
+}
+
+func isEscalationMessage(msg *schema.Message) bool {
+	return msg != nil && msg.Status == statusPendingApproval && msg.Details != nil && msg.Details.Escalation
+}
+
+func hasLaterRetryBySameMode(steps []stepDraft, idx int, mode string) bool {
+	for j := idx + 1; j < len(steps); j++ {
+		if steps[j].mode == mode && steps[j].outgoingMsg != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func buildExecutionStepNode(
+	steps []stepDraft,
+	idx int,
+	isCurrent bool,
 	in pipelineBuildInput,
-	idx indexedThreadMessages,
+	sessModeByID map[string]string,
 	gateByMode map[string]schema.WorkflowGateStatusView,
 	now time.Time,
-) schema.PipelineStageNode {
+) (schema.PipelineStageNode, *schema.Message) {
+	step := steps[idx]
+	primaryMsg := stepPrimaryMessage(step)
+	pendingMsg := stepPendingMessage(step)
+
 	node := schema.PipelineStageNode{
-		Mode:  mode,
-		State: schema.PipelineStageIdle,
+		StepID:    step.stepID,
+		StepIndex: step.stepIndex,
+		Mode:      step.mode,
+		State:     schema.PipelineStagePassed,
+		IsCurrent: isCurrent,
 	}
-	if lm, ok := idx.latestMsgByMode[mode]; ok {
-		node.LatestMessageID = lm.ID
+	if primaryMsg != nil {
+		node.LatestMessageID = primaryMsg.ID
+		node.HandoffType = primaryMsg.Type
 	}
 
-	gate, hasGate := gateByMode[mode]
-	if hasGate {
-		node.GateName = gate.Name
-		node.GateInvalidated = gate.Invalidated
-	}
+	gate, hasGate := gateByMode[step.mode]
+	applyStepGateMetadata(&node, gate, hasGate, in.WorkflowGates, isCurrent)
 
 	var (
 		boundSess    *schema.SessionView
 		sessSwitched bool
 	)
-	if in.ThreadStatus != threadStatusClosed {
-		boundSess, sessSwitched = findBoundSessionForStage(mode, in.RootID, idx.sentByMode[mode], idx.recvByMode[mode], in.ActiveSessions, in.MsgRootByID)
-		if boundSess != nil {
-			node.SessionID = boundSess.ID
-			effAct, effTool := effectiveActivity(*boundSess, now)
-			if effAct == schema.ActivityStateWorking {
-				node.ActiveTool = effTool
-			}
-			if boundSess.ViolationCount > 0 {
-				node.DenyCount = boundSess.ViolationCount
-			}
-		}
+	if isCurrent && in.ThreadStatus != threadStatusClosed {
+		boundSess, sessSwitched = bindCurrentStepSession(&node, step, in, now)
 	}
 
-	var latestModeMsg *schema.Message
-	if lm, ok := idx.latestMsgByMode[mode]; ok {
-		lmCopy := lm
-		latestModeMsg = &lmCopy
-	}
-
-	pendingMsg, hasPendingForMode := idx.pendingToMode[mode]
-	node.State, node.Reason = deriveStageState(stageStateContext{
-		Mode:              mode,
-		ThreadStatus:      in.ThreadStatus,
-		SentMsgs:          idx.sentByMode[mode],
-		RecvMsgs:          idx.recvByMode[mode],
-		LatestModeMsg:     latestModeMsg,
-		LatestThreadMsg:   idx.latestThreadMsg,
-		HasPendingForMode: hasPendingForMode,
-		PendingMsg:        pendingMsg,
-		HasGate:           hasGate,
-		Gate:              gate,
-		BoundSession:      boundSess,
-		Now:               now,
+	node.State, node.Reason = deriveStepState(stepStateContext{
+		Steps:        steps,
+		Index:        idx,
+		Step:         step,
+		IsCurrent:    isCurrent,
+		ThreadStatus: in.ThreadStatus,
+		PendingMsg:   pendingMsg,
+		HasGate:      hasGate,
+		Gate:         gate,
+		BoundSession: boundSess,
+		Now:          now,
 	})
 
 	if in.IncludeDetail {
-		node.Guardrails = buildStageGuardrails(stageGuardrailInput{
-			Mode:            mode,
+		node.Guardrails = buildStepGuardrails(stepGuardrailInput{
+			Step:            step,
+			IsCurrent:       isCurrent,
 			ThreadStatus:    in.ThreadStatus,
-			SentMsgs:        idx.sentByMode[mode],
-			RecvMsgs:        idx.recvByMode[mode],
 			HasGate:         hasGate,
 			Gate:            gate,
 			WorkflowGates:   in.WorkflowGates,
@@ -222,72 +261,128 @@ func buildPipelineStageNode(
 			PolicySnapshot:  in.PolicySnapshot,
 			Semantics:       in.Semantics,
 		})
-		node.Artifact = buildStageArtifact(idx.sentByMode[mode])
+		node.Artifact = buildStepArtifact(step, sessModeByID)
 	}
-	return node
+
+	return node, pendingMsg
 }
 
-func (t *stageTracker) record(node schema.PipelineStageNode) {
+func applyStepGateMetadata(
+	node *schema.PipelineStageNode,
+	gate schema.WorkflowGateStatusView,
+	hasGate bool,
+	wfGates *schema.ThreadGateStatusResponse,
+	isCurrent bool,
+) {
+	if matched, invalidated, ok := findGateMatchedByTicket(wfGates, node.LatestMessageID); ok {
+		node.GateName = matched.Name
+		if invalidated {
+			node.GateInvalidated = true
+		}
+		return
+	}
+	if !hasGate || !isCurrent {
+		return
+	}
+	node.GateName = gate.Name
+	if gate.Applicable && gate.Invalidated && !gate.Satisfied {
+		node.GateInvalidated = true
+	}
+}
+
+func findGateMatchedByTicket(
+	wfGates *schema.ThreadGateStatusResponse,
+	stepMsgID string,
+) (gate schema.WorkflowGateStatusView, invalidated bool, ok bool) {
+	if wfGates == nil || !wfGates.Enabled || stepMsgID == "" {
+		return schema.WorkflowGateStatusView{}, false, false
+	}
+	for _, g := range wfGates.Gates {
+		if g.Applicable && g.InvalidatedByTicketID == stepMsgID {
+			return g, true, true
+		}
+	}
+	for _, g := range wfGates.Gates {
+		if g.Applicable && g.SatisfiedByTicketID == stepMsgID {
+			return g, false, true
+		}
+	}
+	return schema.WorkflowGateStatusView{}, false, false
+}
+
+func bindCurrentStepSession(
+	node *schema.PipelineStageNode,
+	step stepDraft,
+	in pipelineBuildInput,
+	now time.Time,
+) (*schema.SessionView, bool) {
+	boundSess, sessSwitched := findBoundSessionForStep(step, in.RootID, in.ActiveSessions, in.MsgRootByID)
+	if boundSess == nil {
+		return nil, sessSwitched
+	}
+	node.SessionID = boundSess.ID
+	effAct, effTool := effectiveActivity(*boundSess, now)
+	if effAct == schema.ActivityStateWorking {
+		node.ActiveTool = effTool
+	}
+	if boundSess.ViolationCount > 0 {
+		node.DenyCount = boundSess.ViolationCount
+	}
+	return boundSess, sessSwitched
+}
+
+func (t *stepTracker) record(node schema.PipelineStageNode, pendingMsg *schema.Message, threadStatus string) {
 	t.totalDenyCount += node.DenyCount
+	if threadStatus != threadStatusClosed && isEscalationMessage(pendingMsg) {
+		t.hasPendingEscalation = true
+	}
+	nodeCopy := node
 	switch node.State {
 	case schema.PipelineStageBlocked:
-		if t.firstBlockedStage == "" || (t.firstBlockedStage == "human" && node.Mode != "human") {
-			t.firstBlockedStage = node.Mode
+		if t.blockedStep == nil || (t.blockedStep.Mode == "human" && node.Mode != "human") || node.IsCurrent {
+			t.blockedStep = &nodeCopy
 		}
 	case schema.PipelineStagePaused:
-		if t.firstPausedStage == "" {
-			t.firstPausedStage = node.Mode
+		t.pausedStep = &nodeCopy
+		if pendingMsg != nil {
+			mCopy := *pendingMsg
+			t.pausedPendingMsg = &mCopy
+		} else {
+			t.pausedPendingMsg = nil
 		}
-	case schema.PipelineStageRunning:
-		if t.firstRunningStage == "" {
-			t.firstRunningStage = node.Mode
-		}
-	case schema.PipelineStageInvalidated:
-		if t.firstInvalidatedStage == "" {
-			t.firstInvalidatedStage = node.Mode
-		}
-	case schema.PipelineStagePassed:
-		t.latestPassedStage = node.Mode
 	}
 }
 
-func derivePipelineAttention(
+func deriveExecutionTrailAttention(
 	threadStatus string,
-	idx indexedThreadMessages,
-	tracker stageTracker,
-	orderedModes []string,
-) (schema.AttentionLevel, string, string) {
+	allStages []schema.PipelineStageNode,
+	tracker stepTracker,
+) (schema.AttentionLevel, string, string, string) {
 	level := schema.AttentionNone
 	reason := ""
-	focusStage := ""
+	var focusNode *schema.PipelineStageNode
 
 	if threadStatus != threadStatusClosed {
 		switch {
-		case tracker.firstBlockedStage != "" || idx.hasPendingEscalation || tracker.totalDenyCount > 0:
+		case tracker.blockedStep != nil || tracker.hasPendingEscalation || tracker.totalDenyCount > 0:
 			level = schema.AttentionBlocked
-			reason = blockedAttentionReason(idx.hasPendingEscalation, tracker.totalDenyCount)
-			focusStage = tracker.firstBlockedStage
-			if focusStage == "" && idx.hasPendingEscalation {
-				focusStage = "human"
-			}
-		case tracker.firstPausedStage != "":
+			reason = blockedAttentionReason(tracker.hasPendingEscalation, tracker.totalDenyCount)
+			focusNode = tracker.blockedStep
+		case tracker.pausedStep != nil:
 			level = schema.AttentionWait
-			reason = pausedAttentionReason(tracker.firstPausedStage, idx.pendingToMode)
-			focusStage = tracker.firstPausedStage
-		case idx.latestPendingMsg != nil:
-			level = schema.AttentionWait
-			if len(idx.latestPendingMsg.Targets) > 0 {
-				reason = "승인 대기 · Scope Lock"
-			} else {
-				reason = "승인 대기"
-			}
+			reason = pausedStepAttentionReason(tracker.pausedStep.Mode, tracker.pausedPendingMsg)
+			focusNode = tracker.pausedStep
 		}
 	}
 
-	if focusStage == "" {
-		focusStage = fallbackFocusStage(tracker, orderedModes)
+	if focusNode == nil && len(allStages) > 0 {
+		last := allStages[len(allStages)-1]
+		focusNode = &last
 	}
-	return level, reason, focusStage
+	if focusNode == nil {
+		return level, reason, "", ""
+	}
+	return level, reason, focusNode.StepID, focusNode.Mode
 }
 
 func blockedAttentionReason(hasPendingEscalation bool, totalDenyCount int) string {
@@ -301,83 +396,106 @@ func blockedAttentionReason(hasPendingEscalation bool, totalDenyCount int) strin
 	}
 }
 
-func pausedAttentionReason(pausedStage string, pendingToMode map[string]schema.Message) string {
-	pMsg, ok := pendingToMode[pausedStage]
-	if !ok {
+func pausedStepAttentionReason(mode string, pendingMsg *schema.Message) string {
+	if pendingMsg == nil {
 		return "세션 일시정지"
 	}
 	switch {
-	case pausedStage == "human":
+	case mode == "human":
 		return "최종 보고"
-	case len(pMsg.Targets) > 0:
+	case len(pendingMsg.Targets) > 0:
 		return "승인 대기 · Scope Lock"
 	default:
 		return "승인 대기"
 	}
 }
 
-func fallbackFocusStage(tracker stageTracker, orderedModes []string) string {
-	switch {
-	case tracker.firstRunningStage != "":
-		return tracker.firstRunningStage
-	case tracker.firstInvalidatedStage != "":
-		return tracker.firstInvalidatedStage
-	case tracker.latestPassedStage != "":
-		return tracker.latestPassedStage
-	case len(orderedModes) > 0:
-		return orderedModes[0]
-	default:
-		return ""
+type stepStateContext struct {
+	Steps        []stepDraft
+	Index        int
+	Step         stepDraft
+	IsCurrent    bool
+	ThreadStatus string
+	PendingMsg   *schema.Message
+	HasGate      bool
+	Gate         schema.WorkflowGateStatusView
+	BoundSession *schema.SessionView
+	Now          time.Time
+}
+
+func deriveStepState(ctx stepStateContext) (schema.PipelineStageState, string) {
+	if !ctx.IsCurrent {
+		return derivePastStepState(ctx)
 	}
+	return deriveCurrentStepState(ctx)
 }
 
-type stageStateContext struct {
-	Mode              string
-	ThreadStatus      string
-	SentMsgs          []schema.Message
-	RecvMsgs          []schema.Message
-	LatestModeMsg     *schema.Message
-	LatestThreadMsg   *schema.Message
-	HasPendingForMode bool
-	PendingMsg        schema.Message
-	HasGate           bool
-	Gate              schema.WorkflowGateStatusView
-	BoundSession      *schema.SessionView
-	Now               time.Time
+func derivePastStepState(ctx stepStateContext) (schema.PipelineStageState, string) {
+	if ctx.PendingMsg != nil && ctx.ThreadStatus != threadStatusClosed {
+		if isEscalationMessage(ctx.PendingMsg) {
+			return schema.PipelineStageBlocked, "에스컬레이션 판단 대기"
+		}
+		return schema.PipelineStagePaused, pendingReasonForStep(ctx.Step, ctx.PendingMsg)
+	}
+	if ctx.Step.outgoingMsg != nil && ctx.Step.outgoingMsg.Status == statusRejected {
+		switch {
+		case hasLaterRetryBySameMode(ctx.Steps, ctx.Index, ctx.Step.mode):
+			return schema.PipelineStageInvalidated, "반려 후 재시도됨"
+		case ctx.ThreadStatus == threadStatusClosed:
+			return schema.PipelineStageInvalidated, "반려됨 (종료)"
+		default:
+			return schema.PipelineStageInvalidated, "반려됨 (후속 진행)"
+		}
+	}
+	if ctx.Step.mode == "human" {
+		return schema.PipelineStagePassed, "운영자 확인 완료"
+	}
+	return schema.PipelineStagePassed, "단계 전달 완료"
 }
 
-// deriveStageState applies strict state priority:
+// deriveCurrentStepState applies strict priority for the active tail step:
 // blocked > invalidated > paused > running > passed > idle.
-func deriveStageState(ctx stageStateContext) (schema.PipelineStageState, string) {
-	if reason, ok := deriveBlockedReason(ctx); ok {
+func deriveCurrentStepState(ctx stepStateContext) (schema.PipelineStageState, string) {
+	if ctx.ThreadStatus == threadStatusClosed {
+		return deriveClosedCurrentStepState(ctx.Step)
+	}
+	if reason, ok := deriveCurrentBlockedReason(ctx); ok {
 		return schema.PipelineStageBlocked, reason
 	}
 	if ctx.HasGate && ctx.Gate.Applicable && ctx.Gate.Invalidated && !ctx.Gate.Satisfied {
 		return schema.PipelineStageInvalidated, fmt.Sprintf("관문 %s 무효화됨", ctx.Gate.Name)
 	}
-	if reason, ok := derivePausedReason(ctx); ok {
+	if reason, ok := deriveCurrentPausedReason(ctx); ok {
 		return schema.PipelineStagePaused, reason
 	}
-	if reason, ok := deriveRunningReason(ctx); ok {
+	if reason, ok := deriveCurrentRunningReason(ctx); ok {
 		return schema.PipelineStageRunning, reason
 	}
-	if reason, ok := derivePassedReason(ctx); ok {
-		return schema.PipelineStagePassed, reason
-	}
-	return schema.PipelineStageIdle, ""
+	return schema.PipelineStagePassed, deriveCurrentPassedReason(ctx.Step)
 }
 
-func deriveBlockedReason(ctx stageStateContext) (string, bool) {
-	if ctx.ThreadStatus == threadStatusClosed {
-		return "", false
+func deriveClosedCurrentStepState(step stepDraft) (schema.PipelineStageState, string) {
+	if step.outgoingMsg != nil && step.outgoingMsg.Status == statusRejected {
+		return schema.PipelineStageInvalidated, "반려됨 (종료)"
 	}
-	if ctx.Mode == "human" {
-		if ctx.HasPendingForMode && ctx.PendingMsg.Details != nil && ctx.PendingMsg.Details.Escalation {
-			return "에스컬레이션 판단 대기", true
-		}
-		return "", false
+	if step.mode == "human" {
+		return schema.PipelineStagePassed, "종료 완료"
 	}
-	if ctx.BoundSession != nil {
+	return schema.PipelineStagePassed, "단계 전달 완료"
+}
+
+func deriveCurrentPassedReason(step stepDraft) string {
+	if step.mode == "human" && step.incomingMsg != nil && step.incomingMsg.Status == statusSent {
+		return "운영자 확인 완료"
+	}
+	return "단계 전달 완료"
+}
+
+func deriveCurrentBlockedReason(ctx stepStateContext) (string, bool) {
+	if isEscalationMessage(ctx.PendingMsg) {
+		return "에스컬레이션 판단 대기", true
+	}
+	if ctx.Step.mode != "human" && ctx.BoundSession != nil {
 		if ctx.BoundSession.ViolationCount > 0 {
 			return fmt.Sprintf("정책 위반 DENY %d건", ctx.BoundSession.ViolationCount), true
 		}
@@ -385,29 +503,15 @@ func deriveBlockedReason(ctx stageStateContext) (string, bool) {
 			return "연속 정책 차단(DENY)", true
 		}
 	}
-	if len(ctx.SentMsgs) > 0 {
-		lastSent := ctx.SentMsgs[len(ctx.SentMsgs)-1]
-		if lastSent.Status == statusRejected &&
-			(ctx.LatestModeMsg == nil || ctx.LatestModeMsg.ID == lastSent.ID) {
-			return "핸드오프 반려됨", true
-		}
+	if ctx.Step.outgoingMsg != nil && ctx.Step.outgoingMsg.Status == statusRejected {
+		return "핸드오프 반려됨", true
 	}
 	return "", false
 }
 
-func derivePausedReason(ctx stageStateContext) (string, bool) {
-	if ctx.ThreadStatus == threadStatusClosed {
-		return "", false
-	}
-	if ctx.HasPendingForMode {
-		switch {
-		case ctx.Mode == "human":
-			return "최종 보고 확인 대기", true
-		case len(ctx.PendingMsg.Targets) > 0:
-			return "승인 대기 · Scope Lock", true
-		default:
-			return "전달 승인 대기", true
-		}
+func deriveCurrentPausedReason(ctx stepStateContext) (string, bool) {
+	if ctx.PendingMsg != nil {
+		return pendingReasonForStep(ctx.Step, ctx.PendingMsg), true
 	}
 	if ctx.BoundSession != nil && ctx.BoundSession.Paused {
 		if reason := strings.TrimSpace(ctx.BoundSession.PauseReason); reason != "" {
@@ -418,8 +522,25 @@ func derivePausedReason(ctx stageStateContext) (string, bool) {
 	return "", false
 }
 
-func deriveRunningReason(ctx stageStateContext) (string, bool) {
-	if ctx.ThreadStatus == threadStatusClosed || ctx.Mode == "human" {
+func pendingReasonForStep(step stepDraft, pendingMsg *schema.Message) string {
+	if isBroadcastPending(step, pendingMsg) {
+		if len(pendingMsg.Targets) > 0 {
+			return "승인 대기 · Scope Lock"
+		}
+		return "전체 전달 승인 대기"
+	}
+	switch {
+	case step.mode == "human":
+		return "최종 보고 확인 대기"
+	case len(pendingMsg.Targets) > 0:
+		return "승인 대기 · Scope Lock"
+	default:
+		return "전달 승인 대기"
+	}
+}
+
+func deriveCurrentRunningReason(ctx stepStateContext) (string, bool) {
+	if ctx.Step.mode == "human" {
 		return "", false
 	}
 	if ctx.BoundSession != nil && effectiveActivityState(*ctx.BoundSession, ctx.Now) == schema.ActivityStateWorking {
@@ -428,42 +549,16 @@ func deriveRunningReason(ctx stageStateContext) (string, bool) {
 		}
 		return "작업 수행 중", true
 	}
-	if ctx.LatestThreadMsg != nil &&
-		ctx.LatestThreadMsg.Status == statusSent &&
-		normalizePipelineMode(ctx.LatestThreadMsg.To.Mode) == ctx.Mode {
+	if ctx.Step.incomingMsg != nil && ctx.Step.incomingMsg.Status == statusSent && ctx.Step.outgoingMsg == nil {
 		return "작업 수신 및 진행 중", true
 	}
 	return "", false
 }
 
-func derivePassedReason(ctx stageStateContext) (string, bool) {
-	if ctx.Mode == "human" {
-		if ctx.ThreadStatus == threadStatusClosed {
-			return "종료 완료", true
-		}
-		for _, m := range ctx.RecvMsgs {
-			if m.Status == statusSent {
-				return "운영자 확인 완료", true
-			}
-		}
-		return "", false
-	}
-	if ctx.HasGate && ctx.Gate.Applicable && ctx.Gate.Satisfied && !ctx.Gate.Invalidated {
-		return fmt.Sprintf("관문 %s 통과", ctx.Gate.Name), true
-	}
-	for _, m := range ctx.SentMsgs {
-		if m.Status == statusSent || m.Status == statusPendingApproval {
-			return "단계 전달 완료", true
-		}
-	}
-	return "", false
-}
-
-type stageGuardrailInput struct {
-	Mode            string
+type stepGuardrailInput struct {
+	Step            stepDraft
+	IsCurrent       bool
 	ThreadStatus    string
-	SentMsgs        []schema.Message
-	RecvMsgs        []schema.Message
 	HasGate         bool
 	Gate            schema.WorkflowGateStatusView
 	WorkflowGates   *schema.ThreadGateStatusResponse
@@ -473,77 +568,94 @@ type stageGuardrailInput struct {
 	Semantics       *schema.ModeSemanticsResponse
 }
 
-func buildStageGuardrails(in stageGuardrailInput) []schema.StageGuardrailCheck {
+func buildStepGuardrails(in stepGuardrailInput) []schema.StageGuardrailCheck {
 	checks := make([]schema.StageGuardrailCheck, 0, 8)
-	if g, ok := buildWorkflowGateGuardrail(in); ok {
+	if g, ok := buildStepWorkflowGateGuardrail(in); ok {
 		checks = append(checks, g)
 	}
-	if g, ok := buildApprovalGuardrail(in); ok {
+	if g, ok := buildStepApprovalGuardrail(in); ok {
 		checks = append(checks, g)
 	}
-	if g, ok := buildScopeLockGuardrail(in); ok {
+	if g, ok := buildStepScopeLockGuardrail(in); ok {
 		checks = append(checks, g)
 	}
-	checks = append(checks, buildPolicyGuardrails(in)...)
-	checks = append(checks, buildSemanticGuardrails(in)...)
+	checks = append(checks, buildStepPolicyGuardrails(in)...)
+	checks = append(checks, buildStepSemanticGuardrails(in)...)
 	return checks
 }
 
-func buildWorkflowGateGuardrail(in stageGuardrailInput) (schema.StageGuardrailCheck, bool) {
+func buildStepWorkflowGateGuardrail(in stepGuardrailInput) (schema.StageGuardrailCheck, bool) {
 	if in.WorkflowGates == nil || !in.WorkflowGates.Enabled {
 		return schema.StageGuardrailCheck{}, false
 	}
-	if !in.HasGate {
-		if len(in.SentMsgs) == 0 {
-			return schema.StageGuardrailCheck{}, false
+
+	stepMsgID := ""
+	if primary := stepPrimaryMessage(in.Step); primary != nil {
+		stepMsgID = primary.ID
+	}
+
+	if matched, invalidated, ok := findGateMatchedByTicket(in.WorkflowGates, stepMsgID); ok {
+		if invalidated {
+			return schema.StageGuardrailCheck{
+				Kind:     schema.GuardrailDeterministic,
+				Category: "workflow_gate",
+				Label:    "워크플로우 관문 (AG-17)",
+				Status:   schema.GuardrailCheckViolated,
+				Detail:   fmt.Sprintf("관문 '%s' 무효화됨 — 재검증 필요", matched.Name),
+			}, true
 		}
 		return schema.StageGuardrailCheck{
 			Kind:     schema.GuardrailDeterministic,
 			Category: "workflow_gate",
-			Label:    "워크플로우 전이 (AG-17)",
+			Label:    "워크플로우 관문 (AG-17)",
 			Status:   schema.GuardrailCheckApplied,
-			Detail:   fmt.Sprintf("v%d 전이 규칙 검증 통과", in.WorkflowGates.Version),
+			Detail:   fmt.Sprintf("관문 '%s' 충족 (SQLite 영속)", matched.Name),
 		}, true
 	}
-	switch {
-	case !in.Gate.Applicable:
+
+	if in.IsCurrent && in.HasGate && in.Gate.Applicable {
+		switch {
+		case in.Gate.Invalidated && !in.Gate.Satisfied:
+			return schema.StageGuardrailCheck{
+				Kind:     schema.GuardrailDeterministic,
+				Category: "workflow_gate",
+				Label:    "워크플로우 관문 (AG-17)",
+				Status:   schema.GuardrailCheckViolated,
+				Detail:   fmt.Sprintf("관문 '%s' 무효화됨 — 재검증 필요", in.Gate.Name),
+			}, true
+		case in.Gate.Satisfied:
+			return schema.StageGuardrailCheck{
+				Kind:     schema.GuardrailDeterministic,
+				Category: "workflow_gate",
+				Label:    "워크플로우 관문 (AG-17)",
+				Status:   schema.GuardrailCheckApplied,
+				Detail:   fmt.Sprintf("관문 '%s' 충족 (SQLite 영속)", in.Gate.Name),
+			}, true
+		default:
+			return schema.StageGuardrailCheck{
+				Kind:     schema.GuardrailDeterministic,
+				Category: "workflow_gate",
+				Label:    "워크플로우 관문 (AG-17)",
+				Status:   schema.GuardrailCheckPending,
+				Detail:   fmt.Sprintf("관문 '%s' 미충족 (대기 중)", in.Gate.Name),
+			}, true
+		}
+	}
+
+	if in.Step.outgoingMsg == nil {
 		return schema.StageGuardrailCheck{}, false
-	case in.Gate.Invalidated && !in.Gate.Satisfied:
-		return schema.StageGuardrailCheck{
-			Kind:     schema.GuardrailDeterministic,
-			Category: "workflow_gate",
-			Label:    "워크플로우 관문 (AG-17)",
-			Status:   schema.GuardrailCheckViolated,
-			Detail:   fmt.Sprintf("관문 '%s' 무효화됨 — 재검증 필요", in.Gate.Name),
-		}, true
-	case in.Gate.Satisfied:
-		return schema.StageGuardrailCheck{
-			Kind:     schema.GuardrailDeterministic,
-			Category: "workflow_gate",
-			Label:    "워크플로우 관문 (AG-17)",
-			Status:   schema.GuardrailCheckApplied,
-			Detail:   fmt.Sprintf("관문 '%s' 충족 (SQLite 영속)", in.Gate.Name),
-		}, true
-	default:
-		return schema.StageGuardrailCheck{
-			Kind:     schema.GuardrailDeterministic,
-			Category: "workflow_gate",
-			Label:    "워크플로우 관문 (AG-17)",
-			Status:   schema.GuardrailCheckPending,
-			Detail:   fmt.Sprintf("관문 '%s' 미충족 (대기 중)", in.Gate.Name),
-		}, true
 	}
+	return schema.StageGuardrailCheck{
+		Kind:     schema.GuardrailDeterministic,
+		Category: "workflow_gate",
+		Label:    "워크플로우 전이 (AG-17)",
+		Status:   schema.GuardrailCheckApplied,
+		Detail:   fmt.Sprintf("v%d 전이 규칙 검증 통과", in.WorkflowGates.Version),
+	}, true
 }
 
-func buildApprovalGuardrail(in stageGuardrailInput) (schema.StageGuardrailCheck, bool) {
-	var refMsg *schema.Message
-	if in.Mode == "human" && len(in.RecvMsgs) > 0 {
-		m := in.RecvMsgs[len(in.RecvMsgs)-1]
-		refMsg = &m
-	} else if len(in.SentMsgs) > 0 {
-		m := in.SentMsgs[len(in.SentMsgs)-1]
-		refMsg = &m
-	}
+func buildStepApprovalGuardrail(in stepGuardrailInput) (schema.StageGuardrailCheck, bool) {
+	refMsg := stepPrimaryMessage(in.Step)
 	if refMsg == nil {
 		return schema.StageGuardrailCheck{}, false
 	}
@@ -584,14 +696,12 @@ func buildApprovalGuardrail(in stageGuardrailInput) (schema.StageGuardrailCheck,
 	}
 }
 
-func buildScopeLockGuardrail(in stageGuardrailInput) (schema.StageGuardrailCheck, bool) {
+func buildStepScopeLockGuardrail(in stepGuardrailInput) (schema.StageGuardrailCheck, bool) {
 	var scopePaths []string
-	if in.BoundSession != nil && len(in.BoundSession.AllowedWritePaths) > 0 {
+	if in.IsCurrent && in.BoundSession != nil && len(in.BoundSession.AllowedWritePaths) > 0 {
 		scopePaths = in.BoundSession.AllowedWritePaths
-	} else if len(in.RecvMsgs) > 0 {
-		if targets := in.RecvMsgs[len(in.RecvMsgs)-1].Targets; len(targets) > 0 {
-			scopePaths = targets
-		}
+	} else if in.Step.incomingMsg != nil && len(in.Step.incomingMsg.Targets) > 0 {
+		scopePaths = in.Step.incomingMsg.Targets
 	}
 	if len(scopePaths) == 0 {
 		return schema.StageGuardrailCheck{}, false
@@ -605,12 +715,23 @@ func buildScopeLockGuardrail(in stageGuardrailInput) (schema.StageGuardrailCheck
 	}, true
 }
 
-func buildPolicyGuardrails(in stageGuardrailInput) []schema.StageGuardrailCheck {
-	if in.Mode == "human" {
+func buildStepPolicyGuardrails(in stepGuardrailInput) []schema.StageGuardrailCheck {
+	if in.Step.mode == "human" {
 		return nil
 	}
 	out := make([]schema.StageGuardrailCheck, 0, 2)
-	ruleCount := countPolicyRulesForMode(in.PolicySnapshot, in.Mode)
+	ruleCount := countPolicyRulesForMode(in.PolicySnapshot, in.Step.mode)
+
+	if !in.IsCurrent {
+		out = append(out, schema.StageGuardrailCheck{
+			Kind:     schema.GuardrailDeterministic,
+			Category: "policy",
+			Label:    "정책 샌드박스 (guard-policy.yaml)",
+			Status:   schema.GuardrailCheckUnobserved,
+			Detail:   fmt.Sprintf("과거 완료 단계 · 실시간 세션 로그 미보존 (규칙 %d건)", ruleCount),
+		})
+		return out
+	}
 
 	switch {
 	case in.ThreadStatus == threadStatusClosed:
@@ -640,7 +761,7 @@ func buildPolicyGuardrails(in stageGuardrailInput) []schema.StageGuardrailCheck 
 				Detail:   fmt.Sprintf("규칙 %d건 활성 · DENY 0건", ruleCount),
 			})
 		}
-	case len(in.SentMsgs) > 0 || len(in.RecvMsgs) > 0:
+	default:
 		reason := "세션 종료"
 		if in.SessionSwitched {
 			reason = "타 스레드 전환"
@@ -666,11 +787,11 @@ func buildPolicyGuardrails(in stageGuardrailInput) []schema.StageGuardrailCheck 
 	return out
 }
 
-func buildSemanticGuardrails(in stageGuardrailInput) []schema.StageGuardrailCheck {
+func buildStepSemanticGuardrails(in stepGuardrailInput) []schema.StageGuardrailCheck {
 	out := make([]schema.StageGuardrailCheck, 0, 3)
 
-	if in.Mode != "human" && in.Semantics != nil {
-		if spec, ok := lookupModeSemantics(in.Semantics.Effective.Modes, in.Mode); ok {
+	if in.Step.mode != "human" && in.Semantics != nil {
+		if spec, ok := lookupModeSemantics(in.Semantics.Effective.Modes, in.Step.mode); ok {
 			label := "모드 시맨틱 (AG-16)"
 			if title := strings.TrimSpace(spec.Title); title != "" {
 				label = fmt.Sprintf("모드 시맨틱 · %s", title)
@@ -689,48 +810,71 @@ func buildSemanticGuardrails(in stageGuardrailInput) []schema.StageGuardrailChec
 		}
 	}
 
-	if directive := latestApproveComment(in.RecvMsgs, in.SentMsgs); directive != "" {
-		out = append(out, schema.StageGuardrailCheck{
-			Kind:     schema.GuardrailSemantic,
-			Category: "directive",
-			Label:    "운영자 지시어 (AG-14)",
-			Status:   schema.GuardrailCheckApplied,
-			Detail:   truncateRunes(directive, 180),
-		})
+	if in.Step.incomingMsg != nil {
+		if directive := strings.TrimSpace(in.Step.incomingMsg.ApproveComment); directive != "" {
+			out = append(out, schema.StageGuardrailCheck{
+				Kind:     schema.GuardrailSemantic,
+				Category: "directive",
+				Label:    "운영자 지시어 (AG-14)",
+				Status:   schema.GuardrailCheckApplied,
+				Detail:   truncateRunes(directive, 180),
+			})
+		}
 	}
 
-	if len(in.SentMsgs) > 0 {
-		latestSent := in.SentMsgs[len(in.SentMsgs)-1]
+	if in.Step.outgoingMsg != nil {
 		out = append(out, schema.StageGuardrailCheck{
 			Kind:     schema.GuardrailSemantic,
 			Category: "ai_report",
 			Label:    "AI 단계 보고 요약",
 			Status:   schema.GuardrailCheckApplied,
-			Detail:   truncateRunes(strings.TrimSpace(latestSent.Summary), 180),
+			Detail:   truncateRunes(strings.TrimSpace(in.Step.outgoingMsg.Summary), 180),
 		})
 	}
 	return out
 }
 
-func buildStageArtifact(sentMsgs []schema.Message) *schema.StageArtifact {
-	if len(sentMsgs) == 0 {
+func buildStepArtifact(step stepDraft, sessModeByID map[string]string) *schema.StageArtifact {
+	var (
+		msg       *schema.Message
+		direction string
+	)
+	switch {
+	case step.outgoingMsg != nil:
+		msg = step.outgoingMsg
+		direction = "outgoing"
+	case step.incomingMsg != nil:
+		msg = step.incomingMsg
+		direction = "incoming"
+	default:
 		return nil
 	}
-	latest := sentMsgs[len(sentMsgs)-1]
+
+	fromMode := resolveTargetMode(msg.From, sessModeByID)
+	if fromMode == "" {
+		fromMode = normalizePipelineMode(msg.From.Mode)
+	}
+	toMode := resolveTargetMode(msg.To, sessModeByID)
+	if toMode == "" {
+		toMode = normalizePipelineMode(msg.To.Mode)
+	}
+
 	return &schema.StageArtifact{
-		MessageID:      latest.ID,
-		FromMode:       normalizePipelineMode(latest.From.Mode),
-		ToMode:         normalizePipelineMode(latest.To.Mode),
-		HandoffType:    latest.Type,
-		Status:         latest.Status,
-		AttemptCount:   len(sentMsgs),
-		Description:    strings.TrimSpace(latest.Summary),
-		DetailsSummary: extractArtifactDetailsSummary(latest),
-		References:     cloneStrings(latest.References),
-		Targets:        cloneStrings(latest.Targets),
-		ApproveComment: strings.TrimSpace(latest.ApproveComment),
-		ApprovalMode:   deriveApprovalMode(latest),
-		BoardPath:      latest.BoardPath,
+		Direction:      direction,
+		MessageID:      msg.ID,
+		FromMode:       fromMode,
+		ToMode:         toMode,
+		HandoffType:    msg.Type,
+		Status:         msg.Status,
+		AttemptCount:   1,
+		Description:    strings.TrimSpace(msg.Summary),
+		DetailsSummary: extractArtifactDetailsSummary(*msg),
+		References:     cloneStrings(msg.References),
+		Targets:        cloneStrings(msg.Targets),
+		ApproveComment: strings.TrimSpace(msg.ApproveComment),
+		RejectReason:   strings.TrimSpace(msg.RejectReason),
+		ApprovalMode:   deriveApprovalMode(*msg),
+		BoardPath:      msg.BoardPath,
 	}
 }
 
@@ -808,61 +952,19 @@ func classifySensitivePath(slashPath string) []string {
 	return tags
 }
 
-func collectOrderedPipelineModes(
-	msgs []schema.Message,
-	sessModeByID map[string]string,
-	wf *schema.WorkflowPolicyResponse,
-	sem *schema.ModeSemanticsResponse,
-) []string {
-	seen := make(map[string]bool, 8)
-	out := make([]string, 0, 8)
-
-	addMode := func(raw string) {
-		m := normalizePipelineMode(raw)
-		if m == "" || m == "all" || m == "human" || m == "user" || seen[m] {
-			return
-		}
-		seen[m] = true
-		out = append(out, m)
-	}
-
-	for _, base := range defaultBasePipelineModes {
-		addMode(base)
-	}
-	if wf != nil {
-		for _, m := range wf.AvailableModes {
-			addMode(m)
-		}
-	}
-	if sem != nil {
-		for _, m := range sem.AvailableModes {
-			addMode(m)
-		}
-	}
-	for _, msg := range msgs {
-		addMode(resolveTargetMode(msg.From, sessModeByID))
-		addMode(resolveTargetMode(msg.To, sessModeByID))
-	}
-
-	out = append(out, "human")
-	return out
-}
-
 func normalizePipelineMode(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
 }
 
-// findBoundSessionForStage returns an active session bound to this thread & stage,
-// or (nil, true) if the stage's known session has switched to a different thread.
-func findBoundSessionForStage(
-	mode string,
+// findBoundSessionForStep returns an active session bound to this thread & current step,
+// or (nil, true) if the step's known session has switched to a different thread.
+func findBoundSessionForStep(
+	step stepDraft,
 	rootID string,
-	sentMsgs []schema.Message,
-	recvMsgs []schema.Message,
 	activeSessions []schema.SessionView,
 	msgRootByID map[string]string,
 ) (bound *schema.SessionView, switched bool) {
-	if mode == "human" || len(activeSessions) == 0 {
+	if step.mode == "human" || len(activeSessions) == 0 {
 		return nil, false
 	}
 
@@ -871,15 +973,19 @@ func findBoundSessionForStage(
 		byID[s.ID] = s
 	}
 
-	if sess, sw, found := matchSessionFromMessages(sentMsgs, true, rootID, byID, msgRootByID); found {
-		return sess, sw
+	if step.outgoingMsg != nil {
+		if sess, sw, found := matchSessionByID(step.outgoingMsg.From.SessionID, true, rootID, byID, msgRootByID); found {
+			return sess, sw
+		}
 	}
-	if sess, sw, found := matchSessionFromMessages(recvMsgs, false, rootID, byID, msgRootByID); found {
-		return sess, sw
+	if step.incomingMsg != nil {
+		if sess, sw, found := matchSessionByID(step.incomingMsg.To.SessionID, false, rootID, byID, msgRootByID); found {
+			return sess, sw
+		}
 	}
 
 	for _, sess := range activeSessions {
-		if normalizePipelineMode(sess.Mode) == mode && resolveSessionActiveRoot(sess, msgRootByID) == rootID {
+		if normalizePipelineMode(sess.Mode) == step.mode && resolveSessionActiveRoot(sess, msgRootByID) == rootID {
 			cp := sess
 			return &cp, false
 		}
@@ -887,36 +993,30 @@ func findBoundSessionForStage(
 	return nil, false
 }
 
-func matchSessionFromMessages(
-	msgs []schema.Message,
+func matchSessionByID(
+	rawSID string,
 	useFrom bool,
 	rootID string,
 	byID map[string]schema.SessionView,
 	msgRootByID map[string]string,
 ) (*schema.SessionView, bool, bool) {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		sid := strings.TrimSpace(msgs[i].To.SessionID)
-		if useFrom {
-			sid = strings.TrimSpace(msgs[i].From.SessionID)
-		}
-		if sid == "" {
-			continue
-		}
-		sess, ok := byID[sid]
-		if !ok {
-			continue
-		}
-		activeRoot := resolveSessionActiveRoot(sess, msgRootByID)
-		if activeRoot != "" && activeRoot != rootID {
-			return nil, true, true
-		}
-		if !useFrom && activeRoot != rootID {
-			continue
-		}
-		cp := sess
-		return &cp, false, true
+	sid := strings.TrimSpace(rawSID)
+	if sid == "" {
+		return nil, false, false
 	}
-	return nil, false, false
+	sess, ok := byID[sid]
+	if !ok {
+		return nil, false, false
+	}
+	activeRoot := resolveSessionActiveRoot(sess, msgRootByID)
+	if activeRoot != "" && activeRoot != rootID {
+		return nil, true, true
+	}
+	if !useFrom && activeRoot != rootID {
+		return nil, false, false
+	}
+	cp := sess
+	return &cp, false, true
 }
 
 func resolveSessionActiveRoot(sess schema.SessionView, msgRootByID map[string]string) string {
@@ -959,20 +1059,6 @@ func lookupModeSemantics(modes map[string]schema.ModeSemanticSpecView, target st
 		}
 	}
 	return schema.ModeSemanticSpecView{}, false
-}
-
-func latestApproveComment(recvMsgs, sentMsgs []schema.Message) string {
-	for i := len(recvMsgs) - 1; i >= 0; i-- {
-		if c := strings.TrimSpace(recvMsgs[i].ApproveComment); c != "" {
-			return c
-		}
-	}
-	for i := len(sentMsgs) - 1; i >= 0; i-- {
-		if c := strings.TrimSpace(sentMsgs[i].ApproveComment); c != "" {
-			return c
-		}
-	}
-	return ""
 }
 
 func deriveApprovalMode(msg schema.Message) string {

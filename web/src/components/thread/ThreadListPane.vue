@@ -73,24 +73,39 @@ function resolvedStages(thread: ThreadSummary): PipelineStageNode[] {
   if (thread.pipeline && thread.pipeline.stages.length > 0) {
     return thread.pipeline.stages;
   }
-  const baseModes = ['plan', 'dev', 'test', 'review', 'human'];
-  const toMode = (thread.latest_to.mode ?? '').toLowerCase();
   const fromMode = (thread.latest_from.mode ?? '').toLowerCase();
-  return baseModes.map((mode) => {
-    if (thread.has_pending_approval && mode === toMode) {
-      return { mode, state: 'paused' };
+  const toMode = (thread.latest_to.mode ?? '').toLowerCase();
+  const hasReceiver = Boolean(toMode && toMode !== 'all');
+  const stages: PipelineStageNode[] = [];
+
+  if (fromMode) {
+    stages.push({
+      step_id: 'step-1',
+      step_index: 1,
+      mode: fromMode,
+      state: !hasReceiver && thread.has_pending_approval ? 'paused' : 'passed',
+      is_current: !hasReceiver,
+    });
+  }
+  if (hasReceiver) {
+    const idx = stages.length + 1;
+    let state: PipelineStageNode['state'] = 'running';
+    if (thread.thread_status === 'closed') {
+      state = 'passed';
+    } else if (thread.has_pending_approval) {
+      state = 'paused';
+    } else if (toMode === 'human') {
+      state = 'passed';
     }
-    if (thread.thread_status === 'closed' && mode === 'human') {
-      return { mode, state: 'passed' };
-    }
-    if (mode === fromMode) {
-      return { mode, state: 'passed' };
-    }
-    if (mode === toMode && thread.thread_status === 'open') {
-      return { mode, state: 'running' };
-    }
-    return { mode, state: 'idle' };
-  });
+    stages.push({
+      step_id: `step-${idx}`,
+      step_index: idx,
+      mode: toMode,
+      state,
+      is_current: true,
+    });
+  }
+  return stages;
 }
 
 function isBlockedThread(thread: ThreadSummary): boolean {
@@ -107,8 +122,9 @@ function primaryCtaLabel(thread: ThreadSummary): string {
   return '검토 · 전달';
 }
 
-function openThreadWithStage(thread: ThreadSummary, stageMode?: string): void {
-  const targetStage = stageMode ?? thread.pipeline?.focus_stage;
+function openThreadWithStage(thread: ThreadSummary, stageKey?: string): void {
+  const targetStage =
+    stageKey ?? thread.pipeline?.focus_step_id ?? thread.pipeline?.focus_stage;
   emit('selectThread', thread.root_id, targetStage);
 }
 </script>
@@ -318,7 +334,12 @@ function openThreadWithStage(thread: ThreadSummary, stageMode?: string): void {
             <div class="flex flex-wrap items-center justify-between gap-3">
               <PipelineGraph
                 :stages="resolvedStages(thread)"
-                @select-stage="(stageMode) => openThreadWithStage(thread, stageMode)"
+                :focused-step-id="thread.pipeline?.focus_step_id"
+                :attention-level="thread.pipeline?.attention_level"
+                :total-steps="thread.pipeline?.total_steps"
+                :max-visible-steps="5"
+                @select-stage="(stageKey) => openThreadWithStage(thread, stageKey)"
+                @expand-trail="openThreadWithStage(thread)"
               />
 
               <div class="flex shrink-0 items-center gap-2 font-mono text-code text-fg-muted">
@@ -373,8 +394,13 @@ function openThreadWithStage(thread: ThreadSummary, stageMode?: string): void {
             <div class="flex flex-wrap items-center justify-between gap-3 lg:justify-end">
               <PipelineGraph
                 :stages="resolvedStages(thread)"
+                :focused-step-id="thread.pipeline?.focus_step_id"
+                :attention-level="thread.pipeline?.attention_level"
+                :total-steps="thread.pipeline?.total_steps"
+                :max-visible-steps="4"
                 compact
-                @select-stage="(stageMode) => openThreadWithStage(thread, stageMode)"
+                @select-stage="(stageKey) => openThreadWithStage(thread, stageKey)"
+                @expand-trail="openThreadWithStage(thread)"
               />
 
               <button
@@ -462,7 +488,12 @@ function openThreadWithStage(thread: ThreadSummary, stageMode?: string): void {
           <div class="flex flex-wrap items-center justify-between gap-3">
             <PipelineGraph
               :stages="resolvedStages(thread)"
-              @select-stage="(stageMode) => openThreadWithStage(thread, stageMode)"
+              :focused-step-id="thread.pipeline?.focus_step_id"
+              :attention-level="thread.pipeline?.attention_level"
+              :total-steps="thread.pipeline?.total_steps"
+              :max-visible-steps="5"
+              @select-stage="(stageKey) => openThreadWithStage(thread, stageKey)"
+              @expand-trail="openThreadWithStage(thread)"
             />
             <div class="flex shrink-0 items-center gap-2 font-mono text-code text-fg-muted">
               <span>{{ formatNodeLabel(thread.latest_from) }} → {{ formatNodeLabel(thread.latest_to) }}</span>
@@ -503,8 +534,13 @@ function openThreadWithStage(thread: ThreadSummary, stageMode?: string): void {
           <div class="flex flex-wrap items-center justify-between gap-3 lg:justify-end">
             <PipelineGraph
               :stages="resolvedStages(thread)"
+              :focused-step-id="thread.pipeline?.focus_step_id"
+              :attention-level="thread.pipeline?.attention_level"
+              :total-steps="thread.pipeline?.total_steps"
+              :max-visible-steps="4"
               compact
-              @select-stage="(stageMode) => openThreadWithStage(thread, stageMode)"
+              @select-stage="(stageKey) => openThreadWithStage(thread, stageKey)"
+              @expand-trail="openThreadWithStage(thread)"
             />
             <button
               type="button"

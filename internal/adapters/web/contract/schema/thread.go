@@ -151,8 +151,9 @@ type StageGuardrailCheck struct {
 	RuleName string               `json:"rule_name,omitempty"`
 }
 
-// StageArtifact represents the handoff context produced by a stage and passed to the next stage/agent.
+// StageArtifact represents the handoff context produced or received by a step.
 type StageArtifact struct {
+	Direction      string   `json:"direction,omitempty"` // "outgoing" | "incoming"
 	MessageID      string   `json:"message_id"`
 	FromMode       string   `json:"from_mode"`
 	ToMode         string   `json:"to_mode"`
@@ -164,14 +165,19 @@ type StageArtifact struct {
 	References     []string `json:"references,omitempty"`
 	Targets        []string `json:"targets,omitempty"`
 	ApproveComment string   `json:"approve_comment,omitempty"`
+	RejectReason   string   `json:"reject_reason,omitempty"`
 	ApprovalMode   string   `json:"approval_mode,omitempty"`
 	BoardPath      string   `json:"board_path,omitempty"`
 }
 
-// PipelineStageNode describes a single stage node along a thread's execution pipeline.
+// PipelineStageNode describes a single chronological step node along a thread's execution trail.
 type PipelineStageNode struct {
+	StepID          string                `json:"step_id,omitempty"`
+	StepIndex       int                   `json:"step_index,omitempty"`
 	Mode            string                `json:"mode"`
 	State           PipelineStageState    `json:"state"`
+	IsCurrent       bool                  `json:"is_current,omitempty"`
+	HandoffType     string                `json:"handoff_type,omitempty"`
 	SessionID       string                `json:"session_id,omitempty"`
 	ActiveTool      string                `json:"active_tool,omitempty"`
 	GateName        string                `json:"gate_name,omitempty"`
@@ -183,13 +189,15 @@ type PipelineStageNode struct {
 	Artifact        *StageArtifact        `json:"artifact,omitempty"`
 }
 
-// ThreadPipelineSummary aggregates pipeline stage states and operator attention signals for a thread.
+// ThreadPipelineSummary aggregates execution trail step states and operator attention signals for a thread.
 type ThreadPipelineSummary struct {
 	AttentionLevel  AttentionLevel      `json:"attention_level"`
 	AttentionReason string              `json:"attention_reason,omitempty"`
 	HasEscalation   bool                `json:"has_escalation,omitempty"`
 	TotalDenyCount  int                 `json:"total_deny_count,omitempty"`
 	FocusStage      string              `json:"focus_stage,omitempty"`
+	FocusStepID     string              `json:"focus_step_id,omitempty"`
+	TotalSteps      int                 `json:"total_steps,omitempty"`
 	Stages          []PipelineStageNode `json:"stages"`
 }
 

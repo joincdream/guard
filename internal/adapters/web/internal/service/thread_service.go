@@ -181,7 +181,6 @@ func (s *threadService) ListThreads(ctx context.Context, filter schema.ThreadFil
 		}
 		activeSessions = list
 	}
-	wfPolicy := s.loadWorkflowPolicy(ctx)
 	semPolicy := s.loadSemanticsPolicy(ctx)
 	msgRootByID := indexMsgRootByID(msgs)
 
@@ -206,7 +205,6 @@ func (s *threadService) ListThreads(ctx context.Context, filter schema.ThreadFil
 			ActiveSessions: activeSessions,
 			MsgRootByID:    msgRootByID,
 			WorkflowGates:  s.evaluateWorkflowGates(ctx, rootID),
-			WorkflowPolicy: wfPolicy,
 			Semantics:      semPolicy,
 			IncludeDetail:  false,
 			Now:            now,
@@ -283,7 +281,6 @@ func (s *threadService) GetThread(ctx context.Context, rootID string) (schema.Th
 		ActiveSessions: activeSessions,
 		MsgRootByID:    msgRootByID,
 		WorkflowGates:  wfGates,
-		WorkflowPolicy: s.loadWorkflowPolicy(ctx),
 		Semantics:      s.loadSemanticsPolicy(ctx),
 		PolicySnapshot: s.loadPolicySnapshot(),
 		IncludeDetail:  true,
@@ -378,17 +375,6 @@ func (s *threadService) evaluateWorkflowGates(ctx context.Context, rootID string
 		return nil
 	}
 	return gates
-}
-
-func (s *threadService) loadWorkflowPolicy(ctx context.Context) *schema.WorkflowPolicyResponse {
-	if s.workflow == nil {
-		return nil
-	}
-	wf, err := s.workflow.Get(ctx)
-	if err != nil {
-		return nil
-	}
-	return &wf
 }
 
 func (s *threadService) loadSemanticsPolicy(ctx context.Context) *schema.ModeSemanticsResponse {

@@ -11,6 +11,7 @@ import type {
   ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
   ApprovePreset,
+  AttentionLevel,
   ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
@@ -98,6 +99,7 @@ export interface ThreadListPaneProps {
 }
 
 export interface ThreadListPaneEmits {
+  /** focusStage accepts a step_id (AG-21, e.g. "step-4") or legacy mode name. */
   selectThread: [rootId: string, focusStage?: string];
   selectModeFilter: [mode: string];
 }
@@ -105,12 +107,17 @@ export interface ThreadListPaneEmits {
 export interface PipelineGraphProps {
   stages: PipelineStageNode[];
   focusedStage?: string | null;
+  focusedStepId?: string | null;
+  totalSteps?: number;
+  maxVisibleSteps?: number;
+  attentionLevel?: AttentionLevel;
   compact?: boolean;
   interactive?: boolean;
 }
 
 export interface PipelineGraphEmits {
-  selectStage: [stageMode: string];
+  selectStage: [stageKey: string];
+  expandTrail: [];
 }
 
 export interface DecisionSummaryCardProps {
@@ -161,6 +168,7 @@ export interface ThreadDetailPaneProps {
   backLabel?: string;
   prevRootId?: string | null;
   nextRootId?: string | null;
+  /** Accepts a step_id (AG-21, e.g. "step-4") or legacy mode name. */
   initialFocusStage?: string | null;
 }
 

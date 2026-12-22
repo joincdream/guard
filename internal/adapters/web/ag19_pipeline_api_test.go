@@ -78,9 +78,10 @@ func stageByMode(t *testing.T, p *schema.ThreadPipelineSummary, mode string) sch
 	if p == nil {
 		t.Fatalf("expected non-nil pipeline while looking for %q", mode)
 	}
-	for _, s := range p.Stages {
-		if s.Mode == mode {
-			return s
+	// AG-21: return latest chronological step matching mode
+	for i := len(p.Stages) - 1; i >= 0; i-- {
+		if p.Stages[i].Mode == mode {
+			return p.Stages[i]
 		}
 	}
 	t.Fatalf("stage %q not found in %+v", mode, p.Stages)
@@ -104,6 +105,19 @@ func assertLightweightStages(t *testing.T, threads []schema.ThreadSummary) {
 // =============================================================================
 // 1. End-to-End Pipeline API: ListThreads (lightweight + sort) vs GetThread (gates + artifact + sensitive boundary)
 // =============================================================================
+
+func assertTestGateInvalidated(t *testing.T, gates *schema.ThreadGateStatusResponse) {
+	t.Helper()
+	if gates == nil || len(gates.Gates) == 0 {
+		t.Fatalf("expected workflow_gates to be populated")
+	}
+	for _, g := range gates.Gates {
+		if g.From == "test" && g.Invalidated && !g.Satisfied {
+			return
+		}
+	}
+	t.Errorf("expected test workflow gate to be invalidated after REVIEW fix, got %+v", gates.Gates)
+}
 
 func TestAPI_AG19_PipelineLifecycle_IntermediateAndGates(t *testing.T) {
 	srv, mgr, ws := newAG19WebTestEnv(t)
@@ -147,8 +161,8 @@ func TestAPI_AG19_PipelineLifecycle_IntermediateAndGates(t *testing.T) {
 	if st := stageByMode(t, listResp.Threads[1].Pipeline, "dev"); st.State != schema.PipelineStagePaused {
 		t.Errorf("root1 dev want paused, got %s", st.State)
 	}
-	if st := stageByMode(t, listResp.Threads[1].Pipeline, "human"); st.State != schema.PipelineStageIdle {
-		t.Errorf("root1 human want idle, got %s", st.State)
+	if hasPipelineMode(listResp.Threads[1].Pipeline.Stages, "human") {
+		t.Errorf("AG-21 root1 must not synthesize unexecuted human idle slot")
 	}
 	if st := stageByMode(t, listResp.Threads[0].Pipeline, "human"); st.State != schema.PipelineStageBlocked {
 		t.Errorf("root2 human want blocked, got %s", st.State)
@@ -171,13 +185,10 @@ func TestAPI_AG19_PipelineLifecycle_IntermediateAndGates(t *testing.T) {
 	doAG17JSON[schema.ApproveMessageResponse](t, h, http.MethodPost, "/api/messages/"+mFix.ID+"/approve", schema.ApproveMessageRequest{}, "", true, http.StatusOK)
 
 	det1 := doAG17JSON[schema.ThreadDetailResponse](t, h, http.MethodGet, "/api/threads/"+root1, nil, "", false, http.StatusOK)
-	if st := stageByMode(t, det1.Pipeline, "test"); st.State != schema.PipelineStageInvalidated || !st.GateInvalidated {
-		t.Errorf("TEST stage after REVIEW fix want invalidated, got %+v", st)
-	}
+	assertTestGateInvalidated(t, det1.WorkflowGates)
 	if st := stageByMode(t, det1.Pipeline, "plan"); st.Artifact == nil || st.Artifact.ApproveComment != "Check boundary cases" {
 		t.Errorf("PLAN artifact missing approve_comment: %+v", st.Artifact)
 	}
-	// DEF-5: m1 targeted contract/schema/thread.go, but later messages had empty Targets -> SensitiveBoundary lost contract tag!
 	if det1.SensitiveBoundary == nil || len(det1.SensitiveBoundary.BoundaryTags) == 0 {
 		t.Errorf("DEF-5 BUG: SensitiveBoundary missed prior thread contract target after subsequent empty-target handoffs: %+v", det1.SensitiveBoundary)
 	}
@@ -270,25 +281,32 @@ func TestAPI_AG19_MultiVaultPipelineIsolation(t *testing.T) {
 	vaultBID := vault.VaultID(wsB)
 
 	doAG17JSON[schema.ModeSemanticsResponse](t, h, http.MethodPut, "/api/semantics", schema.UpdateModeSemanticsRequest{
-		Policy: schema.ModeSemanticsPolicyView{Modes: map[string]schema.ModeSemanticSpecView{"sec": {Role: "Security audit"}}},
+		Policy: schema.ModeSemanticsPolicyView{Modes: map[string]schema.ModeSemanticSpecView{"dev": {Role: "VaultA Custom Dev Role"}}},
 	}, "", true, http.StatusOK)
 
-	doAG17JSON[schema.Message](t, h, http.MethodPost, "/api/messages", schema.SendMessageRequest{
-		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "Vault A thread",
+	mA := doAG17JSON[schema.Message](t, h, http.MethodPost, "/api/messages", schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "Vault A dev thread",
 	}, "", true, http.StatusCreated)
-	doAG17JSON[schema.Message](t, h, http.MethodPost, "/api/messages", schema.SendMessageRequest{
-		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "Vault B thread",
+	mB := doAG17JSON[schema.Message](t, h, http.MethodPost, "/api/messages", schema.SendMessageRequest{
+		Type: "task", From: schema.NodeRef{Mode: "plan"}, To: schema.NodeRef{Mode: "dev"}, Summary: "Vault B dev thread",
 	}, vaultBID, true, http.StatusCreated)
 
-	listA := doAG17JSON[schema.ThreadListResponse](t, h, http.MethodGet, "/api/threads?box=open", nil, "", false, http.StatusOK)
-	listB := doAG17JSON[schema.ThreadListResponse](t, h, http.MethodGet, "/api/threads?box=open", nil, vaultBID, false, http.StatusOK)
-	if len(listA.Threads) != 1 || len(listB.Threads) != 1 {
-		t.Fatalf("vault counts: A=%d B=%d", len(listA.Threads), len(listB.Threads))
+	detA := doAG17JSON[schema.ThreadDetailResponse](t, h, http.MethodGet, "/api/threads/"+mA.RootID, nil, "", false, http.StatusOK)
+	detB := doAG17JSON[schema.ThreadDetailResponse](t, h, http.MethodGet, "/api/threads/"+mB.RootID, nil, vaultBID, false, http.StatusOK)
+	devA := stageByMode(t, detA.Pipeline, "dev")
+	devB := stageByMode(t, detB.Pipeline, "dev")
+	hasVaultASemantics := func(checks []schema.StageGuardrailCheck) bool {
+		for _, c := range checks {
+			if c.Category == "mode_semantics" && strings.Contains(c.Detail, "VaultA Custom Dev Role") {
+				return true
+			}
+		}
+		return false
 	}
-	if !hasPipelineMode(listA.Threads[0].Pipeline.Stages, "sec") {
-		t.Errorf("Vault A pipeline missing its own custom mode 'sec'")
+	if !hasVaultASemantics(devA.Guardrails) {
+		t.Errorf("Vault A dev step missing its own 'VaultA Custom Dev Role' semantics: %+v", devA.Guardrails)
 	}
-	if hasPipelineMode(listB.Threads[0].Pipeline.Stages, "sec") {
-		t.Errorf("BUG: Vault A custom mode 'sec' leaked into Vault B pipeline")
+	if hasVaultASemantics(devB.Guardrails) {
+		t.Errorf("BUG: Vault A custom mode semantics leaked into Vault B dev step: %+v", devB.Guardrails)
 	}
 }

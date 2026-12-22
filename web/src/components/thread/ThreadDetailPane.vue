@@ -29,26 +29,59 @@ import WorkflowGateStrip from './WorkflowGateStrip.vue';
 const props = defineProps<ThreadDetailPaneProps>();
 const emit = defineEmits<ThreadDetailPaneEmits>();
 
-const focusedStage = ref<string | null>(null);
+const focusedStepKey = ref<string | null>(null);
 const messagesOpen = ref<boolean>(false);
 const diffOpen = ref<boolean>(false);
 const boardOpen = ref<boolean>(false);
 
-function resolveDefaultFocusStage(): string | null {
-  if (props.initialFocusStage) {
-    return props.initialFocusStage.toLowerCase();
+const pipelineStages = computed<PipelineStageNode[]>(
+  () => props.thread?.pipeline?.stages ?? [],
+);
+
+function findStageByKey(
+  key: string | null,
+  stages: PipelineStageNode[],
+): PipelineStageNode | null {
+  if (!key || stages.length === 0) {
+    return null;
   }
-  const pf = props.thread?.pipeline?.focus_stage;
-  if (pf) {
-    return pf.toLowerCase();
+  const byStepId = stages.find((s) => s.step_id === key);
+  if (byStepId) {
+    return byStepId;
+  }
+  const norm = key.toLowerCase();
+  for (let i = stages.length - 1; i >= 0; i -= 1) {
+    if (stages[i]!.mode.toLowerCase() === norm) {
+      return stages[i]!;
+    }
+  }
+  return null;
+}
+
+function resolveDefaultFocusStepKey(): string | null {
+  if (props.initialFocusStage) {
+    return props.initialFocusStage;
+  }
+  const focusStepId = props.thread?.pipeline?.focus_step_id;
+  if (focusStepId) {
+    return focusStepId;
+  }
+  const focusStage = props.thread?.pipeline?.focus_stage;
+  if (focusStage) {
+    return focusStage;
+  }
+  const stages = pipelineStages.value;
+  if (stages.length > 0) {
+    const last = stages[stages.length - 1]!;
+    return last.step_id ?? last.mode;
   }
   return null;
 }
 
 watch(
-  () => [props.thread?.root_id, props.initialFocusStage] as const,
+  [() => props.thread?.root_id, () => props.initialFocusStage],
   () => {
-    focusedStage.value = resolveDefaultFocusStage();
+    focusedStepKey.value = resolveDefaultFocusStepKey();
     messagesOpen.value = false;
     diffOpen.value = false;
     boardOpen.value = false;
@@ -57,10 +90,29 @@ watch(
 );
 
 watch(
-  () => props.thread?.pipeline?.focus_stage,
-  (nextFocus) => {
-    if (!focusedStage.value && nextFocus) {
-      focusedStage.value = nextFocus.toLowerCase();
+  () => pipelineStages.value,
+  (nextStages, prevStages) => {
+    if (nextStages.length === 0) {
+      return;
+    }
+    const prevLast =
+      prevStages && prevStages.length > 0 ? prevStages[prevStages.length - 1] ?? null : null;
+    const prevFocusedNode = prevStages ? findStageByKey(focusedStepKey.value, prevStages) : null;
+    const wasViewingLatest =
+      prevLast !== null &&
+      prevFocusedNode !== null &&
+      ((prevLast.step_id && prevFocusedNode.step_id === prevLast.step_id) ||
+        prevFocusedNode === prevLast);
+    const stillExists = findStageByKey(focusedStepKey.value, nextStages) !== null;
+
+    if (!focusedStepKey.value || !stillExists || wasViewingLatest) {
+      const nextDefault =
+        props.thread?.pipeline?.focus_step_id ??
+        nextStages[nextStages.length - 1]?.step_id ??
+        props.thread?.pipeline?.focus_stage ??
+        nextStages[nextStages.length - 1]?.mode ??
+        null;
+      focusedStepKey.value = nextDefault;
     }
   },
 );
@@ -68,10 +120,6 @@ watch(
 const isThreadClosed = computed(() => props.thread?.thread_status === 'closed');
 const isThreadActionPending = computed(
   () => props.thread !== null && props.actionPendingId === props.thread.root_id,
-);
-
-const pipelineStages = computed<PipelineStageNode[]>(
-  () => props.thread?.pipeline?.stages ?? [],
 );
 
 function parseTimestampMs(raw: string | undefined): number {
@@ -109,17 +157,35 @@ const extraPendingCount = computed<number>(() =>
   Math.max(0, pendingMessages.value.length - 1),
 );
 
+const resolvedFocusedNode = computed<PipelineStageNode | null>(() =>
+  findStageByKey(focusedStepKey.value, pipelineStages.value),
+);
+
 const selectedStageNode = computed<PipelineStageNode | null>(() => {
-  if (!focusedStage.value) {
+  const node = resolvedFocusedNode.value;
+  if (!node) {
     return null;
   }
-  const norm = focusedStage.value.toLowerCase();
-  if (norm === 'human') {
+  if (
+    node.mode.toLowerCase() === 'human' &&
+    primaryPendingMessage.value &&
+    node.latest_message_id === primaryPendingMessage.value.id
+  ) {
     return null;
   }
-  return (
-    pipelineStages.value.find((s) => s.mode.toLowerCase() === norm) ?? null
-  );
+  return node;
+});
+
+const totalStepsCount = computed<number>(
+  () => props.thread?.pipeline?.total_steps ?? pipelineStages.value.length,
+);
+
+const currentStepNode = computed<PipelineStageNode | null>(() => {
+  const stages = pipelineStages.value;
+  if (stages.length === 0) {
+    return null;
+  }
+  return stages.find((s) => s.is_current) ?? stages[stages.length - 1] ?? null;
 });
 
 const violationEntries = computed(() => {
@@ -137,8 +203,8 @@ const allLevel3Expanded = computed<boolean>(
   () => messagesOpen.value && diffOpen.value && boardOpen.value,
 );
 
-function handleSelectStage(stageMode: string): void {
-  focusedStage.value = stageMode.toLowerCase();
+function handleSelectStage(stageKey: string): void {
+  focusedStepKey.value = stageKey;
 }
 
 function toggleAllLevel3(): void {
@@ -264,12 +330,26 @@ function toggleAllLevel3(): void {
           </span>
         </div>
 
-        <PipelineGraph
+        <div
           v-if="pipelineStages.length > 0"
-          :stages="pipelineStages"
-          :focused-stage="focusedStage"
-          @select-stage="handleSelectStage"
-        />
+          class="flex flex-col gap-2"
+        >
+          <div
+            v-if="pipelineStages.length >= 2 && currentStepNode"
+            class="flex items-center justify-between gap-2 text-code text-fg-muted"
+          >
+            <span>실행 트레일</span>
+            <span class="font-mono">
+              총 {{ totalStepsCount }}단계 · 현재 #{{ currentStepNode.step_index ?? pipelineStages.length }} {{ currentStepNode.mode.toUpperCase() }}
+            </span>
+          </div>
+          <PipelineGraph
+            :stages="pipelineStages"
+            :focused-step-id="resolvedFocusedNode?.step_id ?? null"
+            :focused-stage="resolvedFocusedNode ? null : focusedStepKey"
+            @select-stage="handleSelectStage"
+          />
+        </div>
 
         <div
           v-if="violationEntries.length > 0"

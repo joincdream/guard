@@ -142,6 +142,7 @@ export interface StageGuardrailCheck {
 }
 
 export interface StageArtifact {
+  direction?: 'outgoing' | 'incoming';
   message_id: string;
   from_mode: string;
   to_mode: string;
@@ -153,13 +154,18 @@ export interface StageArtifact {
   references?: string[];
   targets?: string[];
   approve_comment?: string;
+  reject_reason?: string;
   approval_mode?: string;
   board_path?: string;
 }
 
 export interface PipelineStageNode {
+  step_id?: string;
+  step_index?: number;
   mode: string;
   state: PipelineStageState;
+  is_current?: boolean;
+  handoff_type?: string;
   session_id?: string;
   active_tool?: string;
   gate_name?: string;
@@ -177,6 +183,8 @@ export interface ThreadPipelineSummary {
   has_escalation?: boolean;
   total_deny_count?: number;
   focus_stage?: string;
+  focus_step_id?: string;
+  total_steps?: number;
   stages: PipelineStageNode[];
 }
 
