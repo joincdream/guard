@@ -13,7 +13,12 @@ import type {
   ThreadDetailPaneEmits,
   ThreadDetailPaneProps,
 } from '../../contract/components';
-import type { Message, PipelineStageNode } from '../../contract/schema';
+import type {
+  Message,
+  PipelineStageNode,
+  SessionOutputResponse,
+  SessionView,
+} from '../../contract/schema';
 import { normalizeMessageStatus } from '../../utils/format';
 import ActionButton from '../ui/ActionButton.vue';
 import EmptyState from '../ui/EmptyState.vue';
@@ -161,20 +166,53 @@ const resolvedFocusedNode = computed<PipelineStageNode | null>(() =>
   findStageByKey(focusedStepKey.value, pipelineStages.value),
 );
 
-const selectedStageNode = computed<PipelineStageNode | null>(() => {
-  const node = resolvedFocusedNode.value;
+const selectedStageNode = computed<PipelineStageNode | null>(
+  () => resolvedFocusedNode.value,
+);
+
+const selectedStageIndex = computed<number>(() => {
+  const node = selectedStageNode.value;
   if (!node) {
-    return null;
+    return -1;
   }
-  if (
-    node.mode.toLowerCase() === 'human' &&
-    primaryPendingMessage.value &&
-    node.latest_message_id === primaryPendingMessage.value.id
-  ) {
-    return null;
-  }
-  return node;
+  return pipelineStages.value.findIndex((s) =>
+    node.step_id ? s.step_id === node.step_id : s === node,
+  );
 });
+
+const prevStageNode = computed<PipelineStageNode | null>(() => {
+  const idx = selectedStageIndex.value;
+  if (idx <= 0) {
+    return null;
+  }
+  return pipelineStages.value[idx - 1] ?? null;
+});
+
+const boundSession = computed<SessionView | null>(() => {
+  const sid = selectedStageNode.value?.session_id?.trim();
+  if (!sid) {
+    return null;
+  }
+  return props.sessions.find((s) => s.id === sid) ?? null;
+});
+
+const boundSessionOutput = computed<SessionOutputResponse | null>(() => {
+  const sid = boundSession.value?.id;
+  if (!sid || !props.sessionOutputs) {
+    return null;
+  }
+  return props.sessionOutputs[sid] ?? null;
+});
+
+watch(
+  [() => selectedStageNode.value?.is_current, () => boundSession.value?.id, isThreadClosed],
+  ([isCurrent, sid, closed]) => {
+    if (isCurrent && sid && !closed) {
+      emit('refreshSessionOutput', sid);
+    }
+  },
+  { immediate: true },
+);
 
 const totalStepsCount = computed<number>(
   () => props.thread?.pipeline?.total_steps ?? pipelineStages.value.length,
@@ -370,7 +408,7 @@ function toggleAllLevel3(): void {
         <WorkflowGateStrip :workflow-gates="thread.workflow_gates" />
       </header>
 
-      <!-- Level 2-A: 10-Second Decision Summary Card (Kept visible whenever pending_approval exists) -->
+      <!-- Level 2-A: Compact Decision Action Bar (integrated above StageInspector Left/Right I/O) -->
       <DecisionSummaryCard
         v-if="primaryPendingMessage"
         :thread="thread"
@@ -379,6 +417,7 @@ function toggleAllLevel3(): void {
         :sessions="sessions"
         :presets="presets"
         :action-pending-id="actionPendingId"
+        :compact="Boolean(selectedStageNode)"
         @approve="(id, comment, savePreset) => emit('approve', id, comment, savePreset)"
         @approve-and-close="(id, rootId) => emit('approveAndClose', id, rootId)"
         @reject="emit('reject', $event)"
@@ -387,14 +426,25 @@ function toggleAllLevel3(): void {
         @open-session="emit('openSession', $event)"
       />
 
-      <!-- Level 2-B: Stage Inspector (Execution stages only — never duplicated for HUMAN) -->
+      <!-- Level 2-B: Stage Inspector (Left/Right I/O Comparison + Live Session Output + Bottom Guardrails) -->
       <StageInspector
         v-if="selectedStageNode"
         :stage="selectedStageNode"
         :thread-status="thread.thread_status"
+        :prev-stage="prevStageNode"
+        :thread-subject="thread.subject"
+        :git-diff="thread.git_diff_stat"
+        :bound-session="boundSession"
+        :session-output="boundSessionOutput"
+        :session-output-loading="boundSession !== null && sessionOutputLoadingId === boundSession.id"
+        :sending-prompt="boundSession !== null && sendingPromptSessionId === boundSession.id"
+        :prompt-error="promptError ?? null"
         @open-file="emit('openFile', $event)"
         @open-policy-rule="(mode, ruleName) => emit('openPolicyRule', mode, ruleName)"
         @open-session="emit('openSession', $event)"
+        @refresh-output="emit('refreshSessionOutput', $event)"
+        @send-prompt="(sid, text) => emit('sendSessionPrompt', sid, text)"
+        @pause-session="emit('pauseSession', $event)"
       />
 
       <!-- Level 3: Deep Evidence Accordions (Collapsed by default) -->

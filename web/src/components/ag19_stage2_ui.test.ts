@@ -508,18 +508,18 @@ describe('AG-19 Stage 2 StageInspector.vue & ThreadDetailPane.vue', () => {
       },
     });
 
-    // 1. On human focus: DecisionSummaryCard visible, StageInspector hidden, Level 3 collapsed by default
-    expect(wrapper.text()).toContain('확인 및 스레드 종료');
+    // 1. On human focus (AG-22): compact DecisionSummaryCard visible alongside HUMAN StageInspector, Level 3 collapsed by default
+    expect(wrapper.text()).toContain('승인 후 종료');
     expect(wrapper.text()).not.toContain('PLAN 단계 산출물 내용');
     expect(wrapper.text()).not.toContain('Details here'); // board markdown collapsed
 
-    // 2. Click PLAN stage in stepper -> DecisionSummaryCard STAYS visible AND StageInspector appears for PLAN!
+    // 2. Click PLAN stage in stepper -> DecisionSummaryCard STAYS visible AND StageInspector switches to PLAN!
     const planStepBtn = wrapper
       .findAll('button')
       .find((b) => (b.attributes('aria-label') ?? '').toUpperCase().includes('PLAN'));
     expect(planStepBtn).toBeDefined();
     await planStepBtn!.trigger('click');
-    expect(wrapper.text()).toContain('확인 및 스레드 종료');
+    expect(wrapper.text()).toContain('승인 후 종료');
     expect(wrapper.text()).toContain('PLAN 단계 산출물 내용');
 
     // 3. Level 3 모두 펼치기 / 모두 접기
@@ -542,7 +542,7 @@ describe('AG-19 Stage 2 StageInspector.vue & ThreadDetailPane.vue', () => {
     await wrapper.setProps({
       thread: { ...detail, root_id: 'root-closed', thread_status: 'closed' },
     });
-    expect(wrapper.text()).not.toContain('확인 및 스레드 종료');
+    expect(wrapper.text()).not.toContain('승인 후 종료');
     expect(wrapper.text()).toContain('다시 열기');
 
     wrapper.unmount();
@@ -674,7 +674,7 @@ describe('AG-19 Stage 2 StageInspector.vue & ThreadDetailPane.vue', () => {
     await flushPromises();
     await w.find('main').findAll('button').find((b) => b.text().includes('Close fail test'))!.trigger('click');
     await flushPromises();
-    await w.find('main').findAll('button').find((b) => b.text().includes('확인 및 스레드 종료'))!.trigger('click');
+    await w.find('main').findAll('button').find((b) => b.text().includes('승인 후 종료'))!.trigger('click');
     await flushPromises();
 
     // approveMessage must have been called with empty/undefined comment, then closeThread called, and UI recovers cleanly
@@ -894,11 +894,11 @@ describe('AG-19 Stage 2 PolicyCatalogPane 4-Subtab & App.vue Integration', () =>
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    // 1. Open final report thread & click 확인 및 스레드 종료 when approveMessage fails -> closeThread MUST NOT be called!
+    // 1. Open final report thread & click 승인 후 종료 when approveMessage fails -> closeThread MUST NOT be called!
     const row = wrapper.find('main').findAll('button').find((b) => b.text().includes('Final report in App'));
     await row!.trigger('click');
     await flushPromises();
-    const closeCta = wrapper.find('main').findAll('button').find((b) => b.text().includes('확인 및 스레드 종료'));
+    const closeCta = wrapper.find('main').findAll('button').find((b) => b.text().includes('승인 후 종료'));
     expect(closeCta).toBeDefined();
     await closeCta!.trigger('click');
     await flushPromises();

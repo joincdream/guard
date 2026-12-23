@@ -174,3 +174,37 @@ type ResumeSessionResponse struct {
 	Pushed     bool        `json:"pushed"`
 	PushReason string      `json:"push_reason,omitempty"`
 }
+
+// SessionOutputResponse returns the latest sanitized PTY terminal output lines for an active session.
+type SessionOutputResponse struct {
+	SessionID string     `json:"session_id"`
+	Available bool       `json:"available"`
+	Reason    string     `json:"reason,omitempty"`
+	Lines     []string   `json:"lines"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	CanPrompt bool       `json:"can_prompt"`
+}
+
+// SendSessionPromptRequest sends an operator quick prompt to an active session's PTY control socket.
+type SendSessionPromptRequest struct {
+	Text string `json:"text"`
+}
+
+// Validate checks that the prompt text is non-empty and within length limits.
+func (r SendSessionPromptRequest) Validate() error {
+	trimmed := strings.TrimSpace(r.Text)
+	if trimmed == "" {
+		return errors.New("text is required")
+	}
+	if len([]rune(trimmed)) > 2000 {
+		return errors.New("text must be at most 2000 characters")
+	}
+	return nil
+}
+
+// SendSessionPromptResponse reports the PTY push outcome of an operator quick prompt.
+type SendSessionPromptResponse struct {
+	SessionID  string `json:"session_id"`
+	Pushed     bool   `json:"pushed"`
+	PushReason string `json:"push_reason,omitempty"`
+}

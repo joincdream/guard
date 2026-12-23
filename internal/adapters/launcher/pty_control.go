@@ -20,13 +20,20 @@ const (
 )
 
 type controlRequest struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type  string `json:"type"`
+	Text  string `json:"text,omitempty"`
+	Lines int    `json:"lines,omitempty"`
 }
 
 type controlResponse struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
+}
+
+type tailControlResponse struct {
+	OK        bool       `json:"ok"`
+	Lines     []string   `json:"lines"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 // ptyWriter serializes concurrent writes to a PTY master descriptor (stdin relay vs socket push).
@@ -87,9 +94,13 @@ func sanitizePromptText(s string) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-// startControlSocket creates a mode-0600 Unix domain socket listener at sockPath and serves
-// single-line NDJSON prompt push requests until the returned listener is closed.
-func startControlSocket(sockPath string, onPrompt func(string) error) (net.Listener, error) {
+// startControlSocketWithTail creates a mode-0600 Unix domain socket listener at sockPath and serves
+// single-line NDJSON prompt push and read-only tail requests until the returned listener is closed.
+func startControlSocketWithTail(
+	sockPath string,
+	onPrompt func(string) error,
+	onTail func(int) ([]string, time.Time),
+) (net.Listener, error) {
 	if strings.TrimSpace(sockPath) == "" {
 		return nil, errors.New("control socket path is required")
 	}
@@ -114,14 +125,18 @@ func startControlSocket(sockPath string, onPrompt func(string) error) (net.Liste
 			if acceptErr != nil {
 				return
 			}
-			go handleControlConn(conn, onPrompt)
+			go handleControlConn(conn, onPrompt, onTail)
 		}
 	}()
 
 	return ln, nil
 }
 
-func handleControlConn(conn net.Conn, onPrompt func(string) error) {
+func handleControlConn(
+	conn net.Conn,
+	onPrompt func(string) error,
+	onTail func(int) ([]string, time.Time),
+) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(controlSocketTimeout))
 
@@ -142,27 +157,44 @@ func handleControlConn(conn net.Conn, onPrompt func(string) error) {
 		writeControlResponse(conn, controlResponse{OK: false, Error: "invalid json"})
 		return
 	}
-	if req.Type != "prompt" {
+
+	switch req.Type {
+	case "prompt":
+		clean := sanitizePromptText(req.Text)
+		if clean == "" {
+			writeControlResponse(conn, controlResponse{OK: false, Error: "empty prompt"})
+			return
+		}
+		if onPrompt == nil {
+			writeControlResponse(conn, controlResponse{OK: false, Error: "prompt handler unavailable"})
+			return
+		}
+		if err := onPrompt(clean); err != nil {
+			writeControlResponse(conn, controlResponse{OK: false, Error: err.Error()})
+			return
+		}
+		writeControlResponse(conn, controlResponse{OK: true})
+	case "tail":
+		if onTail == nil {
+			writeControlResponse(conn, controlResponse{OK: false, Error: "unsupported type"})
+			return
+		}
+		lines, updatedAt := onTail(req.Lines)
+		if lines == nil {
+			lines = []string{}
+		}
+		resp := tailControlResponse{
+			OK:    true,
+			Lines: lines,
+		}
+		if !updatedAt.IsZero() {
+			ts := updatedAt.UTC()
+			resp.UpdatedAt = &ts
+		}
+		writeTailResponse(conn, resp)
+	default:
 		writeControlResponse(conn, controlResponse{OK: false, Error: "unsupported type"})
-		return
 	}
-
-	clean := sanitizePromptText(req.Text)
-	if clean == "" {
-		writeControlResponse(conn, controlResponse{OK: false, Error: "empty prompt"})
-		return
-	}
-
-	if onPrompt == nil {
-		writeControlResponse(conn, controlResponse{OK: false, Error: "prompt handler unavailable"})
-		return
-	}
-	if err := onPrompt(clean); err != nil {
-		writeControlResponse(conn, controlResponse{OK: false, Error: err.Error()})
-		return
-	}
-
-	writeControlResponse(conn, controlResponse{OK: true})
 }
 
 func writeControlResponse(w io.Writer, resp controlResponse) {
@@ -172,4 +204,20 @@ func writeControlResponse(w io.Writer, resp controlResponse) {
 	}
 	data = append(data, '\n')
 	_, _ = w.Write(data)
+}
+
+func writeTailResponse(w io.Writer, resp tailControlResponse) {
+	for {
+		data, err := json.Marshal(resp)
+		if err != nil {
+			return
+		}
+		if len(data)+1 <= controlMaxPayloadSize || len(resp.Lines) == 0 {
+			data = append(data, '\n')
+			_, _ = w.Write(data)
+			return
+		}
+		// Drop oldest leading line until serialized NDJSON stays within 64KB.
+		resp.Lines = resp.Lines[1:]
+	}
 }

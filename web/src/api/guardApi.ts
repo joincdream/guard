@@ -1,4 +1,9 @@
-import type { ApiClient, SemanticsApiClient, WorkflowApiClient } from '../contract/api';
+import type {
+  ApiClient,
+  SemanticsApiClient,
+  SessionLiveApiClient,
+  WorkflowApiClient,
+} from '../contract/api';
 import type {
   ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
@@ -27,7 +32,10 @@ import type {
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
+  SendSessionPromptRequest,
+  SendSessionPromptResponse,
   SessionListResponse,
+  SessionOutputResponse,
   SessionPolicyResponse,
   SessionView,
   ThreadDetailResponse,
@@ -53,7 +61,9 @@ import type {
 } from '../contract/schema';
 import { createHttpClient, type HttpClientOptions } from './httpClient';
 
-export function createGuardApi(options: HttpClientOptions = {}): ApiClient & WorkflowApiClient & SemanticsApiClient {
+export function createGuardApi(
+  options: HttpClientOptions = {},
+): ApiClient & WorkflowApiClient & SemanticsApiClient & SessionLiveApiClient {
   const http = createHttpClient(options);
 
   return {
@@ -179,6 +189,24 @@ export function createGuardApi(options: HttpClientOptions = {}): ApiClient & Wor
       return http.post<ResumeSessionResponse>(
         `/api/sessions/${encodeURIComponent(id)}/resume`,
         { notify: Boolean(req?.notify) },
+      );
+    },
+
+    getSessionOutput(id: string, lines?: number): Promise<SessionOutputResponse> {
+      const path =
+        lines && lines > 0
+          ? `/api/sessions/${encodeURIComponent(id)}/output?lines=${encodeURIComponent(String(lines))}`
+          : `/api/sessions/${encodeURIComponent(id)}/output`;
+      return http.get<SessionOutputResponse>(path);
+    },
+
+    sendSessionPrompt(
+      id: string,
+      req: SendSessionPromptRequest,
+    ): Promise<SendSessionPromptResponse> {
+      return http.post<SendSessionPromptResponse>(
+        `/api/sessions/${encodeURIComponent(id)}/prompt`,
+        req,
       );
     },
 

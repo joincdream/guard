@@ -11,7 +11,10 @@ import (
 	"guard/internal/adapters/web/contract/schema"
 )
 
-const listThreadsMaxVisibleSteps = 20
+const (
+	listThreadsMaxVisibleSteps = 20
+	maxArtifactPayloadRunes    = 16000
+)
 
 type pipelineBuildInput struct {
 	RootID         string
@@ -261,7 +264,13 @@ func buildExecutionStepNode(
 			PolicySnapshot:  in.PolicySnapshot,
 			Semantics:       in.Semantics,
 		})
-		node.Artifact = buildStepArtifact(step, sessModeByID)
+		node.IncomingArtifact = buildArtifactFromMessage(step.incomingMsg, "incoming", sessModeByID)
+		node.OutgoingArtifact = buildArtifactFromMessage(step.outgoingMsg, "outgoing", sessModeByID)
+		if node.OutgoingArtifact != nil {
+			node.Artifact = node.OutgoingArtifact
+		} else {
+			node.Artifact = node.IncomingArtifact
+		}
 	}
 
 	return node, pendingMsg
@@ -834,19 +843,8 @@ func buildStepSemanticGuardrails(in stepGuardrailInput) []schema.StageGuardrailC
 	return out
 }
 
-func buildStepArtifact(step stepDraft, sessModeByID map[string]string) *schema.StageArtifact {
-	var (
-		msg       *schema.Message
-		direction string
-	)
-	switch {
-	case step.outgoingMsg != nil:
-		msg = step.outgoingMsg
-		direction = "outgoing"
-	case step.incomingMsg != nil:
-		msg = step.incomingMsg
-		direction = "incoming"
-	default:
+func buildArtifactFromMessage(msg *schema.Message, direction string, sessModeByID map[string]string) *schema.StageArtifact {
+	if msg == nil {
 		return nil
 	}
 
@@ -859,6 +857,12 @@ func buildStepArtifact(step stepDraft, sessModeByID map[string]string) *schema.S
 		toMode = normalizePipelineMode(msg.To.Mode)
 	}
 
+	var createdAt *time.Time
+	if !msg.CreatedAt.IsZero() {
+		ts := msg.CreatedAt
+		createdAt = &ts
+	}
+
 	return &schema.StageArtifact{
 		Direction:      direction,
 		MessageID:      msg.ID,
@@ -869,12 +873,37 @@ func buildStepArtifact(step stepDraft, sessModeByID map[string]string) *schema.S
 		AttemptCount:   1,
 		Description:    strings.TrimSpace(msg.Summary),
 		DetailsSummary: extractArtifactDetailsSummary(*msg),
+		Details:        cloneMessageDetails(msg.Details),
+		Payload:        truncateRunes(strings.TrimSpace(msg.Payload), maxArtifactPayloadRunes),
 		References:     cloneStrings(msg.References),
 		Targets:        cloneStrings(msg.Targets),
 		ApproveComment: strings.TrimSpace(msg.ApproveComment),
 		RejectReason:   strings.TrimSpace(msg.RejectReason),
 		ApprovalMode:   deriveApprovalMode(*msg),
 		BoardPath:      msg.BoardPath,
+		CreatedAt:      createdAt,
+	}
+}
+
+func cloneMessageDetails(src *schema.MessageDetails) *schema.MessageDetails {
+	if src == nil {
+		return nil
+	}
+	return &schema.MessageDetails{
+		Goal:               src.Goal,
+		AcceptanceCriteria: cloneStrings(src.AcceptanceCriteria),
+		OutOfScope:         cloneStrings(src.OutOfScope),
+		ChangesSummary:     src.ChangesSummary,
+		TestCommands:       cloneStrings(src.TestCommands),
+		VerificationFocus:  cloneStrings(src.VerificationFocus),
+		DefectID:           src.DefectID,
+		Severity:           src.Severity,
+		ReproSteps:         cloneStrings(src.ReproSteps),
+		Expected:           src.Expected,
+		Actual:             src.Actual,
+		Questions:          cloneStrings(src.Questions),
+		Options:            cloneStrings(src.Options),
+		Escalation:         src.Escalation,
 	}
 }
 

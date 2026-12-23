@@ -268,8 +268,9 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		}
 
 		pw := newPTYWriter(ptmx, promptSubmitDelay)
+		outputBuf := newPTYOutputBuffer()
 		sockPath := l.sessionMgr.SocketPath(sessionID)
-		if ln, sockErr := startControlSocket(sockPath, pw.WritePrompt); sockErr != nil {
+		if ln, sockErr := startControlSocketWithTail(sockPath, pw.WritePrompt, outputBuf.Tail); sockErr != nil {
 			fmt.Fprintf(l.stderr, "⚠️  [Control] Failed to bind control socket %s (continuing without push): %v\n", sockPath, sockErr)
 		} else {
 			ctrlListener = ln
@@ -300,11 +301,11 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 			}
 		}()
 
-		// Relay PTY master -> host stdout.
+		// Relay PTY master -> host stdout and sanitized output ring buffer.
 		outputDone = make(chan struct{})
 		go func() {
 			defer close(outputDone)
-			_, _ = io.Copy(l.stdout, ptmx)
+			_, _ = io.Copy(io.MultiWriter(l.stdout, outputBuf), ptmx)
 		}()
 	} else {
 		cmd.Stdin = os.Stdin

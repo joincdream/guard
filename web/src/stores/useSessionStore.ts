@@ -3,6 +3,8 @@ import { ref } from 'vue';
 import type {
   ResetViolationsResponse,
   ResumeSessionResponse,
+  SendSessionPromptResponse,
+  SessionOutputResponse,
   SessionView,
 } from '../contract/schema';
 import type { SessionStoreContract } from '../contract/store';
@@ -11,6 +13,7 @@ import { extractErrorMessage, getStoreDependencies } from './registry';
 export const useSessionStore = defineStore('session', () => {
   const sessions = ref<SessionView[]>([]);
   const selectedSessionId = ref<string | null>(null);
+  const sessionOutputs = ref<Record<string, SessionOutputResponse>>({});
   const loading = ref<boolean>(false);
   const error = ref<string | null>(null);
 
@@ -34,6 +37,17 @@ export const useSessionStore = defineStore('session', () => {
     try {
       const res = await api.listSessions();
       sessions.value = res.sessions;
+      const activeIds = new Set(res.sessions.map((s) => s.id));
+      const existingKeys = Object.keys(sessionOutputs.value);
+      if (existingKeys.some((k) => !activeIds.has(k))) {
+        const nextOutputs: Record<string, SessionOutputResponse> = {};
+        for (const k of existingKeys) {
+          if (activeIds.has(k) && sessionOutputs.value[k]) {
+            nextOutputs[k] = sessionOutputs.value[k]!;
+          }
+        }
+        sessionOutputs.value = nextOutputs;
+      }
     } catch (err: unknown) {
       error.value = extractErrorMessage(err, 'Failed to load sessions');
     } finally {
@@ -120,9 +134,48 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  async function fetchSessionOutput(
+    sessionId: string,
+    lines?: number,
+  ): Promise<SessionOutputResponse> {
+    const { api } = getStoreDependencies();
+    if (!api.getSessionOutput) {
+      const unavailable: SessionOutputResponse = {
+        session_id: sessionId,
+        available: false,
+        reason: 'api_unavailable',
+        lines: [],
+        can_prompt: false,
+      };
+      sessionOutputs.value = {
+        ...sessionOutputs.value,
+        [sessionId]: unavailable,
+      };
+      return unavailable;
+    }
+    const res = await api.getSessionOutput(sessionId, lines);
+    sessionOutputs.value = {
+      ...sessionOutputs.value,
+      [sessionId]: res,
+    };
+    return res;
+  }
+
+  async function sendSessionPrompt(
+    sessionId: string,
+    text: string,
+  ): Promise<SendSessionPromptResponse> {
+    const { api } = getStoreDependencies();
+    if (!api.sendSessionPrompt) {
+      throw new Error('sendSessionPrompt is not supported by API client');
+    }
+    return api.sendSessionPrompt(sessionId, { text });
+  }
+
   return {
     sessions,
     selectedSessionId,
+    sessionOutputs,
     loading,
     error,
     fetchSessions,
@@ -133,6 +186,8 @@ export const useSessionStore = defineStore('session', () => {
     updateScope,
     pauseSession,
     resumeSession,
+    fetchSessionOutput,
+    sendSessionPrompt,
   };
 });
 

@@ -31,6 +31,27 @@ type pushPromptResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
+type tailOutputRequest struct {
+	Type  string `json:"type"`
+	Lines int    `json:"lines"`
+}
+
+type tailOutputResponse struct {
+	OK        bool       `json:"ok"`
+	Error     string     `json:"error,omitempty"`
+	Lines     []string   `json:"lines,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+// SessionOutputSnapshot holds sanitized PTY terminal output read from a live control socket.
+type SessionOutputSnapshot struct {
+	Available bool
+	CanPrompt bool
+	Reason    string
+	Lines     []string
+	UpdatedAt *time.Time
+}
+
 // pushWakeupPromptWithContext sends a best-effort wakeup prompt rendered via renderer (or the built-in
 // default wakeup template when renderer is nil, fails, or exceeds pushMaxPayloadSize).
 // Any validation, liveness, dial, or protocol failure returns false without blocking or failing Approve().
@@ -90,6 +111,115 @@ func PushRawPrompt(
 		return false, "socket_send_failed"
 	}
 	return true, ""
+}
+
+// ReadSessionOutput reads the latest sanitized PTY output lines from targetSess's control socket.
+// For legacy launcher sessions that only implement "prompt", it returns Available=false, CanPrompt=true,
+// and Reason="unsupported_launcher" so callers can gracefully degrade to tool-event fallback.
+func ReadSessionOutput(
+	ctx context.Context,
+	sessMgr *session.Manager,
+	targetSess *session.Session,
+	lines int,
+) SessionOutputSnapshot {
+	if targetSess == nil {
+		return unavailableOutputSnapshot(false, "no_active_session")
+	}
+	realSock, ok := resolveLiveControlSocket(sessMgr, targetSess)
+	if !ok {
+		return unavailableOutputSnapshot(false, "socket_unavailable")
+	}
+
+	payload, err := marshalTailRequest(lines)
+	if err != nil {
+		return unavailableOutputSnapshot(true, "marshal_failed")
+	}
+
+	resp, reason := queryTailOverSocket(ctx, realSock, payload)
+	if reason != "" {
+		return unavailableOutputSnapshot(false, reason)
+	}
+	if !resp.OK {
+		if strings.EqualFold(strings.TrimSpace(resp.Error), "unsupported type") {
+			return unavailableOutputSnapshot(true, "unsupported_launcher")
+		}
+		return unavailableOutputSnapshot(true, "tail_failed")
+	}
+
+	linesOut := resp.Lines
+	if linesOut == nil {
+		linesOut = []string{}
+	}
+	return SessionOutputSnapshot{
+		Available: true,
+		CanPrompt: true,
+		Lines:     linesOut,
+		UpdatedAt: resp.UpdatedAt,
+	}
+}
+
+func unavailableOutputSnapshot(canPrompt bool, reason string) SessionOutputSnapshot {
+	return SessionOutputSnapshot{
+		Available: false,
+		CanPrompt: canPrompt,
+		Reason:    reason,
+		Lines:     []string{},
+	}
+}
+
+func marshalTailRequest(lines int) ([]byte, error) {
+	if lines <= 0 {
+		lines = 20
+	}
+	if lines > 100 {
+		lines = 100
+	}
+	payload, err := json.Marshal(tailOutputRequest{
+		Type:  "tail",
+		Lines: lines,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append(payload, '\n'), nil
+}
+
+func queryTailOverSocket(ctx context.Context, realSock string, payload []byte) (tailOutputResponse, string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, pushSocketTimeout)
+	defer cancel()
+
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(dialCtx, "unix", realSock)
+	if err != nil {
+		return tailOutputResponse{}, "socket_unavailable"
+	}
+	defer func() { _ = conn.Close() }()
+
+	if deadline, hasDeadline := dialCtx.Deadline(); hasDeadline {
+		_ = conn.SetDeadline(deadline)
+	}
+	if _, err := conn.Write(payload); err != nil {
+		return tailOutputResponse{}, "socket_unavailable"
+	}
+
+	reader := bufio.NewReader(io.LimitReader(conn, pushMaxPayloadSize))
+	line, err := reader.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return tailOutputResponse{}, "socket_read_failed"
+	}
+	trimmed := strings.TrimSpace(string(line))
+	if trimmed == "" {
+		return tailOutputResponse{}, "socket_read_failed"
+	}
+
+	var resp tailOutputResponse
+	if err := json.Unmarshal([]byte(trimmed), &resp); err != nil {
+		return tailOutputResponse{}, "invalid_response"
+	}
+	return resp, ""
 }
 
 // pushRejectPrompt sends a best-effort rejection wakeup prompt to the sender session PTY control socket.

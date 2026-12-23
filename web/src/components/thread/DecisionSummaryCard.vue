@@ -5,7 +5,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  FileText,
   Lock,
   MessageSquarePlus,
   Settings2,
@@ -32,6 +31,7 @@ import {
   sortPresetsForRoute,
 } from '../../utils/presetMatcher';
 import ActionButton from '../ui/ActionButton.vue';
+import ReferenceChipList from './ReferenceChipList.vue';
 
 const MAX_COMMENT_LENGTH = 2000;
 
@@ -105,7 +105,7 @@ const saveAsDefault = ref<boolean>(false);
 const pickerOpen = ref<boolean>(false);
 const showFinalReportReply = ref<boolean>(false);
 const validationError = ref<string | null>(null);
-const directiveInputRef = ref<HTMLTextAreaElement | null>(null);
+const directiveInputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
 watch(
   () => props.targetMessage.id,
@@ -320,15 +320,342 @@ function boundaryTagLabel(tag: string): string {
       return tag;
   }
 }
-
-function shortFileName(path: string): string {
-  const parts = path.split('/');
-  return parts[parts.length - 1] || path;
-}
 </script>
 
 <template>
+  <!-- Compact Decision Action Bar Mode (AG-22: integrated above StageInspector Left/Right I/O) -->
   <section
+    v-if="compact"
+    aria-label="컴팩트 승인 액션 바"
+    class="rounded-panel border bg-surface"
+    :class="
+      decisionKind === 'escalation'
+        ? 'border-status-blocked-border'
+        : 'border-status-wait-border'
+    "
+  >
+    <!-- Row 1: Route & Key 3-Signal Summary Badges -->
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 rounded-t-panel border-b px-3.5 py-2"
+      :class="
+        decisionKind === 'escalation'
+          ? 'border-status-blocked-border bg-status-blocked-bg'
+          : 'border-status-wait-border bg-status-wait-bg'
+      "
+    >
+      <div class="flex flex-wrap items-center gap-1.5">
+        <ShieldAlert
+          v-if="decisionKind === 'escalation'"
+          class="h-4 w-4 shrink-0 text-status-blocked"
+        />
+        <CheckCircle2
+          v-else-if="decisionKind === 'final_report'"
+          class="h-4 w-4 shrink-0 text-status-wait"
+        />
+        <Lock
+          v-else
+          class="h-4 w-4 shrink-0 text-status-wait"
+        />
+        <span
+          class="text-meta font-semibold"
+          :class="
+            decisionKind === 'escalation' ? 'text-status-blocked' : 'text-status-wait'
+          "
+        >
+          <template v-if="decisionKind === 'escalation'">
+            에스컬레이션 판단 대기: {{ fromLabel }} → {{ toLabel }}
+          </template>
+          <template v-else-if="decisionKind === 'final_report'">
+            최종 완료 보고 대기: {{ fromLabel }} → {{ toLabel }}
+          </template>
+          <template v-else>
+            승인 대기: {{ fromLabel }} → {{ toLabel }}
+          </template>
+        </span>
+        <span class="rounded-tag border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-code text-fg-secondary">
+          {{ targetMessage.type.toUpperCase() }}
+        </span>
+        <span
+          v-if="thread.git_diff_stat.available"
+          class="rounded-tag border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-code text-fg-secondary"
+        >
+          {{ touchedFilesCount }} files
+        </span>
+        <span
+          v-for="tag in boundaryTags"
+          :key="tag"
+          class="rounded-tag border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-medium text-status-blocked"
+        >
+          {{ boundaryTagLabel(tag) }}
+        </span>
+        <span
+          v-if="(targetMessage.targets?.length ?? 0) > 0"
+          class="rounded-tag border border-status-wait-border bg-surface px-1.5 py-0.5 font-mono text-code text-status-wait"
+        >
+          Scope Lock {{ targetMessage.targets?.length }}
+        </span>
+        <button
+          v-for="[sid, count] in senderDenyEntries"
+          :key="sid"
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-tag border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-semibold text-status-blocked hover:opacity-85"
+          @click="emit('openSession', sid)"
+        >
+          <AlertTriangle class="h-3 w-3" />
+          <span>DENY {{ count }}</span>
+        </button>
+        <span
+          v-if="senderDenyEntries.length === 0 && activeSenderSession"
+          class="rounded-tag border border-status-active-border bg-surface px-1.5 py-0.5 font-mono text-code text-status-active"
+        >
+          DENY 0
+        </span>
+      </div>
+
+      <span
+        v-if="(extraPendingCount ?? 0) > 0"
+        class="rounded-tag border border-status-wait-border bg-surface px-2 py-0.5 font-mono text-code font-medium text-status-wait"
+      >
+        +{{ extraPendingCount }}건 추가 대기
+      </span>
+    </div>
+
+    <!-- Row 2: Compact Summary + Inline Controls & Actions -->
+    <div class="flex flex-col gap-2 px-3.5 py-2.5">
+      <p
+        v-if="targetMessage.summary"
+        class="truncate text-meta font-medium text-fg-primary"
+        :title="targetMessage.summary"
+      >
+        {{ targetMessage.summary }}
+      </p>
+      <!-- Compact Type 1: Agent-to-Agent Handoff -->
+      <template v-if="decisionKind === 'agent_handoff'">
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            :id="`decision-compact-directive-${targetMessage.id}`"
+            ref="directiveInputRef"
+            v-model="draftComment"
+            type="text"
+            :maxlength="MAX_COMMENT_LENGTH"
+            placeholder="승인 지시어 입력 (선택 · 비워두면 지시어 없이 승인)"
+            class="min-w-0 flex-1 rounded-control border border-border-strong bg-canvas px-2.5 py-1.5 text-meta text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
+            @input="handleDirectiveInput"
+          >
+
+          <div class="relative">
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-canvas px-2 py-1.5 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+              :aria-expanded="pickerOpen"
+              @click="pickerOpen = !pickerOpen"
+            >
+              <span>{{ activePresetLabel }}</span>
+              <ChevronDown class="h-3 w-3" />
+            </button>
+            <div
+              v-if="pickerOpen"
+              class="absolute right-0 z-30 mt-1 w-72 overflow-hidden rounded-panel border border-border-strong bg-surface shadow-lg"
+            >
+              <div
+                v-if="sortedPresets.length === 0"
+                class="px-3 py-2.5 text-code text-fg-muted"
+              >
+                저장된 프리셋이 없습니다.
+              </div>
+              <div
+                v-else
+                class="max-h-56 divide-y divide-border-subtle overflow-y-auto"
+              >
+                <button
+                  v-for="preset in sortedPresets"
+                  :key="preset.id"
+                  type="button"
+                  class="flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left hover:bg-surface-hover"
+                  @click="selectPreset(preset)"
+                >
+                  <span class="font-mono text-code font-semibold text-fg-primary">
+                    {{ formatPresetBadge(preset) }}
+                  </span>
+                  <span class="line-clamp-2 text-code text-fg-secondary">
+                    {{ preset.comment }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-canvas px-2 py-1.5 text-code text-fg-secondary hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            title="프리셋 관리"
+            @click="emit('managePresets', targetMessage)"
+          >
+            <Settings2 class="h-3.5 w-3.5" />
+            <span class="hidden sm:inline">프리셋 관리</span>
+          </button>
+
+          <label
+            v-if="concreteRoute && trimmedDraft !== ''"
+            class="inline-flex cursor-pointer items-center gap-1 text-code text-fg-secondary"
+            :title="`${routeLabel} 경로 기본값으로 저장`"
+          >
+            <input
+              v-model="saveAsDefault"
+              type="checkbox"
+              class="rounded-control border border-border-strong"
+            >
+            <span>기본 저장</span>
+          </label>
+
+          <div class="flex items-center gap-1.5">
+            <ActionButton
+              variant="danger"
+              :disabled="isBusy"
+              @click="emit('reject', targetMessage)"
+            >
+              <XCircle class="h-4 w-4" />
+              <span>반려</span>
+            </ActionButton>
+            <ActionButton
+              variant="approve"
+              :loading="isBusy"
+              @click="handleAgentApprove"
+            >
+              <Check class="h-4 w-4" />
+              <span>승인</span>
+            </ActionButton>
+          </div>
+        </div>
+        <p
+          v-if="validationError"
+          class="text-code text-status-blocked"
+        >
+          {{ validationError }}
+        </p>
+      </template>
+
+      <!-- Compact Type 2: Final Report Confirmation -->
+      <template v-else-if="decisionKind === 'final_report'">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-control border border-border-subtle bg-canvas px-2.5 py-1 text-meta text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="showFinalReportReply = !showFinalReportReply"
+          >
+            <MessageSquarePlus class="h-3.5 w-3.5" />
+            <span>{{ showFinalReportReply ? '추가 지시 접기' : `+ ${fromLabel}에 추가 지시` }}</span>
+          </button>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <ActionButton
+              variant="danger"
+              :disabled="isBusy"
+              @click="emit('reject', targetMessage)"
+            >
+              <XCircle class="h-4 w-4" />
+              <span>반려</span>
+            </ActionButton>
+            <ActionButton
+              variant="ghost"
+              :disabled="isBusy"
+              @click="handleAckOnly"
+            >
+              <span>확인만</span>
+            </ActionButton>
+            <ActionButton
+              variant="approve"
+              :loading="isBusy"
+              @click="handleApproveAndClose"
+            >
+              <CheckCircle2 class="h-4 w-4" />
+              <span>승인 후 종료</span>
+            </ActionButton>
+          </div>
+        </div>
+
+        <div
+          v-if="showFinalReportReply"
+          class="flex flex-wrap items-center gap-2 pt-1"
+        >
+          <input
+            :id="`decision-compact-final-reply-${targetMessage.id}`"
+            ref="directiveInputRef"
+            v-model="draftComment"
+            type="text"
+            :maxlength="MAX_COMMENT_LENGTH"
+            :placeholder="`${fromLabel}에게 전달할 추가 지시 내용을 입력하세요`"
+            class="min-w-0 flex-1 rounded-control border border-border-strong bg-canvas px-2.5 py-1.5 text-meta text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
+          >
+          <ActionButton
+            variant="primary"
+            :loading="isBusy"
+            @click="handleFinalReportReply"
+          >
+            <Check class="h-4 w-4" />
+            <span>추가 지시 회신</span>
+          </ActionButton>
+        </div>
+        <p
+          v-if="validationError"
+          class="text-code text-status-blocked"
+        >
+          {{ validationError }}
+        </p>
+      </template>
+
+      <!-- Compact Type 3: Escalation Judgment -->
+      <template v-else>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            :id="`decision-compact-escalation-${targetMessage.id}`"
+            ref="directiveInputRef"
+            v-model="draftComment"
+            type="text"
+            :maxlength="MAX_COMMENT_LENGTH"
+            :placeholder="`${fromLabel}에게 회신할 판단·지시 내용을 입력하세요 (필수)`"
+            class="min-w-0 flex-1 rounded-control border border-status-blocked-border bg-canvas px-2.5 py-1.5 text-meta text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
+          >
+          <div class="flex items-center gap-1.5">
+            <ActionButton
+              variant="danger"
+              :disabled="isBusy"
+              @click="emit('reject', targetMessage)"
+            >
+              <XCircle class="h-4 w-4" />
+              <span>반려</span>
+            </ActionButton>
+            <ActionButton
+              variant="ghost"
+              :disabled="isBusy"
+              @click="handleAckOnly"
+            >
+              <span>확인 완료</span>
+            </ActionButton>
+            <ActionButton
+              variant="primary"
+              :loading="isBusy"
+              :disabled="trimmedDraft === ''"
+              @click="handleEscalationReply"
+            >
+              <Check class="h-4 w-4" />
+              <span>회신</span>
+            </ActionButton>
+          </div>
+        </div>
+        <p
+          v-if="validationError"
+          class="text-code text-status-blocked"
+        >
+          {{ validationError }}
+        </p>
+      </template>
+    </div>
+  </section>
+
+  <!-- Full 10-Second Decision Card Mode (Default / Backward Compatible) -->
+  <section
+    v-else
     aria-label="10초 의사결정 카드"
     class="overflow-hidden rounded-panel border bg-surface"
     :class="
@@ -446,19 +773,13 @@ function shortFileName(path: string): string {
 
         <div
           v-if="keyReferences.length > 0"
-          class="flex flex-wrap gap-1.5 pt-1"
+          class="pt-1"
         >
-          <button
-            v-for="refPath in keyReferences"
-            :key="refPath"
-            type="button"
-            class="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-tag border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-code text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :title="refPath"
-            @click="emit('openFile', refPath)"
-          >
-            <FileText class="h-3 w-3 shrink-0 text-status-info" />
-            <span class="truncate">{{ shortFileName(refPath) }}</span>
-          </button>
+          <ReferenceChipList
+            :references="keyReferences"
+            compact
+            @open-file="emit('openFile', $event)"
+          />
         </div>
       </div>
 

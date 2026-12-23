@@ -110,6 +110,9 @@ const deleteTargetSummary = ref('');
 const modalError = ref<string | null>(null);
 const resettingSession = ref(false);
 const mutatingSession = ref(false);
+const sessionOutputLoadingId = ref<string | null>(null);
+const sendingPromptSessionId = ref<string | null>(null);
+const promptError = ref<string | null>(null);
 const addVaultOpen = ref(false);
 const submittingVault = ref(false);
 const vaultModalError = ref<string | null>(null);
@@ -265,8 +268,77 @@ async function handleSelectThread(rootId: string, focusStage?: string): Promise<
 async function handleSelectSession(sessionId: string): Promise<void> {
   threadStore.clearSelection();
   highlightRuleName.value = null;
+  promptError.value = null;
   activeView.value = 'session_detail';
   await sessionStore.selectSession(sessionId);
+  void handleRefreshSessionOutput(sessionId);
+}
+
+async function handleRefreshSessionOutput(sessionId: string): Promise<void> {
+  const sid = sessionId.trim();
+  if (!sid || sessionOutputLoadingId.value === sid) {
+    return;
+  }
+  sessionOutputLoadingId.value = sid;
+  try {
+    await sessionStore.fetchSessionOutput(sid, 20);
+  } catch (err: unknown) {
+    // Only record non-404 errors silently in logger without spamming toasts on auto-refresh.
+    const logger = getOptionalLogger();
+    if (logger) {
+      const mapped = mapErrorToLog(err, '세션 터미널 출력 조회에 실패했습니다');
+      logger.log({
+        level: 'warning',
+        category: 'action',
+        title: mapped.title,
+        detail: mapped.detail,
+        code: mapped.code,
+        requestId: mapped.requestId,
+        meta: { ...(mapped.meta ?? {}), session_id: sid },
+        toast: false,
+      });
+    }
+  } finally {
+    if (sessionOutputLoadingId.value === sid) {
+      sessionOutputLoadingId.value = null;
+    }
+  }
+}
+
+async function handleSendSessionPrompt(sessionId: string, text: string): Promise<void> {
+  const sid = sessionId.trim();
+  const trimmed = text.trim();
+  if (!sid || !trimmed || sendingPromptSessionId.value !== null) {
+    return;
+  }
+  const logger = getOptionalLogger();
+  sendingPromptSessionId.value = sid;
+  promptError.value = null;
+  try {
+    const res = await sessionStore.sendSessionPrompt(sid, trimmed);
+    if (res.pushed) {
+      logger?.success('action', '세션으로 빠른 프롬프트를 전송했습니다', {
+        detail: `세션 ${sid.slice(0, 8)} PTY로 전달되었습니다.`,
+        meta: { session_id: sid, pushed: true },
+        toast: true,
+      });
+      void handleRefreshSessionOutput(sid);
+    } else {
+      const reason = res.push_reason || 'socket_unavailable';
+      promptError.value = `프롬프트 전송 실패 (${reason})`;
+      logger?.warn('action', '빠른 프롬프트 전송에 실패했습니다', {
+        detail: `세션 ${sid.slice(0, 8)} (${reason})`,
+        meta: { session_id: sid, pushed: false, push_reason: reason },
+        toast: true,
+      });
+    }
+  } catch (err: unknown) {
+    const mapped = mapErrorToLog(err, '빠른 프롬프트 전송에 실패했습니다');
+    promptError.value = mapped.detail ?? mapped.title;
+    logActionError(err, '빠른 프롬프트 전송에 실패했습니다');
+  } finally {
+    sendingPromptSessionId.value = null;
+  }
 }
 
 async function handleSelectPolicies(tab?: PolicyCatalogTab): Promise<void> {
@@ -934,6 +1006,8 @@ function resetVaultScopedUiState(): void {
   modalError.value = null;
   highlightRuleName.value = null;
   initialFocusStage.value = null;
+  promptError.value = null;
+  sessionStore.sessionOutputs = {};
   workflowStore.workflow = null;
   workflowStore.revisions = [];
   workflowStore.audits = [];
@@ -946,6 +1020,29 @@ function resetVaultScopedUiState(): void {
     activeView.value = 'thread_list';
   }
 }
+
+watch(
+  () => sessionStore.sessions,
+  (nextSessions) => {
+    if (activeView.value === 'session_detail' && selectedSession.value) {
+      void handleRefreshSessionOutput(selectedSession.value.id);
+      return;
+    }
+    if (
+      activeView.value === 'thread_detail' &&
+      threadStore.selectedThread &&
+      threadStore.selectedThread.thread_status !== 'closed'
+    ) {
+      const stages = threadStore.selectedThread.pipeline?.stages ?? [];
+      const currentStage =
+        stages.find((s) => s.is_current) ?? stages[stages.length - 1] ?? null;
+      const sid = currentStage?.session_id?.trim();
+      if (sid && nextSessions.some((s) => s.id === sid)) {
+        void handleRefreshSessionOutput(sid);
+      }
+    }
+  },
+);
 
 watch(
   () => vaultStore.activeVaultId,
@@ -1093,6 +1190,9 @@ onBeforeUnmount(() => {
         :available-modes="availableModes"
         :error="sessionStore.error"
         back-label="전체 세션"
+        :session-output="selectedSession ? (sessionStore.sessionOutputs[selectedSession.id] ?? null) : null"
+        :session-output-loading="selectedSession !== null && sessionOutputLoadingId === selectedSession.id"
+        :sending-prompt="selectedSession !== null && sendingPromptSessionId === selectedSession.id"
         @back="handleBackFromSession"
         @reset-violations="handleResetViolations"
         @update-mode="handleUpdateSessionMode"
@@ -1101,6 +1201,8 @@ onBeforeUnmount(() => {
         @resume-session="handleResumeSession"
         @open-thread="handleSelectThread"
         @open-policy-rule="handleOpenPolicyRule"
+        @refresh-output="handleRefreshSessionOutput"
+        @send-prompt="handleSendSessionPrompt"
       />
       <SessionListPane
         v-else-if="activeView === 'session_list'"
@@ -1170,6 +1272,10 @@ onBeforeUnmount(() => {
         :prev-root-id="prevRootId"
         :next-root-id="nextRootId"
         :initial-focus-stage="initialFocusStage"
+        :session-outputs="sessionStore.sessionOutputs"
+        :session-output-loading-id="sessionOutputLoadingId"
+        :sending-prompt-session-id="sendingPromptSessionId"
+        :prompt-error="promptError"
         @back="handleBackFromThread"
         @navigate="handleSelectThread"
         @approve="handleSubmitApprove"
@@ -1183,6 +1289,9 @@ onBeforeUnmount(() => {
         @open-file="fileStore.openFile"
         @open-session="handleSelectSession"
         @open-policy-rule="handleOpenPolicyRule"
+        @refresh-session-output="handleRefreshSessionOutput"
+        @send-session-prompt="handleSendSessionPrompt"
+        @pause-session="handlePauseSession"
       />
       <ThreadListPane
         v-else

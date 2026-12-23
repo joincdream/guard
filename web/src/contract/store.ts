@@ -35,6 +35,8 @@ import type {
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
+  SendSessionPromptResponse,
+  SessionOutputResponse,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
@@ -95,6 +97,7 @@ export interface ThreadStoreContract {
 export interface SessionStoreContract {
   sessions: SessionView[];
   selectedSessionId: string | null;
+  sessionOutputs: Record<string, SessionOutputResponse>;
   loading: boolean;
   error: string | null;
 
@@ -106,6 +109,8 @@ export interface SessionStoreContract {
   updateScope(sessionId: string, paths: string[]): Promise<SessionView>;
   pauseSession(sessionId: string, reason?: string): Promise<SessionView>;
   resumeSession(sessionId: string, notify?: boolean): Promise<ResumeSessionResponse>;
+  fetchSessionOutput(sessionId: string, lines?: number): Promise<SessionOutputResponse>;
+  sendSessionPrompt(sessionId: string, text: string): Promise<SendSessionPromptResponse>;
 }
 
 export interface PolicyStoreContract {

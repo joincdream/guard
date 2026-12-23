@@ -358,6 +358,84 @@ func (s *sessionService) ResumeSession(ctx context.Context, sessionID string, re
 	}, nil
 }
 
+func (s *sessionService) GetOutput(ctx context.Context, sessionID string, lines int) (schema.SessionOutputResponse, error) {
+	if s.sessions == nil {
+		return schema.SessionOutputResponse{}, fmt.Errorf("%w: session repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(sessionID)
+	if trimmedID == "" {
+		return schema.SessionOutputResponse{}, fmt.Errorf("%w: session_id is required", contract.ErrInvalidInput)
+	}
+	if lines < 0 {
+		return schema.SessionOutputResponse{}, fmt.Errorf("%w: lines must be positive", contract.ErrInvalidInput)
+	}
+	if lines == 0 {
+		lines = 20
+	}
+	if lines > 100 {
+		lines = 100
+	}
+
+	resp, err := s.sessions.ReadOutput(ctx, trimmedID, lines)
+	if err != nil {
+		return schema.SessionOutputResponse{}, err
+	}
+	if resp.Lines == nil {
+		resp.Lines = []string{}
+	}
+	return resp, nil
+}
+
+func (s *sessionService) SendPrompt(ctx context.Context, sessionID string, req schema.SendSessionPromptRequest) (schema.SendSessionPromptResponse, error) {
+	if s.sessions == nil {
+		return schema.SendSessionPromptResponse{}, fmt.Errorf("%w: session repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(sessionID)
+	if trimmedID == "" {
+		return schema.SendSessionPromptResponse{}, fmt.Errorf("%w: session_id is required", contract.ErrInvalidInput)
+	}
+	if err := req.Validate(); err != nil {
+		return schema.SendSessionPromptResponse{}, fmt.Errorf("%w: %v", contract.ErrInvalidInput, err)
+	}
+
+	sess, err := s.sessions.Get(ctx, trimmedID)
+	if err != nil {
+		return schema.SendSessionPromptResponse{}, err
+	}
+
+	pushed, pushReason := s.sessions.PushPrompt(ctx, sess.ID, strings.TrimSpace(req.Text))
+	if s.events != nil {
+		s.events.Notify()
+		level := schema.SystemLogInfo
+		title := "세션 빠른 프롬프트 전송"
+		detail := fmt.Sprintf("세션 %s으로 운영자 프롬프트를 전송했습니다.", sess.ID)
+		if !pushed {
+			level = schema.SystemLogWarning
+			title = "세션 빠른 프롬프트 전송 실패"
+			detail = fmt.Sprintf("세션 %s으로 프롬프트를 전송하지 못했습니다 (%s).", sess.ID, pushReason)
+		}
+		s.events.PublishSystemLog(schema.SystemLogEventData{
+			Level:     level,
+			Category:  schema.SystemLogCategorySession,
+			Title:     title,
+			Detail:    detail,
+			RequestID: contract.RequestIDFromContext(ctx),
+			Meta: map[string]any{
+				"session_id":  sess.ID,
+				"pushed":      pushed,
+				"push_reason": pushReason,
+			},
+			Timestamp: time.Now(),
+		})
+	}
+
+	return schema.SendSessionPromptResponse{
+		SessionID:  sess.ID,
+		Pushed:     pushed,
+		PushReason: pushReason,
+	}, nil
+}
+
 func (s *sessionService) isWorkspaceModeAllowed(normMode string) bool {
 	if normMode == "ALL" || normMode == "QA" {
 		return true

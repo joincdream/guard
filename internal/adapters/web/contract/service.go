@@ -35,6 +35,8 @@ type SessionService interface {
 	UpdateScope(ctx context.Context, sessionID string, req schema.UpdateSessionScopeRequest) (schema.SessionView, error)
 	PauseSession(ctx context.Context, sessionID string, req schema.PauseSessionRequest) (schema.SessionView, error)
 	ResumeSession(ctx context.Context, sessionID string, req schema.ResumeSessionRequest) (schema.ResumeSessionResponse, error)
+	GetOutput(ctx context.Context, sessionID string, lines int) (schema.SessionOutputResponse, error)
+	SendPrompt(ctx context.Context, sessionID string, req schema.SendSessionPromptRequest) (schema.SendSessionPromptResponse, error)
 }
 
 // TrustPolicyService manages dynamic HITL/HOTL handoff auto-approval overrides for a workspace.

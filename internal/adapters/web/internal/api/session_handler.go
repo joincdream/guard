@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"guard/internal/adapters/web/contract"
 	"guard/internal/adapters/web/contract/schema"
@@ -40,6 +42,8 @@ func (h *sessionHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/sessions/{id}/scope", h.handleUpdateScope)
 	mux.HandleFunc("POST /api/sessions/{id}/pause", h.handlePauseSession)
 	mux.HandleFunc("POST /api/sessions/{id}/resume", h.handleResumeSession)
+	mux.HandleFunc("GET /api/sessions/{id}/output", h.handleGetOutput)
+	mux.HandleFunc("POST /api/sessions/{id}/prompt", h.handleSendPrompt)
 }
 
 func (h *sessionHandler) handleListSessions(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +199,59 @@ func (h *sessionHandler) handleResumeSession(w http.ResponseWriter, r *http.Requ
 	}
 
 	resp, err := svc.ResumeSession(ctx, r.PathValue("id"), req)
+	if err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *sessionHandler) handleGetOutput(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := withRequestTimeout(r)
+	defer cancel()
+
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	lines := 20
+	if rawLines := strings.TrimSpace(r.URL.Query().Get("lines")); rawLines != "" {
+		parsed, err := strconv.Atoi(rawLines)
+		if err != nil || parsed <= 0 {
+			writeError(w, r, http.StatusBadRequest, schema.ErrCodeInvalidInput, "lines must be a positive integer")
+			return
+		}
+		if parsed > 100 {
+			parsed = 100
+		}
+		lines = parsed
+	}
+
+	resp, err := svc.GetOutput(ctx, r.PathValue("id"), lines)
+	if err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *sessionHandler) handleSendPrompt(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := withRequestTimeout(r)
+	defer cancel()
+
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	var req schema.SendSessionPromptRequest
+	if err := decodeJSONBody(w, r, &req, false); err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
+
+	resp, err := svc.SendPrompt(ctx, r.PathValue("id"), req)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return

@@ -153,40 +153,45 @@ type StageGuardrailCheck struct {
 
 // StageArtifact represents the handoff context produced or received by a step.
 type StageArtifact struct {
-	Direction      string   `json:"direction,omitempty"` // "outgoing" | "incoming"
-	MessageID      string   `json:"message_id"`
-	FromMode       string   `json:"from_mode"`
-	ToMode         string   `json:"to_mode"`
-	HandoffType    string   `json:"handoff_type"`
-	Status         string   `json:"status"`
-	AttemptCount   int      `json:"attempt_count,omitempty"`
-	Description    string   `json:"description"`
-	DetailsSummary string   `json:"details_summary,omitempty"`
-	References     []string `json:"references,omitempty"`
-	Targets        []string `json:"targets,omitempty"`
-	ApproveComment string   `json:"approve_comment,omitempty"`
-	RejectReason   string   `json:"reject_reason,omitempty"`
-	ApprovalMode   string   `json:"approval_mode,omitempty"`
-	BoardPath      string   `json:"board_path,omitempty"`
+	Direction      string          `json:"direction,omitempty"` // "outgoing" | "incoming"
+	MessageID      string          `json:"message_id"`
+	FromMode       string          `json:"from_mode"`
+	ToMode         string          `json:"to_mode"`
+	HandoffType    string          `json:"handoff_type"`
+	Status         string          `json:"status"`
+	AttemptCount   int             `json:"attempt_count,omitempty"`
+	Description    string          `json:"description"`
+	DetailsSummary string          `json:"details_summary,omitempty"`
+	Details        *MessageDetails `json:"details,omitempty"`
+	Payload        string          `json:"payload,omitempty"`
+	References     []string        `json:"references,omitempty"`
+	Targets        []string        `json:"targets,omitempty"`
+	ApproveComment string          `json:"approve_comment,omitempty"`
+	RejectReason   string          `json:"reject_reason,omitempty"`
+	ApprovalMode   string          `json:"approval_mode,omitempty"`
+	BoardPath      string          `json:"board_path,omitempty"`
+	CreatedAt      *time.Time      `json:"created_at,omitempty"`
 }
 
 // PipelineStageNode describes a single chronological step node along a thread's execution trail.
 type PipelineStageNode struct {
-	StepID          string                `json:"step_id,omitempty"`
-	StepIndex       int                   `json:"step_index,omitempty"`
-	Mode            string                `json:"mode"`
-	State           PipelineStageState    `json:"state"`
-	IsCurrent       bool                  `json:"is_current,omitempty"`
-	HandoffType     string                `json:"handoff_type,omitempty"`
-	SessionID       string                `json:"session_id,omitempty"`
-	ActiveTool      string                `json:"active_tool,omitempty"`
-	GateName        string                `json:"gate_name,omitempty"`
-	GateInvalidated bool                  `json:"gate_invalidated,omitempty"`
-	DenyCount       int                   `json:"deny_count,omitempty"`
-	LatestMessageID string                `json:"latest_message_id,omitempty"`
-	Reason          string                `json:"reason,omitempty"`
-	Guardrails      []StageGuardrailCheck `json:"guardrails,omitempty"`
-	Artifact        *StageArtifact        `json:"artifact,omitempty"`
+	StepID           string                `json:"step_id,omitempty"`
+	StepIndex        int                   `json:"step_index,omitempty"`
+	Mode             string                `json:"mode"`
+	State            PipelineStageState    `json:"state"`
+	IsCurrent        bool                  `json:"is_current,omitempty"`
+	HandoffType      string                `json:"handoff_type,omitempty"`
+	SessionID        string                `json:"session_id,omitempty"`
+	ActiveTool       string                `json:"active_tool,omitempty"`
+	GateName         string                `json:"gate_name,omitempty"`
+	GateInvalidated  bool                  `json:"gate_invalidated,omitempty"`
+	DenyCount        int                   `json:"deny_count,omitempty"`
+	LatestMessageID  string                `json:"latest_message_id,omitempty"`
+	Reason           string                `json:"reason,omitempty"`
+	Guardrails       []StageGuardrailCheck `json:"guardrails,omitempty"`
+	Artifact         *StageArtifact        `json:"artifact,omitempty"`
+	IncomingArtifact *StageArtifact        `json:"incoming_artifact,omitempty"`
+	OutgoingArtifact *StageArtifact        `json:"outgoing_artifact,omitempty"`
 }
 
 // ThreadPipelineSummary aggregates execution trail step states and operator attention signals for a thread.

@@ -163,8 +163,10 @@ func (m *mockHandoffRepo) SyncSessionScope(_ context.Context, _, _ string) error
 }
 
 type mockSessionRepo struct {
-	mu       sync.Mutex
-	sessions []schema.SessionView
+	mu           sync.Mutex
+	sessions     []schema.SessionView
+	readOutputFn func(ctx context.Context, id string, lines int) (schema.SessionOutputResponse, error)
+	pushPromptFn func(ctx context.Context, id, prompt string) (bool, string)
 }
 
 func (m *mockSessionRepo) ListActive(_ context.Context) ([]schema.SessionView, error) {
@@ -246,6 +248,40 @@ func (m *mockSessionRepo) PushResumePrompt(_ context.Context, id string) (bool, 
 	for _, s := range m.sessions {
 		if s.ID == id {
 			return false, "no_socket"
+		}
+	}
+	return false, "not_found"
+}
+
+func (m *mockSessionRepo) ReadOutput(ctx context.Context, id string, lines int) (schema.SessionOutputResponse, error) {
+	if m.readOutputFn != nil {
+		return m.readOutputFn(ctx, id, lines)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if s.ID == id {
+			return schema.SessionOutputResponse{
+				SessionID: id,
+				Available: false,
+				Reason:    "socket_unavailable",
+				Lines:     []string{},
+				CanPrompt: false,
+			}, nil
+		}
+	}
+	return schema.SessionOutputResponse{}, contract.ErrNotFound
+}
+
+func (m *mockSessionRepo) PushPrompt(ctx context.Context, id, prompt string) (bool, string) {
+	if m.pushPromptFn != nil {
+		return m.pushPromptFn(ctx, id, prompt)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if s.ID == id {
+			return false, "socket_unavailable"
 		}
 	}
 	return false, "not_found"

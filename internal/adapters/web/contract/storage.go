@@ -51,6 +51,8 @@ type SessionRepo interface {
 	UpdateScope(ctx context.Context, id string, paths []string) (schema.SessionView, error)
 	SetPaused(ctx context.Context, id string, paused bool, reason string) (schema.SessionView, error)
 	PushResumePrompt(ctx context.Context, id string) (pushed bool, pushReason string)
+	ReadOutput(ctx context.Context, id string, lines int) (schema.SessionOutputResponse, error)
+	PushPrompt(ctx context.Context, id, prompt string) (pushed bool, pushReason string)
 }
 
 // TrustPolicyRepo reads and updates workspace-scoped handoff TrustPolicy runtime overrides.

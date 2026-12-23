@@ -12,6 +12,7 @@ import type {
   ApplyWorkflowPresetRequest,
   ApprovePreset,
   AttentionLevel,
+  GitDiffStat,
   ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
@@ -26,6 +27,7 @@ import type {
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SessionEvent,
+  SessionOutputResponse,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
@@ -127,6 +129,8 @@ export interface DecisionSummaryCardProps {
   sessions: SessionView[];
   presets: ApprovePreset[];
   actionPendingId: string | null;
+  /** Compact action-bar mode integrated above the StageInspector Left/Right I/O view (AG-22). */
+  compact?: boolean;
 }
 
 export interface DecisionSummaryCardEmits {
@@ -141,12 +145,23 @@ export interface DecisionSummaryCardEmits {
 export interface StageInspectorProps {
   stage: PipelineStageNode;
   threadStatus: ThreadStatus;
+  prevStage?: PipelineStageNode | null;
+  threadSubject?: string;
+  gitDiff?: GitDiffStat | null;
+  boundSession?: SessionView | null;
+  sessionOutput?: SessionOutputResponse | null;
+  sessionOutputLoading?: boolean;
+  sendingPrompt?: boolean;
+  promptError?: string | null;
 }
 
 export interface StageInspectorEmits {
   openFile: [path: string];
   openPolicyRule: [mode: string, ruleName: string];
   openSession: [sessionId: string];
+  refreshOutput: [sessionId: string];
+  sendPrompt: [sessionId: string, text: string];
+  pauseSession: [sessionId: string];
 }
 
 export interface SessionEventAccordionProps {
@@ -170,6 +185,10 @@ export interface ThreadDetailPaneProps {
   nextRootId?: string | null;
   /** Accepts a step_id (AG-21, e.g. "step-4") or legacy mode name. */
   initialFocusStage?: string | null;
+  sessionOutputs?: Record<string, SessionOutputResponse>;
+  sessionOutputLoadingId?: string | null;
+  sendingPromptSessionId?: string | null;
+  promptError?: string | null;
 }
 
 export interface ThreadDetailPaneEmits {
@@ -186,6 +205,9 @@ export interface ThreadDetailPaneEmits {
   openFile: [path: string];
   openSession: [sessionId: string];
   openPolicyRule: [mode: string, ruleName: string];
+  refreshSessionOutput: [sessionId: string];
+  sendSessionPrompt: [sessionId: string, text: string];
+  pauseSession: [sessionId: string];
 }
 
 export interface ApproveModalProps {
@@ -222,6 +244,9 @@ export interface SessionDetailPaneProps {
   availableModes?: readonly string[];
   error: string | null;
   backLabel?: string;
+  sessionOutput?: SessionOutputResponse | null;
+  sessionOutputLoading?: boolean;
+  sendingPrompt?: boolean;
 }
 
 export interface SessionDetailPaneEmits {
@@ -233,6 +258,8 @@ export interface SessionDetailPaneEmits {
   resumeSession: [sessionId: string, notify?: boolean];
   openThread: [rootId: string];
   openPolicyRule: [mode: string, ruleName: string];
+  refreshOutput: [sessionId: string];
+  sendPrompt: [sessionId: string, text: string];
 }
 
 export interface WorkflowGateStripProps {

@@ -32,7 +32,10 @@ import type {
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SendMessageRequest,
+  SendSessionPromptRequest,
+  SendSessionPromptResponse,
   SessionListResponse,
+  SessionOutputResponse,
   SessionPolicyResponse,
   SessionView,
   SessionsUpdatedEventData,
@@ -93,7 +96,15 @@ export interface SemanticsApiClient {
   rollbackSemantics(req: RollbackModeSemanticsRequest): Promise<ModeSemanticsResponse>;
 }
 
-export interface ApiClient extends Partial<WorkflowApiClient>, Partial<SemanticsApiClient> {
+export interface SessionLiveApiClient {
+  getSessionOutput(id: string, lines?: number): Promise<SessionOutputResponse>;
+  sendSessionPrompt(id: string, req: SendSessionPromptRequest): Promise<SendSessionPromptResponse>;
+}
+
+export interface ApiClient
+  extends Partial<WorkflowApiClient>,
+    Partial<SemanticsApiClient>,
+    Partial<SessionLiveApiClient> {
   getOverview(): Promise<OverviewResponse>;
   listThreads(filter?: ThreadFilter): Promise<ThreadListResponse>;
   getThread(rootId: string): Promise<ThreadDetailResponse>;

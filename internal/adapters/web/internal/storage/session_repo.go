@@ -197,6 +197,42 @@ func (r *sessionRepo) PushResumePrompt(ctx context.Context, id string) (bool, st
 	return handoff.PushRawPrompt(ctx, r.mgr, sess, prompt)
 }
 
+func (r *sessionRepo) ReadOutput(ctx context.Context, id string, lines int) (schema.SessionOutputResponse, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return schema.SessionOutputResponse{}, err
+		}
+	}
+	sess, err := r.ensureWorkspaceSession(id)
+	if err != nil {
+		return schema.SessionOutputResponse{}, err
+	}
+	snap := handoff.ReadSessionOutput(ctx, r.mgr, sess, lines)
+	linesOut := snap.Lines
+	if linesOut == nil {
+		linesOut = []string{}
+	}
+	return schema.SessionOutputResponse{
+		SessionID: sess.ID,
+		Available: snap.Available,
+		Reason:    snap.Reason,
+		Lines:     linesOut,
+		UpdatedAt: snap.UpdatedAt,
+		CanPrompt: snap.CanPrompt,
+	}, nil
+}
+
+func (r *sessionRepo) PushPrompt(ctx context.Context, id, prompt string) (bool, string) {
+	if ctx != nil && ctx.Err() != nil {
+		return false, "context_cancelled"
+	}
+	sess, err := r.ensureWorkspaceSession(id)
+	if err != nil {
+		return false, "no_active_session"
+	}
+	return handoff.PushRawPrompt(ctx, r.mgr, sess, prompt)
+}
+
 func mapSessionErr(err error) error {
 	if err == nil {
 		return nil

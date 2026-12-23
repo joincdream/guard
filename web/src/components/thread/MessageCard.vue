@@ -6,7 +6,6 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  FileText,
   Lock,
   Pencil,
   Plus,
@@ -38,6 +37,7 @@ import {
 } from '../../utils/presetMatcher';
 import ActionButton from '../ui/ActionButton.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
+import ReferenceChipList from './ReferenceChipList.vue';
 
 const MAX_COMMENT_LENGTH = 2000;
 
@@ -422,18 +422,10 @@ const isLongLegacySummary = computed<boolean>(() => {
       <span class="text-meta font-medium text-fg-secondary">
         References
       </span>
-      <div class="flex flex-wrap gap-1.5">
-        <button
-          v-for="refPath in message.references"
-          :key="refPath"
-          type="button"
-          class="inline-flex items-center gap-1 rounded-control border border-border-strong bg-surface-elevated px-2 py-1 font-mono text-code text-status-info hover:bg-surface-active"
-          @click="emit('openFile', refPath)"
-        >
-          <FileText class="h-3.5 w-3.5" />
-          <span>{{ refPath }}</span>
-        </button>
-      </div>
+      <ReferenceChipList
+        :references="message.references"
+        @open-file="emit('openFile', $event)"
+      />
     </div>
 
     <div

@@ -151,12 +151,15 @@ export interface StageArtifact {
   attempt_count?: number;
   description: string;
   details_summary?: string;
+  details?: MessageDetails;
+  payload?: string;
   references?: string[];
   targets?: string[];
   approve_comment?: string;
   reject_reason?: string;
   approval_mode?: string;
   board_path?: string;
+  created_at?: string;
 }
 
 export interface PipelineStageNode {
@@ -175,6 +178,8 @@ export interface PipelineStageNode {
   reason?: string;
   guardrails?: StageGuardrailCheck[];
   artifact?: StageArtifact;
+  incoming_artifact?: StageArtifact;
+  outgoing_artifact?: StageArtifact;
 }
 
 export interface ThreadPipelineSummary {
@@ -415,6 +420,25 @@ export interface ResumeSessionRequest {
 
 export interface ResumeSessionResponse {
   session: SessionView;
+  pushed: boolean;
+  push_reason?: string;
+}
+
+export interface SessionOutputResponse {
+  session_id: string;
+  available: boolean;
+  reason?: string;
+  lines: string[];
+  updated_at?: string;
+  can_prompt: boolean;
+}
+
+export interface SendSessionPromptRequest {
+  text: string;
+}
+
+export interface SendSessionPromptResponse {
+  session_id: string;
   pushed: boolean;
   push_reason?: string;
 }

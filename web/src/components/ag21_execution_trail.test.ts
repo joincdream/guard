@@ -432,8 +432,9 @@ describe('AG-21 ThreadDetailPane.vue & StageInspector.vue', () => {
       expect(wrapper.text()).toContain('총 4단계');
       expect(wrapper.text()).toContain('#4 HUMAN');
 
-      // 2. Focusing live pending HUMAN step (#4) hides StageInspector (avoid duplicating DecisionSummaryCard)
-      expect(wrapper.text()).not.toContain('단계 인스펙터');
+      // 2. AG-22: Focusing live pending HUMAN step (#4) renders StageInspector alongside compact DecisionSummaryCard
+      expect(wrapper.text()).toContain('단계 인스펙터');
+      expect(wrapper.text()).toContain('승인 후 종료');
 
       // 3. Clicking past completed HUMAN step (#2) MUST show StageInspector with past report artifact!
       const step2Btn = wrapper.findAll('button').find((b) => b.text().includes('#2') && b.text().toUpperCase().includes('HUMAN'));
@@ -514,7 +515,7 @@ describe('AG-21 ThreadDetailPane.vue & StageInspector.vue', () => {
     try {
       expect(wrapper.text()).toMatch(/#5\s*dev/i);
       expect(wrapper.text()).toContain('현재 단계');
-      expect(wrapper.text()).toContain('수신 Handoff Artifact');
+      expect(wrapper.text()).toContain('받은 작업');
 
       // Switch to past rejected outgoing step with reject_reason
       const outgoingRejected: PipelineStageNode = {
@@ -538,7 +539,7 @@ describe('AG-21 ThreadDetailPane.vue & StageInspector.vue', () => {
       await wrapper.setProps({ stage: outgoingRejected });
       expect(wrapper.text()).toMatch(/#2\s*dev/i);
       expect(wrapper.text()).toContain('과거 단계');
-      expect(wrapper.text()).toContain('전달 Handoff Artifact');
+      expect(wrapper.text()).toContain('넘긴 작업');
       expect(wrapper.text()).toContain('경계 케이스 테스트 누락으로 반려');
       expect(wrapper.html()).toContain('border-status-blocked-border');
     } finally {
