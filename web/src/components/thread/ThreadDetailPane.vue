@@ -226,13 +226,6 @@ const currentStepNode = computed<PipelineStageNode | null>(() => {
   return stages.find((s) => s.is_current) ?? stages[stages.length - 1] ?? null;
 });
 
-const violationEntries = computed(() => {
-  if (!props.thread) {
-    return [];
-  }
-  return Object.entries(props.thread.sender_violations).filter(([, count]) => count > 0);
-});
-
 const diffFilesCount = computed<number>(
   () => props.thread?.git_diff_stat.files?.length ?? 0,
 );
@@ -387,22 +380,6 @@ function toggleAllLevel3(): void {
             :focused-stage="resolvedFocusedNode ? null : focusedStepKey"
             @select-stage="handleSelectStage"
           />
-        </div>
-
-        <div
-          v-if="violationEntries.length > 0"
-          class="flex flex-wrap items-center gap-2"
-        >
-          <button
-            v-for="[sid, count] in violationEntries"
-            :key="sid"
-            type="button"
-            class="inline-flex cursor-pointer items-center rounded-badge border border-status-blocked-border bg-status-blocked-bg px-2 py-0.5 font-mono text-meta font-medium text-status-blocked transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :title="`세션 ${sid} 상세로 이동`"
-            @click="emit('openSession', sid)"
-          >
-            Session {{ sid.slice(0, 8) }} DENY: {{ count }}
-          </button>
         </div>
 
         <WorkflowGateStrip :workflow-gates="thread.workflow_gates" />

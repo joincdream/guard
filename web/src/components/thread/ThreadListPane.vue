@@ -299,13 +299,7 @@ function openThreadWithStage(thread: ThreadSummary, stageKey?: string): void {
                   ESCALATION
                 </span>
                 <span
-                  v-if="(thread.pipeline?.total_deny_count ?? 0) > 0"
-                  class="shrink-0 rounded-tag border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-semibold text-status-blocked"
-                >
-                  DENY {{ thread.pipeline?.total_deny_count }}
-                </span>
-                <span
-                  v-else-if="thread.pipeline?.attention_reason"
+                  v-if="!thread.pipeline?.has_escalation && thread.pipeline?.attention_reason"
                   class="shrink-0 rounded-tag border px-1.5 py-0.5 text-code font-medium"
                   :class="
                     isBlockedThread(thread)
@@ -455,13 +449,7 @@ function openThreadWithStage(thread: ThreadSummary, stageKey?: string): void {
                 ESCALATION
               </span>
               <span
-                v-if="(thread.pipeline?.total_deny_count ?? 0) > 0"
-                class="shrink-0 rounded-tag border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-semibold text-status-blocked"
-              >
-                DENY {{ thread.pipeline?.total_deny_count }}
-              </span>
-              <span
-                v-else-if="thread.pipeline?.attention_reason"
+                v-if="!thread.pipeline?.has_escalation && thread.pipeline?.attention_reason"
                 class="shrink-0 rounded-tag border px-1.5 py-0.5 text-code font-medium"
                 :class="
                   isBlockedThread(thread)

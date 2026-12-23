@@ -281,7 +281,32 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
         ],
       },
     ];
-    const { api, events } = createAg6Api({ sessions });
+    const { api, events } = createAg6Api({
+      sessions,
+      threadDetail: {
+        root_id: 'root-ag6',
+        subject: 'AG-6 Cross Jump Thread',
+        thread_status: 'open',
+        board_path: '.guard/board/root-ag6.md',
+        board_markdown: '# Board',
+        git_diff_stat: { available: false },
+        sender_violations: { 'dev-01': 1, 'plan-01': 0 },
+        messages: [
+          {
+            id: 'msg-ag6',
+            root_id: 'root-ag6',
+            board_path: '.guard/board/root-ag6.md',
+            type: 'verify',
+            from: { mode: 'dev', session_id: 'dev-01' },
+            to: { mode: 'test' },
+            summary: 'AG-6 cross jump verify',
+            status: 'pending_approval',
+            created_at: '2026-12-10T10:00:00Z',
+            updated_at: '2026-12-10T10:00:00Z',
+          },
+        ],
+      },
+    });
     setStoreDependencies({ api, events });
 
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
@@ -292,14 +317,15 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
     await threadRow?.trigger('click');
     await flushPromises();
 
-    // sender_violations: dev-01 (count=1) is clickable; plan-01 (count=0) is NOT rendered as DENY badge
-    const senderDenyBtn = wrapper.find('main').findAll('button').find((b) => b.text().includes('dev-01') && b.text().includes('DENY'));
+    // AG-22 DENY demotion: red header DENY badge is removed; DecisionSummaryCard provides muted "정책 차단 1건" audit jump for dev-01
+    expect(wrapper.find('main').text()).not.toContain('DENY: 1');
+    const senderAuditBtn = wrapper.find('main').findAll('button').find((b) => b.text().includes('정책 차단 1건'));
     const zeroDenyBtn = wrapper.find('main').findAll('button').find((b) => b.text().includes('plan-01') && b.text().includes('DENY'));
-    expect(senderDenyBtn).toBeDefined();
+    expect(senderAuditBtn).toBeDefined();
     expect(zeroDenyBtn).toBeUndefined();
 
-    // 2. Click sender DENY badge -> jumps to SessionDetailPane for dev-01
-    await senderDenyBtn?.trigger('click');
+    // 2. Click muted sender policy-block audit link -> jumps to SessionDetailPane for dev-01
+    await senderAuditBtn?.trigger('click');
     await flushPromises();
     expect(wrapper.find('main').text()).toContain('web/src/**');
 

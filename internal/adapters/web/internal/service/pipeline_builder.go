@@ -373,9 +373,9 @@ func deriveExecutionTrailAttention(
 
 	if threadStatus != threadStatusClosed {
 		switch {
-		case tracker.blockedStep != nil || tracker.hasPendingEscalation || tracker.totalDenyCount > 0:
+		case tracker.blockedStep != nil || tracker.hasPendingEscalation:
 			level = schema.AttentionBlocked
-			reason = blockedAttentionReason(tracker.hasPendingEscalation, tracker.totalDenyCount)
+			reason = blockedAttentionReason(tracker.hasPendingEscalation)
 			focusNode = tracker.blockedStep
 		case tracker.pausedStep != nil:
 			level = schema.AttentionWait
@@ -394,15 +394,11 @@ func deriveExecutionTrailAttention(
 	return level, reason, focusNode.StepID, focusNode.Mode
 }
 
-func blockedAttentionReason(hasPendingEscalation bool, totalDenyCount int) string {
-	switch {
-	case hasPendingEscalation:
+func blockedAttentionReason(hasPendingEscalation bool) string {
+	if hasPendingEscalation {
 		return "ESCALATION"
-	case totalDenyCount > 0:
-		return fmt.Sprintf("DENY %d", totalDenyCount)
-	default:
-		return "반려됨"
 	}
+	return "반려됨"
 }
 
 func pausedStepAttentionReason(mode string, pendingMsg *schema.Message) string {
@@ -503,14 +499,6 @@ func deriveCurrentPassedReason(step stepDraft) string {
 func deriveCurrentBlockedReason(ctx stepStateContext) (string, bool) {
 	if isEscalationMessage(ctx.PendingMsg) {
 		return "에스컬레이션 판단 대기", true
-	}
-	if ctx.Step.mode != "human" && ctx.BoundSession != nil {
-		if ctx.BoundSession.ViolationCount > 0 {
-			return fmt.Sprintf("정책 위반 DENY %d건", ctx.BoundSession.ViolationCount), true
-		}
-		if countTrailingDenies(ctx.BoundSession.Events) >= consecutiveDenyBlockTrigger {
-			return "연속 정책 차단(DENY)", true
-		}
 	}
 	if ctx.Step.outgoingMsg != nil && ctx.Step.outgoingMsg.Status == statusRejected {
 		return "핸드오프 반려됨", true
@@ -757,8 +745,8 @@ func buildStepPolicyGuardrails(in stepGuardrailInput) []schema.StageGuardrailChe
 				Kind:     schema.GuardrailDeterministic,
 				Category: "policy",
 				Label:    "정책 샌드박스 (guard-policy.yaml)",
-				Status:   schema.GuardrailCheckViolated,
-				Detail:   fmt.Sprintf("규칙 %d건 활성 · DENY %d건 발생", ruleCount, in.BoundSession.ViolationCount),
+				Status:   schema.GuardrailCheckApplied,
+				Detail:   fmt.Sprintf("규칙 %d건 활성 · 정책 차단 %d건", ruleCount, in.BoundSession.ViolationCount),
 				RuleName: lastDenyRuleName(in.BoundSession.Events),
 			})
 		} else {
@@ -767,7 +755,7 @@ func buildStepPolicyGuardrails(in stepGuardrailInput) []schema.StageGuardrailChe
 				Category: "policy",
 				Label:    "정책 샌드박스 (guard-policy.yaml)",
 				Status:   schema.GuardrailCheckApplied,
-				Detail:   fmt.Sprintf("규칙 %d건 활성 · DENY 0건", ruleCount),
+				Detail:   fmt.Sprintf("규칙 %d건 활성 · 정책 차단 0건", ruleCount),
 			})
 		}
 	default:

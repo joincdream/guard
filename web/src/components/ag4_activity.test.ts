@@ -186,12 +186,12 @@ describe('AG-4 & AG-6 Session Activity UI (SidebarPane, SessionListPane, Session
     expect(testSessBtn?.find('.bg-status-active.animate-pulse').exists()).toBe(true);
     expect(testSessBtn?.find('.bg-status-blocked').exists()).toBe(false);
     expect(testSessBtn?.text()).toContain('WORKING');
-    expect(testSessBtn?.text()).toContain('DENY 3');
+    expect(testSessBtn?.text()).not.toContain('DENY 3');
     expect(reviewSessBtn?.find('.bg-status-idle').exists()).toBe(true);
     expect(reviewSessBtn?.find('.animate-pulse').exists()).toBe(false);
     expect(reviewSessBtn?.find('.bg-status-blocked').exists()).toBe(false);
     expect(reviewSessBtn?.text()).toContain('IDLE');
-    expect(reviewSessBtn?.text()).toContain('DENY 2');
+    expect(reviewSessBtn?.text()).not.toContain('DENY 2');
 
     // 2. Navigate to SessionListPane ("전체 세션")
     const allSessionsBtn = findSidebarAllSessionsButton(wrapper);

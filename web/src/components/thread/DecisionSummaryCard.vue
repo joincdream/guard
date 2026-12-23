@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import {
-  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -398,18 +397,11 @@ function boundaryTagLabel(tag: string): string {
           v-for="[sid, count] in senderDenyEntries"
           :key="sid"
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-tag border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-semibold text-status-blocked hover:opacity-85"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-tag border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-code text-fg-muted transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
           @click="emit('openSession', sid)"
         >
-          <AlertTriangle class="h-3 w-3" />
-          <span>DENY {{ count }}</span>
+          <span>정책 차단 {{ count }}건</span>
         </button>
-        <span
-          v-if="senderDenyEntries.length === 0 && activeSenderSession"
-          class="rounded-tag border border-status-active-border bg-surface px-1.5 py-0.5 font-mono text-code text-status-active"
-        >
-          DENY 0
-        </span>
       </div>
 
       <span
@@ -828,18 +820,17 @@ function boundaryTagLabel(tag: string): string {
               v-for="[sid, count] in senderDenyEntries"
               :key="sid"
               type="button"
-              class="inline-flex cursor-pointer items-center gap-1 rounded-tag border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-semibold text-status-blocked hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+              class="inline-flex cursor-pointer items-center gap-1 rounded-tag border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-code text-fg-muted transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
               @click="emit('openSession', sid)"
             >
-              <AlertTriangle class="h-3 w-3" />
-              <span>세션 {{ sid.slice(0, 8) }} DENY {{ count }}</span>
+              <span>세션 {{ sid.slice(0, 8) }} 정책 차단 {{ count }}건</span>
             </button>
           </div>
           <p
             v-else-if="activeSenderSession"
-            class="font-mono text-code text-status-active"
+            class="font-mono text-code text-fg-muted"
           >
-            활성 발신 세션 정책 위반 DENY 0건
+            활성 발신 세션 정책 차단 0건
           </p>
           <p
             v-else

@@ -1033,7 +1033,7 @@ func TestAG19_SecondOrder_BoundReceiverAndSensitiveDeduplication(t *testing.T) {
 		t.Errorf("AG-21 past DEV step must not bind live session DenyCount: %+v", devPast)
 	}
 
-	// Bound active session on CURRENT step (m1 PLAN->DEV only) MUST surface blocked & DenyCount=2
+	// AG-22 DENY demotion: bound active session on CURRENT step (m1 PLAN->DEV only) keeps State=running while preserving audit DenyCount=2
 	svcCurrent := newAG19Service(contract.VaultRepos{
 		Handoffs: &ag19MockHandoffRepo{mockHandoffRepo: mockHandoffRepo{messages: hRepo.messages[:1]}},
 		Sessions: sRepo,
@@ -1044,8 +1044,8 @@ func TestAG19_SecondOrder_BoundReceiverAndSensitiveDeduplication(t *testing.T) {
 		t.Fatalf("GetThread(r-bound current): %v", err)
 	}
 	devCur := findStage(t, detCur.Pipeline, "dev")
-	if !devCur.IsCurrent || devCur.State != schema.PipelineStageBlocked || devCur.DenyCount != 2 {
-		t.Errorf("bound active session on current step: want DEV blocked & DenyCount=2, got %+v", devCur)
+	if !devCur.IsCurrent || devCur.State != schema.PipelineStageRunning || devCur.DenyCount != 2 {
+		t.Errorf("bound active session on current step: want DEV running & DenyCount=2 (AG-22 demotion), got %+v", devCur)
 	}
 
 	// 2. DEF-5 deduplication check: no duplicate BoundaryTags or duplicate SensitivePaths

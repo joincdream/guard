@@ -246,7 +246,7 @@ describe('AG-12 SidebarPane.vue Session Label & Tooltip Rendering', () => {
     expect(sessBtns[1]!.attributes('title')).toContain('aaaa1111');
     expect(sessBtns[1]!.text()).toContain('DEV #1');
     expect(sessBtns[1]!.text()).toContain('WORKING');
-    expect(sessBtns[1]!.text()).toContain('DENY 2');
+    expect(sessBtns[1]!.text()).not.toContain('DENY 2');
     expect(sessBtns[1]!.text()).not.toContain('aaaa1111');
 
     // SSE shuffles sessions order -> #1 and #2 stay bound to original IDs

@@ -72,9 +72,6 @@ const violatedGuardrailsCount = computed<number>(
 
 const alertCount = computed<number>(() => {
   let count = violatedGuardrailsCount.value;
-  if (count === 0 && (props.stage.deny_count ?? 0) > 0) {
-    count += props.stage.deny_count ?? 0;
-  }
   if (count === 0 && props.stage.gate_invalidated) {
     count += 1;
   }
@@ -82,10 +79,7 @@ const alertCount = computed<number>(() => {
 });
 
 const hasGuardrailAlert = computed<boolean>(
-  () =>
-    violatedGuardrailsCount.value > 0 ||
-    (props.stage.deny_count ?? 0) > 0 ||
-    Boolean(props.stage.gate_invalidated),
+  () => violatedGuardrailsCount.value > 0 || Boolean(props.stage.gate_invalidated),
 );
 
 const guardrailsOpen = ref<boolean>(violatedGuardrailsCount.value > 0);
@@ -519,11 +513,9 @@ function statusPillClass(status: GuardrailCheckStatus): string {
             :class="
               boundIsPaused
                 ? 'bg-status-wait'
-                : boundSession.violation_count > 0
-                  ? 'bg-status-blocked'
-                  : boundIsWorking
-                    ? 'bg-status-active animate-pulse'
-                    : 'bg-status-idle'
+                : boundIsWorking
+                  ? 'bg-status-active animate-pulse'
+                  : 'bg-status-idle'
             "
           />
           <span
@@ -651,7 +643,7 @@ function statusPillClass(status: GuardrailCheckStatus): string {
                 class="rounded-tag border px-1 py-0.5 uppercase"
                 :class="
                   ev.decision.toLowerCase() === 'deny'
-                    ? 'border-status-blocked-border bg-status-blocked-bg text-status-blocked'
+                    ? 'border-border-subtle bg-surface-subtle text-fg-muted'
                     : 'border-status-active-border bg-status-active-bg text-status-active'
                 "
               >
@@ -950,7 +942,7 @@ function statusPillClass(status: GuardrailCheckStatus): string {
                   class="rounded-tag border px-1 py-0.5 uppercase"
                   :class="
                     ev.decision.toLowerCase() === 'deny'
-                      ? 'border-status-blocked-border bg-status-blocked-bg text-status-blocked'
+                      ? 'border-border-subtle bg-surface-subtle text-fg-muted'
                       : 'border-status-active-border bg-status-active-bg text-status-active'
                   "
                 >
@@ -1106,15 +1098,33 @@ function statusPillClass(status: GuardrailCheckStatus): string {
                 {{ chk.detail }}
               </p>
               <div
-                v-if="chk.rule_name"
-                class="pt-0.5"
+                v-if="
+                  chk.rule_name ||
+                    (chk.category === 'policy' && (stage.deny_count ?? 0) > 0 && stage.session_id)
+                "
+                class="flex flex-wrap items-center gap-1.5 pt-0.5"
               >
                 <button
+                  v-if="chk.rule_name"
                   type="button"
-                  class="inline-flex cursor-pointer items-center gap-1 rounded-tag border border-status-blocked-border bg-surface px-1.5 py-0.5 font-mono text-code text-status-blocked hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+                  class="inline-flex cursor-pointer items-center gap-1 rounded-tag border px-1.5 py-0.5 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+                  :class="
+                    chk.category === 'policy'
+                      ? 'border-border-subtle bg-surface text-fg-muted hover:border-border-strong hover:text-fg-primary'
+                      : 'border-status-blocked-border bg-surface text-status-blocked hover:opacity-85'
+                  "
                   @click="emit('openPolicyRule', stage.mode, chk.rule_name)"
                 >
                   <span>규칙: {{ chk.rule_name }}</span>
+                  <ExternalLink class="h-3 w-3" />
+                </button>
+                <button
+                  v-if="chk.category === 'policy' && (stage.deny_count ?? 0) > 0 && stage.session_id"
+                  type="button"
+                  class="inline-flex cursor-pointer items-center gap-1 rounded-tag border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-code text-fg-muted transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+                  @click="emit('openSession', stage.session_id)"
+                >
+                  <span>정책 차단 {{ stage.deny_count }}건 (세션 감사)</span>
                   <ExternalLink class="h-3 w-3" />
                 </button>
               </div>

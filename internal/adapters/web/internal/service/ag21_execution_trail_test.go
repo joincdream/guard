@@ -249,8 +249,9 @@ func hasGuardrailStatus(checks []schema.StageGuardrailCheck, category string, st
 
 func assertCurrentDevBound(t *testing.T, cur schema.PipelineStageNode) {
 	t.Helper()
-	if !cur.IsCurrent || cur.State != schema.PipelineStageBlocked || cur.DenyCount != 3 || cur.ActiveTool != "edit_file" {
-		t.Errorf("current DEV live session mismatch: %+v", cur)
+	// AG-22 DENY demotion: active working session with ViolationCount=3 keeps State=running while preserving DenyCount=3 & ActiveTool
+	if !cur.IsCurrent || cur.State != schema.PipelineStageRunning || cur.DenyCount != 3 || cur.ActiveTool != "edit_file" {
+		t.Errorf("current DEV live session mismatch (AG-22 demotion): %+v", cur)
 	}
 	if cur.Artifact == nil || cur.Artifact.Direction != "incoming" || cur.Artifact.MessageID != "m4" || cur.Artifact.ApproveComment != "리뷰 반영 필수" {
 		t.Errorf("current DEV want incoming artifact from m4, got %+v", cur.Artifact)

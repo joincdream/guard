@@ -309,7 +309,7 @@ describe('AG-19 ThreadListPane.vue Level 1 Pipeline Board', () => {
     expect(text).toContain('개입 필요');
     expect(text).toContain('자율 진행 중');
     expect(text).toContain('ESCALATION');
-    expect(text).toContain('DENY 2');
+    expect(text).not.toContain('DENY 2');
     // Order: intervention threads appear BEFORE autonomous group
     expect(text.indexOf('AG-13 Diff 계약 변경')).toBeLessThan(text.indexOf('OKF 인덱스 문서 최신화'));
     expect(text.indexOf('AG-19 Stage 1 최종 보고')).toBeLessThan(text.indexOf('OKF 인덱스 문서 최신화'));
@@ -394,7 +394,7 @@ describe('AG-19 ThreadListPane.vue Level 1 Pipeline Board', () => {
     });
 
     expect(wrapper.text()).toContain('ESCALATION');
-    expect(wrapper.text()).toContain('DENY 3');
+    expect(wrapper.text()).not.toContain('DENY 3');
     // Blocked tone class must be used instead of wait-only tone
     expect(wrapper.html()).toContain('text-status-blocked');
     wrapper.unmount();
