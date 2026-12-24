@@ -11,6 +11,8 @@ vi.mock('../../utils/mermaidRenderer', () => ({
 import FilePreviewDrawer from '../file/FilePreviewDrawer.vue';
 import BoardViewer from '../thread/BoardViewer.vue';
 import MessageCard from '../thread/MessageCard.vue';
+import CalloutBlock from './CalloutBlock.vue';
+import FrontmatterCard from './FrontmatterCard.vue';
 import MarkdownContent from './MarkdownContent.vue';
 import MermaidBlock from './MermaidBlock.vue';
 
@@ -273,6 +275,294 @@ describe('MarkdownContent.vue & MermaidBlock.vue — Rendering, Theme Sync, Race
     });
     await flushPromises();
     expect(wMsg.find('svg[data-integrated="yes"]').exists()).toBe(true);
+    wMsg.unmount();
+  });
+});
+
+describe('FrontmatterCard.vue & CalloutBlock.vue — Obsidian Rendering, State Reset, Edge Cases & XSS Defense', () => {
+  beforeEach(() => {
+    mockRenderMermaidDiagram.mockReset();
+    document.documentElement.dataset.theme = 'light';
+  });
+
+  afterEach(() => {
+    delete document.documentElement.dataset.theme;
+    vi.restoreAllMocks();
+  });
+
+  it('FrontmatterCard renders count, collapses/expands via aria-expanded, styles verdict/p0/p1/p2/tags, and supports compact layout', async () => {
+    const wrapper = mount(FrontmatterCard, {
+      props: {
+        entries: [
+          { key: 'ticket', value: 'AG-34' },
+          { key: 'verdict', value: 'REQUEST_CHANGES' },
+          { key: 'p0', value: '2' },
+          { key: 'p1', value: '0' },
+          { key: 'p2', value: '3' },
+          { key: 'tags', value: ['guard', 'hotl-review'] },
+        ],
+      },
+    });
+
+    expect(wrapper.text()).toContain('문서 속성 (6)');
+    const toggleBtn = wrapper.find('button[type="button"]');
+    expect(toggleBtn.attributes('aria-expanded')).toBe('true');
+
+    // Header summary verdict badge + property cell verdict badge -> status-blocked
+    expect(wrapper.html()).toContain('bg-status-blocked-bg');
+    expect(wrapper.html()).toContain('text-status-blocked');
+    // p2 > 0 -> text-status-wait
+    expect(wrapper.html()).toContain('text-status-wait');
+    // Tags rendered as chips
+    expect(wrapper.text()).toContain('guard');
+    expect(wrapper.text()).toContain('hotl-review');
+    // Non-compact grid uses sm:grid-cols-2
+    expect(wrapper.html()).toContain('sm:grid-cols-2');
+
+    // Collapse -> aria-expanded false, grid hidden (header summary verdict still visible!)
+    await toggleBtn.trigger('click');
+    expect(toggleBtn.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.text()).not.toContain('AG-34');
+    expect(wrapper.text()).toContain('REQUEST_CHANGES');
+
+    // Re-expand -> entries visible again
+    await toggleBtn.trigger('click');
+    expect(toggleBtn.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.text()).toContain('AG-34');
+    wrapper.unmount();
+
+    // APPROVED verdict -> status-active, compact=true -> grid-cols-1 without sm:grid-cols-2
+    const wApproved = mount(FrontmatterCard, {
+      props: {
+        compact: true,
+        entries: [
+          { key: 'verdict', value: 'APPROVED' },
+          { key: 'p0', value: '0' },
+        ],
+      },
+    });
+    expect(wApproved.html()).toContain('bg-status-active-bg');
+    expect(wApproved.html()).toContain('text-status-active');
+    expect(wApproved.html()).not.toContain('sm:grid-cols-2');
+    expect(wApproved.html()).not.toContain('text-status-blocked');
+    wApproved.unmount();
+
+    // Unknown verdict -> status-info; negative or non-numeric p0 -> NOT status-blocked
+    const wOther = mount(FrontmatterCard, {
+      props: {
+        entries: [
+          { key: 'verdict', value: 'IN_REVIEW' },
+          { key: 'p0', value: '-1' },
+          { key: 'p1', value: 'N/A' },
+          { key: 'empty_tags', value: [] },
+        ],
+      },
+    });
+    expect(wOther.html()).toContain('bg-status-info-bg');
+    expect(wOther.html()).toContain('text-status-info');
+    expect(wOther.html()).not.toContain('text-status-blocked');
+    wOther.unmount();
+
+    // All documented verdict keywords (case-insensitive)
+    for (const activeVerdict of ['PASS', 'approved', 'pass']) {
+      const w = mount(FrontmatterCard, { props: { entries: [{ key: 'verdict', value: activeVerdict }] } });
+      expect(w.html(), `verdict=${activeVerdict} -> status-active`).toContain('bg-status-active-bg');
+      w.unmount();
+    }
+    for (const blockedVerdict of ['CHANGES_REQUESTED', 'REJECTED', 'FAIL', 'request_changes', 'fail']) {
+      const w = mount(FrontmatterCard, { props: { entries: [{ key: 'verdict', value: blockedVerdict }] } });
+      expect(w.html(), `verdict=${blockedVerdict} -> status-blocked`).toContain('bg-status-blocked-bg');
+      w.unmount();
+    }
+  });
+
+  it('EDGE CASE / CRASH PROBE: FrontmatterCard handles array-valued verdict/p0 and escapes XSS payloads strictly as text', () => {
+    const xss = '<script>alert(1)</script><img src=x onerror=alert(1)>';
+    const wrapper = mount(FrontmatterCard, {
+      props: {
+        entries: [
+          { key: 'verdict', value: ['APPROVED', 'PASS'] },
+          { key: 'p0', value: ['1', '2'] },
+          { key: xss, value: xss },
+          { key: 'evil_tags', value: [xss] },
+        ],
+      },
+    });
+
+    expect(wrapper.findAll('script')).toHaveLength(0);
+    expect(wrapper.findAll('img')).toHaveLength(0);
+    expect(wrapper.text()).toContain(xss);
+    expect(wrapper.text()).toContain('APPROVED');
+    wrapper.unmount();
+  });
+
+  it('CalloutBlock supports all 6 tones, static vs foldable (+ / -) toggling, title-only foldable edge case, and state reset on prop change', async () => {
+    const tones: Array<{ tone: 'danger' | 'warning' | 'info' | 'success' | 'tip' | 'note'; token: string }> = [
+      { tone: 'danger', token: 'border-status-blocked-border' },
+      { tone: 'warning', token: 'border-status-wait-border' },
+      { tone: 'success', token: 'border-status-active-border' },
+      { tone: 'tip', token: 'border-status-waiting-border' },
+      { tone: 'info', token: 'border-status-info-border' },
+      { tone: 'note', token: 'border-border-strong' },
+    ];
+
+    for (const { tone, token } of tones) {
+      const w = mount(CalloutBlock, {
+        props: {
+          calloutType: tone,
+          tone,
+          titleHtml: `Title ${tone}`,
+          fold: 'none',
+          bodyHtml: '<p>Body text</p>',
+        },
+      });
+      expect(w.html()).toContain('border-l-4');
+      expect(w.html()).toContain(token);
+      // fold='none' -> static header (NO toggle button), body always visible
+      expect(w.find('button').exists()).toBe(false);
+      expect(w.text()).toContain('Body text');
+      w.unmount();
+    }
+
+    // fold='open' (+) -> default expanded, click collapses
+    const wOpen = mount(CalloutBlock, {
+      props: {
+        calloutType: 'danger',
+        tone: 'danger',
+        titleHtml: 'Open <code>X</code>',
+        fold: 'open',
+        bodyHtml: '<p>Open body</p>',
+        compact: true,
+      },
+    });
+    const openBtn = wOpen.find('button[type="button"]');
+    expect(openBtn.attributes('aria-expanded')).toBe('true');
+    expect(wOpen.text()).toContain('Open body');
+    expect(wOpen.html()).toContain('text-meta');
+    await openBtn.trigger('click');
+    expect(openBtn.attributes('aria-expanded')).toBe('false');
+    expect(wOpen.text()).not.toContain('Open body');
+    wOpen.unmount();
+
+    // 2ND-ORDER STATE RESET PROBE: user expands a closed (-) callout, then content switches to another closed (-) callout -> MUST reset to collapsed!
+    const wMd = mount(MarkdownContent, {
+      props: { content: '> [!info]- Secret A\n> Body A' },
+    });
+    const btnA = wMd.find('button[type="button"]');
+    expect(btnA.attributes('aria-expanded')).toBe('false');
+    expect(wMd.text()).not.toContain('Body A');
+
+    await btnA.trigger('click');
+    expect(btnA.attributes('aria-expanded')).toBe('true');
+    expect(wMd.text()).toContain('Body A');
+
+    await wMd.setProps({ content: '> [!info]- Secret B\n> Body B' });
+    const btnB = wMd.find('button[type="button"]');
+    expect(btnB.attributes('aria-expanded'), '2ND-ORDER BUG: CalloutBlock stayed expanded when switching to a new closed callout!').toBe('false');
+    expect(wMd.text()).not.toContain('Body B');
+    wMd.unmount();
+
+    // Title-only foldable callout -> toggling does not crash or render empty body
+    const wTitleOnly = mount(CalloutBlock, {
+      props: {
+        calloutType: 'info',
+        tone: 'info',
+        titleHtml: 'No body',
+        fold: 'closed',
+        bodyHtml: '',
+      },
+    });
+    const tBtn = wTitleOnly.find('button[type="button"]');
+    await tBtn.trigger('click');
+    expect(tBtn.attributes('aria-expanded')).toBe('true');
+    expect(wTitleOnly.text()).toContain('No body');
+    wTitleOnly.unmount();
+  });
+
+  it('End-to-End Obsidian Integration: FilePreviewDrawer (preview vs raw), BoardViewer, and MessageCard render Frontmatter + Callouts + Mermaid', async () => {
+    mockRenderMermaidDiagram.mockResolvedValue('<svg data-obsidian-mmd="ok"></svg>');
+    const obsidianReport = [
+      '---',
+      'ticket: AG-34',
+      'verdict: APPROVED',
+      'p0: 0',
+      'tags: [obsidian, review]',
+      '---',
+      '',
+      '> [!danger]+ Critical Check `GATE_1`',
+      '> - Verified clean',
+      '',
+      '> [!info]- Collapsed Notes',
+      '> Hidden note content',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  PLAN --> DEV',
+      '```',
+      '',
+      '> Plain regular quote',
+    ].join('\n');
+
+    // 1. FilePreviewDrawer: preview renders FrontmatterCard + CalloutBlocks + Mermaid; raw shows original YAML & callout syntax
+    const wDrawer = mount(FilePreviewDrawer, {
+      props: {
+        open: true,
+        path: 'doc/review/obsidian.md',
+        file: { path: 'doc/review/obsidian.md', size_bytes: obsidianReport.length, content_type: 'text/markdown', content: obsidianReport },
+        loading: false,
+        error: null,
+      },
+      global: { stubs: { teleport: true } },
+    });
+    await flushPromises();
+    expect(wDrawer.text()).toContain('문서 속성 (4)');
+    expect(wDrawer.text()).toContain('APPROVED');
+    expect(wDrawer.text()).toContain('Critical Check GATE_1');
+    expect(wDrawer.text()).toContain('Verified clean');
+    expect(wDrawer.text()).not.toContain('Hidden note content');
+    expect(wDrawer.find('svg[data-obsidian-mmd="ok"]').exists()).toBe(true);
+    expect(wDrawer.find('blockquote').text()).toContain('Plain regular quote');
+
+    const rawBtn = wDrawer.find('[role="group"][aria-label="보기 모드"]').findAll('button').find((b) => b.text().trim() === '원문');
+    await rawBtn!.trigger('click');
+    expect(wDrawer.find('pre').text()).toContain('verdict: APPROVED');
+    expect(wDrawer.find('pre').text()).toContain('> [!danger]+ Critical Check `GATE_1`');
+    wDrawer.unmount();
+
+    // 2. BoardViewer renders Frontmatter + Callout + Mermaid
+    const wBoard = mount(BoardViewer, {
+      props: { boardPath: '.guard/board/r1.md', markdown: obsidianReport },
+    });
+    await flushPromises();
+    expect(wBoard.text()).toContain('문서 속성 (4)');
+    expect(wBoard.text()).toContain('Critical Check GATE_1');
+    expect(wBoard.find('svg[data-obsidian-mmd="ok"]').exists()).toBe(true);
+    wBoard.unmount();
+
+    // 3. MessageCard renders Frontmatter + Callout + Mermaid
+    const wMsg = mount(MessageCard, {
+      props: {
+        message: {
+          id: 'm-obs',
+          root_id: 'r-obs',
+          board_path: '.guard/board/r-obs.md',
+          type: 'review',
+          from: { mode: 'review' },
+          to: { mode: 'plan' },
+          summary: 'Obsidian report',
+          payload: obsidianReport,
+          status: 'sent',
+          created_at: '2026-12-24T00:00:00Z',
+          updated_at: '2026-12-24T00:00:00Z',
+        },
+        actionPendingId: null,
+        canDelete: false,
+      },
+    });
+    await flushPromises();
+    expect(wMsg.text()).toContain('문서 속성 (4)');
+    expect(wMsg.text()).toContain('Critical Check GATE_1');
+    expect(wMsg.find('svg[data-obsidian-mmd="ok"]').exists()).toBe(true);
     wMsg.unmount();
   });
 });
