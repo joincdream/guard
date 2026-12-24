@@ -237,11 +237,109 @@ type ThreadListResponse struct {
 	Threads []ThreadSummary `json:"threads"`
 }
 
+// GitDiffFileStat describes per-file status and line-delta statistics for workspace changes.
+type GitDiffFileStat struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"old_path,omitempty"`
+	Status    string `json:"status"` // "A" | "M" | "D" | "R" | "?"
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary,omitempty"`
+}
+
 // GitDiffStat summarizes uncommitted workspace changes for human approval review.
 type GitDiffStat struct {
-	Available bool     `json:"available"`
-	Summary   string   `json:"summary,omitempty"`
-	Files     []string `json:"files,omitempty"`
+	Available bool              `json:"available"`
+	Summary   string            `json:"summary,omitempty"`
+	Files     []string          `json:"files,omitempty"`
+	FileStats []GitDiffFileStat `json:"file_stats,omitempty"`
+}
+
+// ChangeAuditRiskTag classifies high-risk boundaries touched by a workspace change.
+type ChangeAuditRiskTag string
+
+// Canonical AG-13 change audit risk tags.
+const (
+	ChangeAuditRiskContract     ChangeAuditRiskTag = "contract"
+	ChangeAuditRiskPolicy       ChangeAuditRiskTag = "policy"
+	ChangeAuditRiskTokens       ChangeAuditRiskTag = "tokens"
+	ChangeAuditRiskDependency   ChangeAuditRiskTag = "dependency"
+	ChangeAuditRiskTestDeleted  ChangeAuditRiskTag = "test_deleted"
+	ChangeAuditRiskMassDeletion ChangeAuditRiskTag = "mass_deletion"
+)
+
+// ChangeAuditGroup orders changed files by HITL/HOTL review risk priority.
+type ChangeAuditGroup string
+
+// Canonical AG-13 change audit file groups.
+const (
+	ChangeAuditGroupOutOfTargets ChangeAuditGroup = "out_of_targets"
+	ChangeAuditGroupHighRisk     ChangeAuditGroup = "high_risk"
+	ChangeAuditGroupInTargets    ChangeAuditGroup = "in_targets"
+)
+
+// ChangeAuditRole classifies the engineering role of a changed file.
+type ChangeAuditRole string
+
+// Canonical AG-13 change audit file roles.
+const (
+	ChangeAuditRoleProduction ChangeAuditRole = "production"
+	ChangeAuditRoleTest       ChangeAuditRole = "test"
+	ChangeAuditRoleDocs       ChangeAuditRole = "docs"
+	ChangeAuditRoleConfig     ChangeAuditRole = "config"
+)
+
+// ChangeAuditFile represents a single changed file enriched with target-scope and risk-boundary audit metadata.
+type ChangeAuditFile struct {
+	Path      string               `json:"path"`
+	OldPath   string               `json:"old_path,omitempty"`
+	Status    string               `json:"status"` // "A" | "M" | "D" | "R" | "?"
+	Additions int                  `json:"additions"`
+	Deletions int                  `json:"deletions"`
+	Binary    bool                 `json:"binary,omitempty"`
+	InTargets bool                 `json:"in_targets"`
+	Group     ChangeAuditGroup     `json:"group"`
+	Role      ChangeAuditRole      `json:"role"`
+	RiskTags  []ChangeAuditRiskTag `json:"risk_tags,omitempty"`
+}
+
+// VerificationEvidenceItem summarizes an observed or reported quality gate check for the thread.
+type VerificationEvidenceItem struct {
+	Category string `json:"category"` // "build" | "lint" | "contract" | "test" | "gate"
+	Label    string `json:"label"`
+	Command  string `json:"command,omitempty"`
+	Status   string `json:"status"` // "passed" | "failed" | "observed"
+	Source   string `json:"source"` // "session_log" | "handoff_report"
+}
+
+// ChangeAuditSummary aggregates deterministic Targets comparison, sensitive boundary risks, and verification evidence.
+type ChangeAuditSummary struct {
+	Available               bool                       `json:"available"`
+	HasTargets              bool                       `json:"has_targets"`
+	TargetPatterns          []string                   `json:"target_patterns,omitempty"`
+	TotalFiles              int                        `json:"total_files"`
+	InTargetsCount          int                        `json:"in_targets_count"`
+	OutOfTargetsCount       int                        `json:"out_of_targets_count"`
+	HighRiskCount           int                        `json:"high_risk_count"`
+	TotalAdditions          int                        `json:"total_additions"`
+	TotalDeletions          int                        `json:"total_deletions"`
+	RiskTags                []ChangeAuditRiskTag       `json:"risk_tags,omitempty"`
+	Files                   []ChangeAuditFile          `json:"files"`
+	UnrelatedUntrackedCount int                        `json:"unrelated_untracked_count,omitempty"`
+	UnrelatedUntrackedFiles []ChangeAuditFile          `json:"unrelated_untracked_files,omitempty"`
+	VerificationEvidence    []VerificationEvidenceItem `json:"verification_evidence,omitempty"`
+}
+
+// GitFileDiffResponse returns an on-demand unified diff for a single workspace-confined file.
+type GitFileDiffResponse struct {
+	Path      string `json:"path"`
+	BaseRef   string `json:"base_ref,omitempty"`
+	Status    string `json:"status"` // "A" | "M" | "D" | "R" | "?" | "unchanged"
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Diff      string `json:"diff"`
 }
 
 // ThreadDetailResponse returns all messages in a thread together with review context.
@@ -254,6 +352,7 @@ type ThreadDetailResponse struct {
 	BoardPath         string                    `json:"board_path"`
 	BoardMarkdown     string                    `json:"board_markdown"`
 	GitDiffStat       GitDiffStat               `json:"git_diff_stat"`
+	ChangeAudit       *ChangeAuditSummary       `json:"change_audit,omitempty"`
 	SenderViolations  map[string]int            `json:"sender_violations"`
 	WorkflowGates     *ThreadGateStatusResponse `json:"workflow_gates,omitempty"`
 	Pipeline          *ThreadPipelineSummary    `json:"pipeline,omitempty"`

@@ -235,9 +235,12 @@ const currentStepNode = computed<PipelineStageNode | null>(() => {
   return stages.find((s) => s.is_current) ?? stages[stages.length - 1] ?? null;
 });
 
-const diffFilesCount = computed<number>(
-  () => props.thread?.git_diff_stat.files?.length ?? 0,
-);
+const diffFilesCount = computed<number>(() => {
+  if (props.thread?.change_audit?.available) {
+    return props.thread.change_audit.total_files;
+  }
+  return props.thread?.git_diff_stat.files?.length ?? 0;
+});
 
 const allLevel3Expanded = computed<boolean>(
   () => messagesOpen.value && diffOpen.value && boardOpen.value,
@@ -515,7 +518,7 @@ function toggleAllLevel3(): void {
           </div>
         </div>
 
-        <!-- Accordion 2: Changed Files & Git Diff -->
+        <!-- Accordion 2: Change Audit & On-Demand Git Diff (AG-13) -->
         <div class="overflow-hidden rounded-panel border border-border-subtle bg-surface">
           <button
             type="button"
@@ -523,7 +526,7 @@ function toggleAllLevel3(): void {
             :aria-expanded="diffOpen"
             @click="diffOpen = !diffOpen"
           >
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <ChevronDown
                 v-if="diffOpen"
                 class="h-4 w-4 text-fg-muted"
@@ -533,7 +536,30 @@ function toggleAllLevel3(): void {
                 class="h-4 w-4 text-fg-muted"
               />
               <span class="text-body font-medium text-fg-primary">
-                변경 파일 &amp; Diff ({{ diffFilesCount }} files)
+                변경 감사 &amp; Diff ({{ diffFilesCount }} files)
+              </span>
+              <span
+                v-if="(thread.change_audit?.out_of_targets_count ?? 0) > 0"
+                class="rounded-tag border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-semibold text-status-blocked"
+              >
+                범위 외 {{ thread.change_audit?.out_of_targets_count }}건
+              </span>
+              <span
+                v-if="(thread.change_audit?.high_risk_count ?? 0) > 0"
+                class="rounded-tag border border-status-wait-border bg-status-wait-bg px-1.5 py-0.5 font-mono text-code font-medium text-status-wait"
+              >
+                민감 경계 {{ thread.change_audit?.high_risk_count }}건
+              </span>
+              <span
+                v-if="
+                  thread.change_audit?.has_targets &&
+                    (thread.change_audit?.total_files ?? 0) > 0 &&
+                    (thread.change_audit?.out_of_targets_count ?? 0) === 0 &&
+                    (thread.change_audit?.high_risk_count ?? 0) === 0
+                "
+                class="rounded-tag border border-status-active-border bg-status-active-bg px-1.5 py-0.5 font-mono text-code font-medium text-status-active"
+              >
+                범위 내 {{ thread.change_audit.in_targets_count }}/{{ thread.change_audit.total_files }}
               </span>
             </div>
             <span class="font-mono text-code text-fg-muted">
@@ -544,7 +570,12 @@ function toggleAllLevel3(): void {
             v-if="diffOpen"
             class="border-t border-border-subtle bg-canvas p-4"
           >
-            <GitDiffPanel :diff="thread.git_diff_stat" />
+            <GitDiffPanel
+              :diff="thread.git_diff_stat"
+              :audit="thread.change_audit ?? null"
+              :load-file-diff="loadFileDiff"
+              @open-file="emit('openFile', $event)"
+            />
           </div>
         </div>
 

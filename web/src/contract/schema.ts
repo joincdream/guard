@@ -222,10 +222,81 @@ export interface ThreadListResponse {
   threads: ThreadSummary[];
 }
 
+export interface GitDiffFileStat {
+  path: string;
+  old_path?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+}
+
 export interface GitDiffStat {
   available: boolean;
   summary?: string;
   files?: string[];
+  file_stats?: GitDiffFileStat[];
+}
+
+export type ChangeAuditRiskTag =
+  | 'contract'
+  | 'policy'
+  | 'tokens'
+  | 'dependency'
+  | 'test_deleted'
+  | 'mass_deletion';
+
+export type ChangeAuditGroup = 'out_of_targets' | 'high_risk' | 'in_targets';
+
+export type ChangeAuditRole = 'production' | 'test' | 'docs' | 'config';
+
+export interface ChangeAuditFile {
+  path: string;
+  old_path?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+  in_targets: boolean;
+  group: ChangeAuditGroup;
+  role: ChangeAuditRole;
+  risk_tags?: ChangeAuditRiskTag[];
+}
+
+export interface VerificationEvidenceItem {
+  category: string;
+  label: string;
+  command?: string;
+  status: string;
+  source: string;
+}
+
+export interface ChangeAuditSummary {
+  available: boolean;
+  has_targets: boolean;
+  target_patterns?: string[];
+  total_files: number;
+  in_targets_count: number;
+  out_of_targets_count: number;
+  high_risk_count: number;
+  total_additions: number;
+  total_deletions: number;
+  risk_tags?: ChangeAuditRiskTag[];
+  files: ChangeAuditFile[];
+  unrelated_untracked_count?: number;
+  unrelated_untracked_files?: ChangeAuditFile[];
+  verification_evidence?: VerificationEvidenceItem[];
+}
+
+export interface GitFileDiffResponse {
+  path: string;
+  base_ref?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+  truncated?: boolean;
+  diff: string;
 }
 
 export interface ThreadDetailResponse {
@@ -237,6 +308,7 @@ export interface ThreadDetailResponse {
   board_path: string;
   board_markdown: string;
   git_diff_stat: GitDiffStat;
+  change_audit?: ChangeAuditSummary;
   sender_violations: Record<string, number>;
   workflow_gates?: ThreadGateStatusResponse;
   pipeline?: ThreadPipelineSummary;

@@ -311,11 +311,19 @@ func (m *mockFileReader) ReadWorkspaceFile(_ context.Context, relPath string) (s
 }
 
 type mockGitInspector struct {
-	stat schema.GitDiffStat
+	stat       schema.GitDiffStat
+	fileDiffFn func(ctx context.Context, relPath, baseRef string) (schema.GitFileDiffResponse, error)
 }
 
 func (m *mockGitInspector) DiffStat(_ context.Context) schema.GitDiffStat {
 	return m.stat
+}
+
+func (m *mockGitInspector) FileDiff(ctx context.Context, relPath, baseRef string) (schema.GitFileDiffResponse, error) {
+	if m.fileDiffFn != nil {
+		return m.fileDiffFn(ctx, relPath, baseRef)
+	}
+	return schema.GitFileDiffResponse{Path: relPath, BaseRef: baseRef, Status: "unchanged"}, nil
 }
 
 type spyEventBroker struct {

@@ -5,6 +5,7 @@ import type {
   ApproveMessageResponse,
   ApprovePreset,
   DeleteResponse,
+  GitFileDiffResponse,
   Message,
   OverviewResponse,
   RejectMessageRequest,
@@ -267,6 +268,17 @@ export const useThreadStore = defineStore('thread', () => {
     }
   }
 
+  async function fetchGitFileDiff(
+    path: string,
+    baseRef?: string,
+  ): Promise<GitFileDiffResponse> {
+    const { api } = getStoreDependencies();
+    if (!api.getGitFileDiff) {
+      throw new Error('getGitFileDiff is not supported by API client');
+    }
+    return api.getGitFileDiff(path, baseRef);
+  }
+
   return {
     overview,
     threads,
@@ -294,6 +306,7 @@ export const useThreadStore = defineStore('thread', () => {
     reopenThread,
     deleteThread,
     deleteMessage,
+    fetchGitFileDiff,
   };
 });
 

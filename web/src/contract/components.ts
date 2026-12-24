@@ -12,7 +12,9 @@ import type {
   ApplyWorkflowPresetRequest,
   ApprovePreset,
   AttentionLevel,
+  ChangeAuditSummary,
   GitDiffStat,
+  GitFileDiffResponse,
   ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
@@ -173,6 +175,16 @@ export interface SessionEventAccordionEmits {
   openPolicyRule: [mode: string, ruleName: string];
 }
 
+export interface GitDiffPanelProps {
+  diff: GitDiffStat;
+  audit?: ChangeAuditSummary | null;
+  loadFileDiff?: (path: string, baseRef?: string) => Promise<GitFileDiffResponse>;
+}
+
+export interface GitDiffPanelEmits {
+  openFile: [path: string];
+}
+
 export interface ThreadDetailPaneProps {
   thread: ThreadDetailResponse | null;
   loading: boolean;
@@ -189,6 +201,7 @@ export interface ThreadDetailPaneProps {
   sessionOutputLoadingId?: string | null;
   sendingPromptSessionId?: string | null;
   promptError?: string | null;
+  loadFileDiff?: (path: string, baseRef?: string) => Promise<GitFileDiffResponse>;
 }
 
 export interface ThreadDetailPaneEmits {

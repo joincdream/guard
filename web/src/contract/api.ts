@@ -12,6 +12,7 @@ import type {
   DeleteResponse,
   ErrorCode,
   FileContentResponse,
+  GitFileDiffResponse,
   HandoffsUpdatedEventData,
   ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
@@ -101,10 +102,15 @@ export interface SessionLiveApiClient {
   sendSessionPrompt(id: string, req: SendSessionPromptRequest): Promise<SendSessionPromptResponse>;
 }
 
+export interface GitDiffApiClient {
+  getGitFileDiff(path: string, baseRef?: string): Promise<GitFileDiffResponse>;
+}
+
 export interface ApiClient
   extends Partial<WorkflowApiClient>,
     Partial<SemanticsApiClient>,
-    Partial<SessionLiveApiClient> {
+    Partial<SessionLiveApiClient>,
+    Partial<GitDiffApiClient> {
   getOverview(): Promise<OverviewResponse>;
   listThreads(filter?: ThreadFilter): Promise<ThreadListResponse>;
   getThread(rootId: string): Promise<ThreadDetailResponse>;

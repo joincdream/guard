@@ -1,5 +1,6 @@
 import type {
   ApiClient,
+  GitDiffApiClient,
   SemanticsApiClient,
   SessionLiveApiClient,
   WorkflowApiClient,
@@ -13,6 +14,7 @@ import type {
   ApprovePresetListResponse,
   DeleteResponse,
   FileContentResponse,
+  GitFileDiffResponse,
   ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
@@ -63,7 +65,7 @@ import { createHttpClient, type HttpClientOptions } from './httpClient';
 
 export function createGuardApi(
   options: HttpClientOptions = {},
-): ApiClient & WorkflowApiClient & SemanticsApiClient & SessionLiveApiClient {
+): ApiClient & WorkflowApiClient & SemanticsApiClient & SessionLiveApiClient & GitDiffApiClient {
   const http = createHttpClient(options);
 
   return {
@@ -213,6 +215,15 @@ export function createGuardApi(
     readFile(path: string): Promise<FileContentResponse> {
       const params = new URLSearchParams({ path });
       return http.get<FileContentResponse>(`/api/files?${params.toString()}`);
+    },
+
+    getGitFileDiff(path: string, baseRef?: string): Promise<GitFileDiffResponse> {
+      const params = new URLSearchParams({ path });
+      const trimmedBase = baseRef?.trim();
+      if (trimmedBase) {
+        params.set('base', trimmedBase);
+      }
+      return http.get<GitFileDiffResponse>(`/api/git/diff?${params.toString()}`);
     },
 
     listVaults(): Promise<VaultListResponse> {

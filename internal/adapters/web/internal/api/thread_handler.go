@@ -35,6 +35,7 @@ func (h *threadHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/overview", h.handleOverview)
 	mux.HandleFunc("GET /api/threads", h.handleListThreads)
 	mux.HandleFunc("GET /api/threads/{root_id}", h.handleGetThread)
+	mux.HandleFunc("GET /api/git/diff", h.handleGetFileDiff)
 	mux.HandleFunc("POST /api/threads/{root_id}/close", h.handleCloseThread)
 	mux.HandleFunc("POST /api/threads/{root_id}/reopen", h.handleReopenThread)
 	mux.HandleFunc("DELETE /api/threads/{root_id}", h.handleDeleteThread)
@@ -95,6 +96,24 @@ func (h *threadHandler) handleGetThread(w http.ResponseWriter, r *http.Request) 
 	}
 
 	resp, err := svc.GetThread(ctx, r.PathValue("root_id"))
+	if err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *threadHandler) handleGetFileDiff(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := withRequestTimeout(r)
+	defer cancel()
+
+	svc := h.resolveService(ctx, w, r)
+	if svc == nil {
+		return
+	}
+
+	q := r.URL.Query()
+	resp, err := svc.GetFileDiff(ctx, q.Get("path"), q.Get("base"))
 	if err != nil {
 		writeDomainError(w, r, err)
 		return

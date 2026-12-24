@@ -303,12 +303,23 @@ func (s *threadService) GetThread(ctx context.Context, rootID string) (schema.Th
 		BoardPath:         boardPath,
 		BoardMarkdown:     boardMarkdown,
 		GitDiffStat:       gitDiff,
+		ChangeAudit:       buildChangeAudit(gitDiff, chronologicalMsgs, activeSessions),
 		SenderViolations:  senderViolations,
 		WorkflowGates:     wfGates,
 		Pipeline:          pipeline,
 		SensitiveBoundary: buildSensitiveBoundary(gitDiff, chronologicalMsgs),
 		Messages:          msgs,
 	}, nil
+}
+
+func (s *threadService) GetFileDiff(ctx context.Context, relPath, baseRef string) (schema.GitFileDiffResponse, error) {
+	if s.git == nil {
+		return schema.GitFileDiffResponse{}, fmt.Errorf("%w: git inspector is not initialized", contract.ErrInvalidInput)
+	}
+	if strings.TrimSpace(relPath) == "" {
+		return schema.GitFileDiffResponse{}, fmt.Errorf("%w: path is required", contract.ErrInvalidInput)
+	}
+	return s.git.FileDiff(ctx, relPath, baseRef)
 }
 
 func (s *threadService) loadThreadState(ctx context.Context, rootID string) (string, string, *time.Time, error) {

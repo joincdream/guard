@@ -16,6 +16,7 @@ type ThreadService interface {
 	Overview(ctx context.Context) (schema.OverviewResponse, error)
 	ListThreads(ctx context.Context, filter schema.ThreadFilter) (schema.ThreadListResponse, error)
 	GetThread(ctx context.Context, rootID string) (schema.ThreadDetailResponse, error)
+	GetFileDiff(ctx context.Context, relPath, baseRef string) (schema.GitFileDiffResponse, error)
 	SendMessage(ctx context.Context, req schema.SendMessageRequest) (schema.Message, error)
 	ApproveMessage(ctx context.Context, id string, req schema.ApproveMessageRequest) (schema.ApproveMessageResponse, error)
 	RejectMessage(ctx context.Context, id string, req schema.RejectMessageRequest) (schema.RejectMessageResponse, error)

@@ -104,9 +104,10 @@ type FileReader interface {
 	ReadWorkspaceFile(ctx context.Context, relPath string) (schema.FileContentResponse, error)
 }
 
-// GitInspector retrieves uncommitted workspace diff summaries for approval review.
+// GitInspector retrieves workspace diff summaries and on-demand single-file unified diffs for approval review.
 type GitInspector interface {
 	DiffStat(ctx context.Context) schema.GitDiffStat
+	FileDiff(ctx context.Context, relPath, baseRef string) (schema.GitFileDiffResponse, error)
 }
 
 // PresetRepo persists reusable route-scoped approve comment presets on local disk.

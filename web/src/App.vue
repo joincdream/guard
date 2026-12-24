@@ -1276,6 +1276,7 @@ onBeforeUnmount(() => {
         :session-output-loading-id="sessionOutputLoadingId"
         :sending-prompt-session-id="sendingPromptSessionId"
         :prompt-error="promptError"
+        :load-file-diff="threadStore.fetchGitFileDiff"
         @back="handleBackFromThread"
         @navigate="handleSelectThread"
         @approve="handleSubmitApprove"

@@ -18,6 +18,7 @@ import type {
   ApprovePreset,
   DeleteResponse,
   FileContentResponse,
+  GitFileDiffResponse,
   ImportModeSemanticsYAMLRequest,
   ImportWorkflowYAMLRequest,
   Message,
@@ -92,6 +93,7 @@ export interface ThreadStoreContract {
   reopenThread(rootId: string): Promise<ThreadStateResponse>;
   deleteThread(rootId: string): Promise<DeleteResponse>;
   deleteMessage(id: string): Promise<DeleteResponse>;
+  fetchGitFileDiff(path: string, baseRef?: string): Promise<GitFileDiffResponse>;
 }
 
 export interface SessionStoreContract {
