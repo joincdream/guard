@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import DOMPurify from 'dompurify';
-import MarkdownIt from 'markdown-it';
 import {
   ArrowRight,
   Check,
@@ -36,16 +34,11 @@ import {
   sortPresetsForRoute,
 } from '../../utils/presetMatcher';
 import ActionButton from '../ui/ActionButton.vue';
+import MarkdownContent from '../ui/MarkdownContent.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 import ReferenceChipList from './ReferenceChipList.vue';
 
 const MAX_COMMENT_LENGTH = 2000;
-
-const md = new MarkdownIt({
-  html: false,
-  linkify: true,
-  breaks: true,
-});
 
 const props = withDefaults(
   defineProps<{
@@ -275,24 +268,14 @@ const statusBadge = computed<{ label: string; tone: 'wait' | 'active' | 'blocked
   }
 });
 
-const payloadHtml = computed<string>(() => {
-  const raw = props.message.payload?.trim() ?? '';
-  if (raw === '') {
-    return '';
-  }
-  return DOMPurify.sanitize(md.render(raw));
-});
+const trimmedPayload = computed<string>(() => props.message.payload?.trim() ?? '');
 
-const resolutionSummaryHtml = computed<string>(() => {
-  const raw = props.message.resolution?.summary?.trim() ?? '';
-  if (raw === '') {
-    return '';
-  }
-  return DOMPurify.sanitize(md.render(raw));
-});
+const trimmedResolutionSummary = computed<string>(
+  () => props.message.resolution?.summary?.trim() ?? '',
+);
 
 const isLongLegacySummary = computed<boolean>(() => {
-  const hasPayload = (props.message.payload?.trim() ?? '') !== '';
+  const hasPayload = trimmedPayload.value !== '';
   return !hasPayload && props.message.summary.length > 100;
 });
 </script>
@@ -348,13 +331,15 @@ const isLongLegacySummary = computed<boolean>(() => {
       {{ message.summary }}
     </h3>
 
-    <!-- eslint-disable vue/no-v-html -->
     <div
-      v-if="payloadHtml !== ''"
-      class="space-y-2.5 rounded-control border border-border-subtle bg-canvas p-3.5 text-body leading-relaxed text-fg-primary [&_code]:rounded-control [&_code]:bg-surface [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-code [&_h1]:text-page-title [&_h1]:font-bold [&_h2]:text-section-title [&_h2]:font-semibold [&_h3]:text-section-title [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-panel [&_pre]:border [&_pre]:border-border-subtle [&_pre]:bg-surface [&_pre]:p-3 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5"
-      v-html="payloadHtml"
-    />
-    <!-- eslint-enable vue/no-v-html -->
+      v-if="trimmedPayload !== ''"
+      class="rounded-control border border-border-subtle bg-canvas p-3.5"
+    >
+      <MarkdownContent
+        :content="trimmedPayload"
+        compact
+      />
+    </div>
 
     <div
       v-if="message.details"
@@ -448,13 +433,11 @@ const isLongLegacySummary = computed<boolean>(() => {
       class="flex flex-col gap-1.5 rounded-control border border-status-active-border bg-status-active-bg px-3 py-2 text-meta text-status-active"
     >
       <span class="font-mono text-code font-semibold">[{{ message.resolution.outcome }}]</span>
-      <!-- eslint-disable vue/no-v-html -->
-      <div
-        v-if="resolutionSummaryHtml !== ''"
-        class="space-y-1.5 text-body leading-relaxed text-fg-primary [&_code]:rounded-control [&_code]:bg-canvas [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-code [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-panel [&_pre]:border [&_pre]:border-border-subtle [&_pre]:bg-canvas [&_pre]:p-2.5 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5"
-        v-html="resolutionSummaryHtml"
+      <MarkdownContent
+        v-if="trimmedResolutionSummary !== ''"
+        :content="trimmedResolutionSummary"
+        compact
       />
-      <!-- eslint-enable vue/no-v-html -->
     </div>
 
     <details

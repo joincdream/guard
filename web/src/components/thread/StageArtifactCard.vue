@@ -1,18 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import DOMPurify from 'dompurify';
-import MarkdownIt from 'markdown-it';
 import { ArrowRight, ChevronDown, ChevronUp, Lock, Repeat } from 'lucide-vue-next';
 import type { StageArtifact } from '../../contract/schema';
+import MarkdownContent from '../ui/MarkdownContent.vue';
 import ReferenceChipList from './ReferenceChipList.vue';
 
 const PAYLOAD_COLLAPSE_THRESHOLD = 600;
-
-const md = new MarkdownIt({
-  html: false,
-  linkify: true,
-  breaks: true,
-});
 
 const props = defineProps<{
   artifact: StageArtifact;
@@ -35,13 +28,6 @@ const trimmedPayload = computed<string>(() => props.artifact.payload?.trim() ?? 
 const isLongPayload = computed<boolean>(
   () => trimmedPayload.value.length > PAYLOAD_COLLAPSE_THRESHOLD,
 );
-
-const payloadHtml = computed<string>(() => {
-  if (trimmedPayload.value === '') {
-    return '';
-  }
-  return DOMPurify.sanitize(md.render(trimmedPayload.value));
-});
 
 const hasStructuredDetails = computed<boolean>(() => {
   const d = props.artifact.details;
@@ -278,16 +264,18 @@ function approvalBadgeClass(mode?: string): string {
 
     <!-- Markdown Payload Body (Collapsible when > 600 chars) -->
     <div
-      v-if="payloadHtml !== ''"
+      v-if="trimmedPayload !== ''"
       class="flex flex-col gap-1.5"
     >
-      <!-- eslint-disable vue/no-v-html -->
       <div
-        class="space-y-2 rounded-control border border-border-subtle bg-surface p-3 text-meta leading-relaxed text-fg-primary [&_code]:rounded-tag [&_code]:bg-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-code [&_h1]:text-section-title [&_h1]:font-bold [&_h2]:text-body [&_h2]:font-semibold [&_h3]:text-meta [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-control [&_pre]:border [&_pre]:border-border-subtle [&_pre]:bg-code-bg [&_pre]:p-2.5 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5"
+        class="rounded-control border border-border-subtle bg-surface p-3"
         :class="isLongPayload && !payloadExpanded ? 'max-h-48 overflow-hidden' : ''"
-        v-html="payloadHtml"
-      />
-      <!-- eslint-enable vue/no-v-html -->
+      >
+        <MarkdownContent
+          :content="trimmedPayload"
+          compact
+        />
+      </div>
       <button
         v-if="isLongPayload"
         type="button"

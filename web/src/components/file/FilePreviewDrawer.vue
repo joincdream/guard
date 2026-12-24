@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import DOMPurify from 'dompurify';
-import MarkdownIt from 'markdown-it';
 import { Check, Copy, FileText, X } from 'lucide-vue-next';
 import type { FileContentResponse } from '../../contract/schema';
+import MarkdownContent from '../ui/MarkdownContent.vue';
 
 type DrawerWidthMode = 'default' | 'wide' | 'full';
 type PreviewViewMode = 'preview' | 'raw';
@@ -11,7 +10,6 @@ type CopyFeedbackStatus = 'idle' | 'copied' | 'failed';
 
 const WIDTH_STORAGE_KEY = 'guard-web-file-preview-width';
 const COPY_FEEDBACK_MS = 2000;
-const SAFE_EXTERNAL_URL_RE = /^https?:\/\/[^/\\\s]\S*$/i;
 
 const WIDTH_OPTIONS: readonly { id: DrawerWidthMode; label: string }[] = [
   { id: 'default', label: '기본' },
@@ -103,65 +101,6 @@ async function handleCopyContent(): Promise<void> {
   }, COPY_FEEDBACK_MS);
 }
 
-function isSafeExternalUrl(rawHref: string): boolean {
-  const trimmed = rawHref.trim();
-  if (!trimmed || trimmed.includes('\\') || !SAFE_EXTERNAL_URL_RE.test(trimmed)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      parsed.hostname.length > 0
-    );
-  } catch {
-    return false;
-  }
-}
-
-function createMarkdownRenderer(): MarkdownIt {
-  const renderer = new MarkdownIt({
-    html: false,
-    linkify: true,
-    breaks: true,
-  });
-
-  const defaultTableOpen = renderer.renderer.rules.table_open;
-  renderer.renderer.rules.table_open = (tokens, idx, options, env, self) => {
-    const rendered = defaultTableOpen
-      ? defaultTableOpen(tokens, idx, options, env, self)
-      : self.renderToken(tokens, idx, options);
-    return `<div class="overflow-x-auto">${rendered}`;
-  };
-
-  const defaultTableClose = renderer.renderer.rules.table_close;
-  renderer.renderer.rules.table_close = (tokens, idx, options, env, self) => {
-    const rendered = defaultTableClose
-      ? defaultTableClose(tokens, idx, options, env, self)
-      : self.renderToken(tokens, idx, options);
-    return `${rendered}</div>`;
-  };
-
-  const defaultLinkOpen = renderer.renderer.rules.link_open;
-  renderer.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    const token = tokens[idx];
-    if (token) {
-      const href = token.attrGet('href') ?? '';
-      if (isSafeExternalUrl(href)) {
-        token.attrSet('target', '_blank');
-        token.attrSet('rel', 'noopener noreferrer');
-      }
-    }
-    return defaultLinkOpen
-      ? defaultLinkOpen(tokens, idx, options, env, self)
-      : self.renderToken(tokens, idx, options);
-  };
-
-  return renderer;
-}
-
-const md = createMarkdownRenderer();
-
 const isMarkdown = computed<boolean>(() => {
   const target = (props.file?.path ?? props.path ?? '').toLowerCase();
   const contentType = (props.file?.content_type ?? '').toLowerCase();
@@ -178,15 +117,6 @@ const drawerWidthClass = computed<string>(() => {
     default:
       return 'max-w-4xl border-l border-border-strong';
   }
-});
-
-const sanitizedHtml = computed<string>(() => {
-  if (!props.file || !isMarkdown.value) {
-    return '';
-  }
-  return DOMPurify.sanitize(md.render(props.file.content), {
-    ADD_ATTR: ['target', 'rel'],
-  });
 });
 
 const copyButtonLabel = computed<string>(() => {
@@ -373,13 +303,10 @@ onBeforeUnmount(() => {
           >
             {{ error }}
           </div>
-          <!-- eslint-disable vue/no-v-html -->
-          <div
+          <MarkdownContent
             v-else-if="file && isMarkdown && viewMode === 'preview'"
-            class="space-y-4 text-body leading-relaxed text-fg-primary [&_a]:text-status-info [&_a]:underline [&_a]:underline-offset-2 [&_a]:hover:opacity-85 [&_blockquote]:rounded-r-control [&_blockquote]:border-l-4 [&_blockquote]:border-border-strong [&_blockquote]:bg-surface-subtle [&_blockquote]:px-4 [&_blockquote]:py-2 [&_blockquote]:text-fg-secondary [&_code]:rounded-control [&_code]:bg-code-bg [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-code [&_h1]:border-b [&_h1]:border-border-subtle [&_h1]:pb-2 [&_h1]:text-page-title [&_h1]:font-bold [&_h2]:border-b [&_h2]:border-border-subtle [&_h2]:pb-1 [&_h2]:pt-2 [&_h2]:text-section-title [&_h2]:font-semibold [&_h3]:pt-1 [&_h3]:text-body [&_h3]:font-semibold [&_h4]:pt-1 [&_h4]:text-body [&_h4]:font-semibold [&_hr]:my-4 [&_hr]:border-border-subtle [&_li]:leading-relaxed [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-6 [&_pre]:overflow-x-auto [&_pre]:rounded-panel [&_pre]:border [&_pre]:border-border-subtle [&_pre]:bg-code-bg [&_pre]:p-4 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_table]:text-meta [&_td]:border [&_td]:border-border-subtle [&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_td]:text-fg-secondary [&_th]:border [&_th]:border-border-subtle [&_th]:bg-surface-subtle [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_th]:text-fg-primary [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-6"
-            v-html="sanitizedHtml"
+            :content="file.content"
           />
-          <!-- eslint-enable vue/no-v-html -->
           <pre
             v-else-if="file"
             class="overflow-x-auto whitespace-pre-wrap break-words rounded-panel border border-border-subtle bg-code-bg p-4 font-mono text-code text-fg-primary"
