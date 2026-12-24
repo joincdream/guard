@@ -345,7 +345,7 @@ func TestV3Hub04_ManualCloseReopenAndDeleteInvariants(t *testing.T) {
 		t.Errorf("HUB-CL-02 pending_approval must stay pending_approval after Close, got err=%v status=%q", err, gotPending.Status)
 	}
 
-	// HUB-CL-03: closed 스레드에 후속 send 시 자동 재오픈 미발생
+	// HUB-CL-03 (AG-20 개정): closed 스레드에 유효한 후속 send 발행 시 자동 open 재개
 	m3OnClosed, err := env.coord.Send(ctx, handoff.SendRequest{
 		ThreadID: m1.RootID, Type: handoff.TypeReview,
 		From: handoff.HandoffNode{Mode: "dev"}, To: handoff.HandoffNode{Mode: "plan"},
@@ -358,8 +358,8 @@ func TestV3Hub04_ManualCloseReopenAndDeleteInvariants(t *testing.T) {
 		t.Errorf("m3OnClosed status want pending_approval, got %q", m3OnClosed.Status)
 	}
 	tsAfterSend, err := env.coord.GetThreadState(ctx, m1.RootID)
-	if err != nil || tsAfterSend.Status != handoff.ThreadClosed {
-		t.Errorf("HUB-CL-03 closed thread must NOT auto-reopen on Send, got %+v (err=%v)", tsAfterSend, err)
+	if err != nil || tsAfterSend.Status != handoff.ThreadOpen {
+		t.Errorf("HUB-CL-03 (AG-20) closed thread must auto-reopen on valid Send, got %+v (err=%v)", tsAfterSend, err)
 	}
 
 	// Reopen 후 개별 메시지 삭제 (잔여 메시지 존재 -> deletedRootID == rootID, 스레드·보드 유지)

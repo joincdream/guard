@@ -161,6 +161,19 @@ func (c *coordinator) Send(ctx context.Context, req SendRequest) (HandoffItem, e
 		return HandoffItem{}, err
 	}
 
+	// Reopen a closed thread automatically once a follow-up ticket is persisted.
+	if rootID != created.ID {
+		st, stErr := c.store.GetThreadState(ctx, rootID)
+		if stErr != nil && !errors.Is(stErr, ErrNotFound) {
+			return HandoffItem{}, stErr
+		}
+		if st != nil && st.Status == ThreadClosed {
+			if _, openErr := c.store.SetThreadStatus(ctx, rootID, ThreadOpen, actor, now); openErr != nil {
+				return HandoffItem{}, openErr
+			}
+		}
+	}
+
 	if _, err := c.board.Append(BoardEntry{
 		Ticket:     created,
 		EventLabel: boardSendEventLabel(created),
@@ -640,13 +653,42 @@ func (c *coordinator) SyncSessionScope(ctx context.Context, mode, sessionID stri
 }
 
 func (c *coordinator) CloseThread(ctx context.Context, rootID, actor string) (ThreadState, error) {
-	if !ValidSafeID(strings.TrimSpace(rootID)) {
+	trimmedRoot := strings.TrimSpace(rootID)
+	if !ValidSafeID(trimmedRoot) {
 		return ThreadState{}, fmt.Errorf("%w: invalid root_id %q", ErrInvalidItem, rootID)
 	}
-	st, err := c.store.SetThreadStatus(ctx, strings.TrimSpace(rootID), ThreadClosed, actor, c.now().UTC())
+	now := c.now().UTC()
+	st, err := c.store.SetThreadStatus(ctx, trimmedRoot, ThreadClosed, actor, now)
 	if err != nil {
 		return ThreadState{}, err
 	}
+
+	effectiveActor := strings.TrimSpace(actor)
+	if effectiveActor == "" {
+		effectiveActor = "user"
+	}
+	items, listErr := c.store.List(ctx, ListFilter{RootID: trimmedRoot})
+	if listErr != nil {
+		return ThreadState{}, listErr
+	}
+	for _, it := range items {
+		if NormalizeLegacyStatus(it.Status, false) != StatusPendingApproval || !IsHumanTarget(it.To.Mode) {
+			continue
+		}
+		if _, trErr := c.store.Transition(ctx, it.ID, StatusSent, StatusTransition{
+			From:      it.Status,
+			To:        StatusSent,
+			Actor:     effectiveActor,
+			Note:      "closed with thread (human ack)",
+			Timestamp: now,
+		}, func(cur *HandoffItem) error {
+			cur.To.Mode = ModeHuman
+			return nil
+		}); trErr != nil {
+			return ThreadState{}, trErr
+		}
+	}
+
 	c.reconcileWorkspaceScopes(ctx)
 	return st, nil
 }

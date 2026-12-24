@@ -58,14 +58,21 @@ func (s *sessionService) ListSessions(ctx context.Context) (schema.SessionListRe
 		return schema.SessionListResponse{}, err
 	}
 
-	var msgs []schema.Message
+	var (
+		msgs         []schema.Message
+		threadStates map[string]schema.ThreadStateResponse
+	)
 	if s.handoffs != nil {
 		fetched, fetchErr := s.handoffs.List(ctx, "")
 		if fetchErr != nil {
 			return schema.SessionListResponse{}, fetchErr
 		}
 		msgs = fetched
+		if states, stErr := s.handoffs.ListThreadStates(ctx); stErr == nil {
+			threadStates = states
+		}
 	}
+	openMsgs := filterOpenThreadMessages(msgs, threadStates)
 
 	msgSummaryByID := make(map[string]string, len(msgs))
 	msgRootByID := make(map[string]string, len(msgs))
@@ -80,7 +87,7 @@ func (s *sessionService) ListSessions(ctx context.Context) (schema.SessionListRe
 		eff, effTool := effectiveActivity(sess, now)
 		sess.ActivityState = eff
 		sess.CurrentTool = effTool
-		sess.State = deriveSessionState(sess, msgs, now)
+		sess.State = deriveSessionState(sess, openMsgs, now)
 		if sess.ActiveHandoffID != "" {
 			sess.ActiveTaskSummary = msgSummaryByID[sess.ActiveHandoffID]
 			sess.ActiveRootID = msgRootByID[sess.ActiveHandoffID]
@@ -453,17 +460,24 @@ func (s *sessionService) isWorkspaceModeAllowed(normMode string) bool {
 }
 
 func (s *sessionService) enrichSessionView(ctx context.Context, sess schema.SessionView) schema.SessionView {
-	var msgs []schema.Message
+	var (
+		msgs         []schema.Message
+		threadStates map[string]schema.ThreadStateResponse
+	)
 	if s.handoffs != nil {
 		if fetched, err := s.handoffs.List(ctx, ""); err == nil {
 			msgs = fetched
 		}
+		if states, err := s.handoffs.ListThreadStates(ctx); err == nil {
+			threadStates = states
+		}
 	}
+	openMsgs := filterOpenThreadMessages(msgs, threadStates)
 	now := time.Now()
 	eff, effTool := effectiveActivity(sess, now)
 	sess.ActivityState = eff
 	sess.CurrentTool = effTool
-	sess.State = deriveSessionState(sess, msgs, now)
+	sess.State = deriveSessionState(sess, openMsgs, now)
 	if sess.ActiveHandoffID != "" {
 		for _, msg := range msgs {
 			if msg.ID == sess.ActiveHandoffID {

@@ -157,7 +157,12 @@ func (b *eventBroker) Snapshot(ctx context.Context) schema.SnapshotEventData {
 		if err != nil {
 			b.logger.Warn("event broker snapshot failed to list handoffs", "error", err)
 		} else {
-			for _, msg := range msgs {
+			states, stErr := b.handoffs.ListThreadStates(ctx)
+			if stErr != nil {
+				b.logger.Warn("event broker snapshot failed to list thread states", "error", stErr)
+				states = nil
+			}
+			for _, msg := range filterOpenThreadMessages(msgs, states) {
 				if msg.Status == statusPendingApproval {
 					pendingCount++
 				}
@@ -238,16 +243,19 @@ func (b *eventBroker) seedBaseline(ctx context.Context) {
 	defer b.pollMu.Unlock()
 
 	msgs, msgOK := b.fetchMessages(ctx, false)
+	var states map[string]schema.ThreadStateResponse
 	if msgOK {
-		b.prevMessages, b.prevPending = snapshotMessageFingerprints(msgs)
-		if states, ok := b.fetchThreadStates(ctx, false); ok {
+		var statesOK bool
+		states, statesOK = b.fetchThreadStates(ctx, false)
+		b.prevMessages, b.prevPending = snapshotMessageFingerprints(msgs, states)
+		if statesOK {
 			b.prevThreads = snapshotThreadFingerprints(states)
 		}
 	}
 
 	sessions, sessOK := b.fetchSessions(ctx, false)
 	if sessOK && msgOK {
-		b.prevSessions = snapshotSessionFingerprints(sessions, msgs, time.Now())
+		b.prevSessions = snapshotSessionFingerprints(sessions, filterOpenThreadMessages(msgs, states), time.Now())
 	}
 	if b.workflow != nil {
 		if latestID, err := b.workflow.LatestAuditID(ctx); err == nil {
@@ -265,14 +273,16 @@ func (b *eventBroker) pollOnce(ctx context.Context) {
 
 	now := time.Now()
 	msgs, msgOK := b.fetchMessages(ctx, true)
+	var states map[string]schema.ThreadStateResponse
 	if msgOK {
-		states, statesOK := b.fetchThreadStates(ctx, true)
+		var statesOK bool
+		states, statesOK = b.fetchThreadStates(ctx, true)
 		b.diffAndBroadcastHandoffs(msgs, states, statesOK, now)
 	}
 
 	sessions, sessOK := b.fetchSessions(ctx, true)
 	if sessOK && msgOK {
-		b.diffAndBroadcastSessions(sessions, msgs, now)
+		b.diffAndBroadcastSessions(sessions, filterOpenThreadMessages(msgs, states), now)
 	}
 
 	b.diffAndBroadcastWorkflowAudit(ctx, now)
@@ -380,7 +390,7 @@ func (b *eventBroker) emitPollError(source string, err error) {
 }
 
 func (b *eventBroker) diffAndBroadcastHandoffs(msgs []schema.Message, states map[string]schema.ThreadStateResponse, statesOK bool, now time.Time) {
-	nextFP, nextPending := snapshotMessageFingerprints(msgs)
+	nextFP, nextPending := snapshotMessageFingerprints(msgs, states)
 	updatedRoots := diffUpdatedRootIDs(b.prevMessages, nextFP)
 	if statesOK {
 		nextThreads := snapshotThreadFingerprints(states)
@@ -391,6 +401,9 @@ func (b *eventBroker) diffAndBroadcastHandoffs(msgs []schema.Message, states map
 
 	for _, msg := range msgs {
 		if msg.Status != statusPendingApproval {
+			continue
+		}
+		if isThreadClosed(effectiveRootID(msg), states) {
 			continue
 		}
 		if _, existed := b.prevPending[msg.ID]; !existed {
@@ -455,15 +468,16 @@ func (b *eventBroker) diffAndBroadcastSessions(sessions []schema.SessionView, ms
 	b.prevSessions = nextFP
 }
 
-func snapshotMessageFingerprints(msgs []schema.Message) (map[string]messageFingerprint, map[string]struct{}) {
+func snapshotMessageFingerprints(msgs []schema.Message, states map[string]schema.ThreadStateResponse) (map[string]messageFingerprint, map[string]struct{}) {
 	fps := make(map[string]messageFingerprint, len(msgs))
 	pending := make(map[string]struct{})
 	for _, msg := range msgs {
+		rid := effectiveRootID(msg)
 		fps[msg.ID] = messageFingerprint{
-			rootID: effectiveRootID(msg),
+			rootID: rid,
 			digest: fmt.Sprintf("%s|%s|%d|%d", msg.Status, msg.WaitingForID, msg.UpdatedAt.UnixNano(), len(msg.History)),
 		}
-		if msg.Status == statusPendingApproval {
+		if msg.Status == statusPendingApproval && !isThreadClosed(rid, states) {
 			pending[msg.ID] = struct{}{}
 		}
 	}

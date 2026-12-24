@@ -113,11 +113,18 @@ func (s *threadService) Overview(ctx context.Context) (schema.OverviewResponse, 
 	for _, msg := range msgs {
 		statusCounts[msg.Status]++
 	}
+	openMsgs := filterOpenThreadMessages(msgs, threadStates)
+	pendingApprovalCount := 0
+	for _, msg := range openMsgs {
+		if msg.Status == statusPendingApproval {
+			pendingApprovalCount++
+		}
+	}
 
 	openCount := 0
 	closedCount := 0
 	for rootID := range groups {
-		if st, ok := threadStates[rootID]; ok && st.Status == threadStatusClosed {
+		if isThreadClosed(rootID, threadStates) {
 			closedCount++
 		} else {
 			openCount++
@@ -127,7 +134,7 @@ func (s *threadService) Overview(ctx context.Context) (schema.OverviewResponse, 
 	now := time.Now()
 	blockedCount := 0
 	for _, sess := range activeSessions {
-		if deriveSessionState(sess, msgs, now) == schema.SessionStateBlocked {
+		if deriveSessionState(sess, openMsgs, now) == schema.SessionStateBlocked {
 			blockedCount++
 		}
 	}
@@ -143,7 +150,7 @@ func (s *threadService) Overview(ctx context.Context) (schema.OverviewResponse, 
 		WorkspaceRoot:        s.workspaceRoot,
 		ActiveSessions:       len(activeSessions),
 		BlockedSessions:      blockedCount,
-		PendingApprovalCount: statusCounts[statusPendingApproval],
+		PendingApprovalCount: pendingApprovalCount,
 		ActiveThreadsCount:   openCount,
 		ClosedThreadsCount:   closedCount,
 		StatusCounts:         statusCounts,
@@ -631,6 +638,28 @@ func effectiveRootID(msg schema.Message) string {
 	return msg.ID
 }
 
+func isThreadClosed(rootID string, states map[string]schema.ThreadStateResponse) bool {
+	if len(states) == 0 {
+		return false
+	}
+	st, ok := states[rootID]
+	return ok && st.Status == threadStatusClosed
+}
+
+func filterOpenThreadMessages(msgs []schema.Message, states map[string]schema.ThreadStateResponse) []schema.Message {
+	if len(msgs) == 0 || len(states) == 0 {
+		return msgs
+	}
+	out := make([]schema.Message, 0, len(msgs))
+	for _, msg := range msgs {
+		if isThreadClosed(effectiveRootID(msg), states) {
+			continue
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
 func groupMessagesByRoot(msgs []schema.Message) map[string][]schema.Message {
 	groups := make(map[string][]schema.Message)
 	for _, msg := range msgs {
@@ -671,16 +700,6 @@ func buildThreadSummary(rootID string, sortedMsgs []schema.Message, st *schema.T
 	rootMsg := findRootMessage(rootID, sortedMsgs)
 	latest := sortedMsgs[len(sortedMsgs)-1]
 	maxUpdated := latest.UpdatedAt
-	hasPending := false
-
-	for _, msg := range sortedMsgs {
-		if msg.Status == statusPendingApproval {
-			hasPending = true
-		}
-		if msg.UpdatedAt.After(maxUpdated) {
-			maxUpdated = msg.UpdatedAt
-		}
-	}
 
 	threadStatus := threadStatusOpen
 	var closedBy string
@@ -693,6 +712,16 @@ func buildThreadSummary(rootID string, sortedMsgs []schema.Message, st *schema.T
 		closedAt = st.ClosedAt
 		if st.UpdatedAt.After(maxUpdated) {
 			maxUpdated = st.UpdatedAt
+		}
+	}
+
+	hasPending := false
+	for _, msg := range sortedMsgs {
+		if threadStatus != threadStatusClosed && msg.Status == statusPendingApproval {
+			hasPending = true
+		}
+		if msg.UpdatedAt.After(maxUpdated) {
+			maxUpdated = msg.UpdatedAt
 		}
 	}
 
@@ -724,7 +753,7 @@ func matchesThreadFilter(
 ) bool {
 	switch box {
 	case statusPendingApproval:
-		if !summary.HasPendingApproval {
+		if summary.ThreadStatus == threadStatusClosed || !summary.HasPendingApproval {
 			return false
 		}
 	case threadStatusOpen:

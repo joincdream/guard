@@ -643,9 +643,13 @@ func countPendingInRepo(ctx context.Context, repo contract.HandoffRepo) int {
 	if err != nil {
 		return 0
 	}
+	states, err := repo.ListThreadStates(ctx)
+	if err != nil {
+		states = nil
+	}
 	count := 0
-	for _, msg := range msgs {
-		if msg.Status == "pending_approval" {
+	for _, msg := range filterOpenThreadMessages(msgs, states) {
+		if msg.Status == statusPendingApproval {
 			count++
 		}
 	}

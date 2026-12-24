@@ -162,6 +162,15 @@ const extraPendingCount = computed<number>(() =>
   Math.max(0, pendingMessages.value.length - 1),
 );
 
+const closedPendingCount = computed<number>(() => {
+  if (!props.thread || !isThreadClosed.value) {
+    return 0;
+  }
+  return props.thread.messages.filter(
+    (m) => normalizeMessageStatus(m.status) === 'pending_approval',
+  ).length;
+});
+
 const resolvedFocusedNode = computed<PipelineStageNode | null>(() =>
   findStageByKey(focusedStepKey.value, pipelineStages.value),
 );
@@ -384,6 +393,25 @@ function toggleAllLevel3(): void {
 
         <WorkflowGateStrip :workflow-gates="thread.workflow_gates" />
       </header>
+
+      <!-- Closed thread notice when unresolved agent pending_approval tickets remain (AG-20) -->
+      <div
+        v-if="isThreadClosed && closedPendingCount > 0"
+        role="status"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-status-wait-border bg-status-wait-bg px-4 py-3 text-meta text-status-wait"
+      >
+        <span>
+          이 스레드는 종료 상태이며 미처리 승인 대기 핸드오프 {{ closedPendingCount }}건이 있습니다. 처리가 필요하면 스레드를 다시 열어주세요.
+        </span>
+        <ActionButton
+          variant="ghost"
+          :loading="isThreadActionPending"
+          @click="emit('reopenThread', thread.root_id)"
+        >
+          <RotateCcw class="h-3.5 w-3.5" />
+          <span>다시 열기</span>
+        </ActionButton>
+      </div>
 
       <!-- Level 2-A: Compact Decision Action Bar (integrated above StageInspector Left/Right I/O) -->
       <DecisionSummaryCard

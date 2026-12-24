@@ -454,7 +454,7 @@ func assertThreadCount(t *testing.T, svc contract.ThreadService, name string, f 
 func TestThreadService_ListThreadsFilters(t *testing.T) {
 	now := time.Now().UTC()
 	hRepo, sRepo := newThreadFixtures(now)
-	// BE-SV-02: closed 스레드(root-2)에 pending_approval 메시지 잔존 케이스 추가
+	// BE-SV-02 (AG-20 개정): closed 스레드(root-2)에 pending_approval 잔존 시 box=pending_approval에서 제외
 	hRepo.messages = append(hRepo.messages, schema.Message{
 		ID: "child-closed-pend", RootID: "root-2", Type: "review", Status: "pending_approval",
 		From: schema.NodeRef{Mode: "dev"}, To: schema.NodeRef{Mode: "plan"},
@@ -462,7 +462,7 @@ func TestThreadService_ListThreadsFilters(t *testing.T) {
 	})
 	svc := service.NewThreadService("/ws", hRepo, sRepo, &mockFileReader{}, &mockGitInspector{}, &spyEventBroker{})
 
-	assertThreadCount(t, svc, "box=pending_approval", schema.ThreadFilter{Box: "pending_approval"}, 2, "")
+	assertThreadCount(t, svc, "box=pending_approval", schema.ThreadFilter{Box: "pending_approval"}, 1, "root-1")
 	assertThreadCount(t, svc, "box=open", schema.ThreadFilter{Box: "open"}, 2, "")
 	assertThreadCount(t, svc, "empty box", schema.ThreadFilter{}, 2, "")
 	assertThreadCount(t, svc, "legacy box=active", schema.ThreadFilter{Box: "active"}, 2, "")
