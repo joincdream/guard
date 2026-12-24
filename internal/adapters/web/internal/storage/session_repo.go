@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
@@ -231,6 +232,19 @@ func (r *sessionRepo) PushPrompt(ctx context.Context, id, prompt string) (bool, 
 		return false, "no_active_session"
 	}
 	return handoff.PushRawPrompt(ctx, r.mgr, sess, prompt)
+}
+
+func (r *sessionRepo) DialTerminal(ctx context.Context, id string) (net.Conn, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	sess, err := r.ensureWorkspaceSession(id)
+	if err != nil {
+		return nil, err
+	}
+	return handoff.DialControlSocket(ctx, r.mgr, sess)
 }
 
 func mapSessionErr(err error) error {

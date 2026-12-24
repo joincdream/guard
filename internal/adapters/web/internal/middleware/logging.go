@@ -3,8 +3,11 @@
 package middleware
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -52,7 +55,10 @@ type statusRecorder struct {
 	wroteHeader bool
 }
 
-var _ http.Flusher = (*statusRecorder)(nil)
+var (
+	_ http.Flusher  = (*statusRecorder)(nil)
+	_ http.Hijacker = (*statusRecorder)(nil)
+)
 
 func (r *statusRecorder) WriteHeader(code int) {
 	if r.wroteHeader {
@@ -74,6 +80,18 @@ func (r *statusRecorder) Flush() {
 	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
 	}
+}
+
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("hijack not supported")
+	}
+	if !r.wroteHeader {
+		r.status = http.StatusSwitchingProtocols
+		r.wroteHeader = true
+	}
+	return hijacker.Hijack()
 }
 
 func (r *statusRecorder) Unwrap() http.ResponseWriter {

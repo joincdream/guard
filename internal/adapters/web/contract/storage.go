@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"net"
 	"time"
 
 	"guard/internal/adapters/web/contract/schema"
@@ -53,6 +54,7 @@ type SessionRepo interface {
 	PushResumePrompt(ctx context.Context, id string) (pushed bool, pushReason string)
 	ReadOutput(ctx context.Context, id string, lines int) (schema.SessionOutputResponse, error)
 	PushPrompt(ctx context.Context, id, prompt string) (pushed bool, pushReason string)
+	DialTerminal(ctx context.Context, id string) (net.Conn, error)
 }
 
 // TrustPolicyRepo reads and updates workspace-scoped handoff TrustPolicy runtime overrides.

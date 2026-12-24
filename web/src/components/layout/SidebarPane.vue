@@ -6,6 +6,7 @@ import {
   Inbox,
   MailWarning,
   ShieldCheck,
+  Terminal,
 } from 'lucide-vue-next';
 import type {
   SidebarBoxItem,
@@ -132,49 +133,62 @@ function sessionDotClass(sess: SessionView): string {
         v-if="sessions.length > 0"
         class="flex flex-col gap-0.5 pl-1"
       >
-        <button
+        <div
           v-for="sess in sessions"
           :key="sess.id"
-          type="button"
-          class="flex items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-body transition-colors"
+          class="flex items-center gap-1 rounded-control transition-colors"
           :class="
             activeView === 'session_detail' && selectedSessionId === sess.id
               ? 'bg-surface-active text-fg-primary font-medium'
               : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
           "
-          :title="formatSessionTooltip(sess)"
-          @click="emit('selectSession', sess.id)"
         >
-          <span class="flex min-w-0 items-center gap-2">
-            <span
-              class="h-2 w-2 shrink-0 rounded-badge"
-              :class="sessionDotClass(sess)"
-            />
-            <span class="truncate font-mono text-code">
-              {{ sessionLabels.get(sess.id) ?? (sess.mode.trim().toUpperCase() || 'UNKNOWN') }}
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-left text-body focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :title="formatSessionTooltip(sess)"
+            @click="emit('selectSession', sess.id)"
+          >
+            <span class="flex min-w-0 items-center gap-2">
+              <span
+                class="h-2 w-2 shrink-0 rounded-badge"
+                :class="sessionDotClass(sess)"
+              />
+              <span class="truncate font-mono text-code">
+                {{ sessionLabels.get(sess.id) ?? (sess.mode.trim().toUpperCase() || 'UNKNOWN') }}
+              </span>
             </span>
-          </span>
-          <span class="flex shrink-0 items-center gap-1.5 font-mono text-code">
-            <span
-              v-if="isSessionPaused(sess)"
-              class="rounded-badge border border-status-wait-border bg-status-wait-bg px-1 py-0.5 text-meta font-semibold text-status-wait"
-            >
-              PAUSED
+            <span class="flex shrink-0 items-center gap-1.5 font-mono text-code">
+              <span
+                v-if="isSessionPaused(sess)"
+                class="rounded-badge border border-status-wait-border bg-status-wait-bg px-1 py-0.5 text-meta font-semibold text-status-wait"
+              >
+                PAUSED
+              </span>
+              <span
+                v-else-if="isSessionWorking(sess)"
+                class="text-status-active"
+              >
+                WORKING
+              </span>
+              <span
+                v-else
+                class="text-status-idle"
+              >
+                IDLE
+              </span>
             </span>
-            <span
-              v-else-if="isSessionWorking(sess)"
-              class="text-status-active"
-            >
-              WORKING
-            </span>
-            <span
-              v-else
-              class="text-status-idle"
-            >
-              IDLE
-            </span>
-          </span>
-        </button>
+          </button>
+          <button
+            type="button"
+            class="mr-1 shrink-0 cursor-pointer rounded-tag p-1 text-fg-muted transition-colors hover:bg-surface hover:text-status-info focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :aria-label="`${sessionLabels.get(sess.id) ?? sess.mode.toUpperCase()} 실시간 터미널 열기`"
+            title="실시간 터미널 열기"
+            @click.stop="emit('openTerminal', sess.id)"
+          >
+            <Terminal class="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
       <p
         v-else

@@ -13,7 +13,7 @@ import (
 func originCheckMiddleware(logger *slog.Logger) contract.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !isMutatingMethod(r.Method) {
+			if !isMutatingMethod(r.Method) && !isWebSocketUpgrade(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -36,6 +36,13 @@ func originCheckMiddleware(logger *slog.Logger) contract.Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func isWebSocketUpgrade(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket")
 }
 
 func isMutatingMethod(method string) bool {

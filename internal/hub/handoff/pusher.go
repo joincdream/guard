@@ -113,6 +113,34 @@ func PushRawPrompt(
 	return true, ""
 }
 
+// DialControlSocket validates targetSess's live PID and control socket path confinement,
+// dials the Unix domain socket, and returns the connected net.Conn without a persistent deadline.
+func DialControlSocket(
+	ctx context.Context,
+	sessMgr *session.Manager,
+	targetSess *session.Session,
+) (net.Conn, error) {
+	if targetSess == nil {
+		return nil, errors.New("no_active_session")
+	}
+	realSock, ok := resolveLiveControlSocket(sessMgr, targetSess)
+	if !ok {
+		return nil, errors.New("socket_unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, pushSocketTimeout)
+	defer cancel()
+
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(dialCtx, "unix", realSock)
+	if err != nil {
+		return nil, fmt.Errorf("socket_unavailable: %w", err)
+	}
+	return conn, nil
+}
+
 // ReadSessionOutput reads the latest sanitized PTY output lines from targetSess's control socket.
 // For legacy launcher sessions that only implement "prompt", it returns Available=false, CanPrompt=true,
 // and Reason="unsupported_launcher" so callers can gracefully degrade to tool-event fallback.

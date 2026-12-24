@@ -26,6 +26,7 @@ import SidebarPane from './components/layout/SidebarPane.vue';
 import PolicyCatalogPane from './components/policy/PolicyCatalogPane.vue';
 import SessionDetailPane from './components/session/SessionDetailPane.vue';
 import SessionListPane from './components/session/SessionListPane.vue';
+import TerminalDrawer from './components/session/TerminalDrawer.vue';
 import ApproveModal from './components/thread/ApproveModal.vue';
 import ConfirmDeleteModal from './components/thread/ConfirmDeleteModal.vue';
 import RejectModal from './components/thread/RejectModal.vue';
@@ -116,6 +117,33 @@ const promptError = ref<string | null>(null);
 const addVaultOpen = ref(false);
 const submittingVault = ref(false);
 const vaultModalError = ref<string | null>(null);
+const terminalDrawerOpen = ref(false);
+const terminalSessionId = ref<string | null>(null);
+
+function handleOpenTerminal(sessionId: string): void {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return;
+  }
+  terminalSessionId.value = sid;
+  terminalDrawerOpen.value = true;
+}
+
+function handleCloseTerminal(): void {
+  terminalDrawerOpen.value = false;
+}
+
+function handleSelectTerminalSession(sessionId: string): void {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return;
+  }
+  terminalSessionId.value = sid;
+}
+
+function handleOpenSessionDetailFromTerminal(sessionId: string): void {
+  void handleSelectSession(sessionId);
+}
 
 const notificationPermission = ref<string>(readNotificationPermission());
 
@@ -1002,6 +1030,8 @@ function resetVaultScopedUiState(): void {
   approveOpen.value = false;
   rejectOpen.value = false;
   deleteConfirmOpen.value = false;
+  terminalDrawerOpen.value = false;
+  terminalSessionId.value = null;
   activeTargetMessage.value = null;
   modalError.value = null;
   highlightRuleName.value = null;
@@ -1177,6 +1207,7 @@ onBeforeUnmount(() => {
         @select-session-overview="handleSelectSessionOverview"
         @select-session="handleSelectSession"
         @select-policies="handleSelectPolicies"
+        @open-terminal="handleOpenTerminal"
       />
     </template>
 
@@ -1203,6 +1234,7 @@ onBeforeUnmount(() => {
         @open-policy-rule="handleOpenPolicyRule"
         @refresh-output="handleRefreshSessionOutput"
         @send-prompt="handleSendSessionPrompt"
+        @open-terminal="handleOpenTerminal"
       />
       <SessionListPane
         v-else-if="activeView === 'session_list'"
@@ -1293,6 +1325,7 @@ onBeforeUnmount(() => {
         @refresh-session-output="handleRefreshSessionOutput"
         @send-session-prompt="handleSendSessionPrompt"
         @pause-session="handlePauseSession"
+        @open-terminal="handleOpenTerminal"
       />
       <ThreadListPane
         v-else
@@ -1380,5 +1413,16 @@ onBeforeUnmount(() => {
     :submit-error="vaultModalError"
     @close="addVaultOpen = false"
     @submit="handleSubmitAddVault"
+  />
+
+  <TerminalDrawer
+    :open="terminalDrawerOpen"
+    :session-id="terminalSessionId"
+    :sessions="sessionStore.sessions"
+    :vault-id="vaultStore.activeVaultId"
+    :theme="theme"
+    @close="handleCloseTerminal"
+    @select-session="handleSelectTerminalSession"
+    @open-session-detail="handleOpenSessionDetailFromTerminal"
   />
 </template>

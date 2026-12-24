@@ -234,11 +234,15 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		oldTermState   *term.State
 		stdinFd        uintptr
 		outputDone     chan struct{}
+		streamHub      *ptyStreamHub
 	)
 
 	// Cleanup order strictly enforced on exit (including panic or startup error):
-	// listener.Close() -> .sock remove -> ptmx.Close() -> term.Restore() -> session/inbox cleanup.
+	// streamHub.Close() -> listener.Close() -> .sock remove -> ptmx.Close() -> term.Restore() -> session/inbox cleanup.
 	defer func() {
+		if streamHub != nil {
+			streamHub.Close("session_closed")
+		}
 		if ctrlListener != nil {
 			_ = ctrlListener.Close()
 		}
@@ -269,16 +273,37 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 
 		pw := newPTYWriter(ptmx, promptSubmitDelay)
 		outputBuf := newPTYOutputBuffer()
+
+		stdinFd = os.Stdin.Fd()
+		_ = pty.InheritSize(os.Stdin, ptmx)
+		initCols, initRows := defaultPTYCols, defaultPTYRows
+		if rows, cols, sizeErr := pty.Getsize(ptmx); sizeErr == nil && cols > 0 && rows > 0 {
+			initCols, initRows = cols, rows
+		}
+		streamHub = newPTYStreamHub(initCols, initRows)
+
 		sockPath := l.sessionMgr.SocketPath(sessionID)
-		if ln, sockErr := startControlSocketWithTail(sockPath, pw.WritePrompt, outputBuf.Tail); sockErr != nil {
+		if ln, sockErr := startControlSocket(sockPath, controlSocketHandlers{
+			onPrompt: pw.WritePrompt,
+			onTail:   outputBuf.Tail,
+			hub:      streamHub,
+			onInput: func(data []byte) error {
+				_, err := pw.WriteRaw(data)
+				return err
+			},
+			onResize: func(cols, rows int) error {
+				return pty.Setsize(ptmx, &pty.Winsize{
+					Rows: uint16(rows),
+					Cols: uint16(cols),
+				})
+			},
+		}); sockErr != nil {
 			fmt.Fprintf(l.stderr, "⚠️  [Control] Failed to bind control socket %s (continuing without push): %v\n", sockPath, sockErr)
 		} else {
 			ctrlListener = ln
 			activeSockPath = sockPath
 		}
 
-		stdinFd = os.Stdin.Fd()
-		_ = pty.InheritSize(os.Stdin, ptmx)
 		if st, rawErr := term.MakeRaw(stdinFd); rawErr != nil {
 			fmt.Fprintf(l.stderr, "⚠️  [Terminal] Failed to enter raw mode: %v\n", rawErr)
 		} else {
@@ -301,11 +326,11 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 			}
 		}()
 
-		// Relay PTY master -> host stdout and sanitized output ring buffer.
+		// Relay PTY master -> host stdout, sanitized output ring buffer, and live PTY hub.
 		outputDone = make(chan struct{})
 		go func() {
 			defer close(outputDone)
-			_, _ = io.Copy(io.MultiWriter(l.stdout, outputBuf), ptmx)
+			_, _ = io.Copy(io.MultiWriter(l.stdout, outputBuf, streamHub), ptmx)
 		}()
 	} else {
 		cmd.Stdin = os.Stdin
@@ -358,6 +383,11 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 				select {
 				case <-winchCh:
 					_ = pty.InheritSize(os.Stdin, ptmx)
+					if streamHub != nil {
+						if rows, cols, sizeErr := pty.Getsize(ptmx); sizeErr == nil && cols > 0 && rows > 0 {
+							streamHub.NotifySize(cols, rows)
+						}
+					}
 				case <-doneCh:
 					return
 				}
@@ -391,6 +421,9 @@ func (l *Launcher) Run(mode string, workspace string, cmdArgs []string) int {
 		case <-outputDone:
 		case <-time.After(200 * time.Millisecond):
 		}
+	}
+	if streamHub != nil {
+		streamHub.Close("session_closed")
 	}
 
 	if err != nil {

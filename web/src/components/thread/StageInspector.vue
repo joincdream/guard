@@ -548,6 +548,14 @@ function statusPillClass(status: GuardrailCheckStatus): string {
         <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-info-border bg-status-info-bg px-2 py-1 text-code font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="emit('openTerminal', boundSession.id)"
+          >
+            <Terminal class="h-3 w-3" />
+            <span>터미널 열기</span>
+          </button>
+          <button
+            type="button"
             class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-1 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-focus-ring"
             :disabled="Boolean(sessionOutputLoading)"
             @click="emit('refreshOutput', boundSession.id)"

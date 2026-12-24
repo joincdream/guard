@@ -3,6 +3,7 @@ package contract
 import (
 	"context"
 	"log/slog"
+	"net"
 	"time"
 
 	"guard/internal/adapters/web/contract/schema"
@@ -38,6 +39,7 @@ type SessionService interface {
 	ResumeSession(ctx context.Context, sessionID string, req schema.ResumeSessionRequest) (schema.ResumeSessionResponse, error)
 	GetOutput(ctx context.Context, sessionID string, lines int) (schema.SessionOutputResponse, error)
 	SendPrompt(ctx context.Context, sessionID string, req schema.SendSessionPromptRequest) (schema.SendSessionPromptResponse, error)
+	DialTerminal(ctx context.Context, sessionID string) (net.Conn, error)
 }
 
 // TrustPolicyService manages dynamic HITL/HOTL handoff auto-approval overrides for a workspace.

@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,6 +35,29 @@ type tailControlResponse struct {
 	OK        bool       `json:"ok"`
 	Lines     []string   `json:"lines"`
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+type attachClientFrame struct {
+	Type string `json:"type"`
+	Data string `json:"data,omitempty"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+}
+
+type attachServerFrame struct {
+	Type   string `json:"type"`
+	Data   string `json:"data,omitempty"`
+	Cols   int    `json:"cols,omitempty"`
+	Rows   int    `json:"rows,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type controlSocketHandlers struct {
+	onPrompt func(string) error
+	onTail   func(int) ([]string, time.Time)
+	hub      *ptyStreamHub
+	onInput  func([]byte) error
+	onResize func(cols, rows int) error
 }
 
 // ptyWriter serializes concurrent writes to a PTY master descriptor (stdin relay vs socket push).
@@ -101,6 +125,18 @@ func startControlSocketWithTail(
 	onPrompt func(string) error,
 	onTail func(int) ([]string, time.Time),
 ) (net.Listener, error) {
+	return startControlSocket(sockPath, controlSocketHandlers{
+		onPrompt: onPrompt,
+		onTail:   onTail,
+	})
+}
+
+// startControlSocket creates a mode-0600 Unix domain socket listener at sockPath and serves
+// prompt push, read-only tail, and bidirectional PTY attach requests until closed.
+func startControlSocket(
+	sockPath string,
+	handlers controlSocketHandlers,
+) (net.Listener, error) {
 	if strings.TrimSpace(sockPath) == "" {
 		return nil, errors.New("control socket path is required")
 	}
@@ -125,7 +161,7 @@ func startControlSocketWithTail(
 			if acceptErr != nil {
 				return
 			}
-			go handleControlConn(conn, onPrompt, onTail)
+			go handleControlConn(conn, handlers)
 		}
 	}()
 
@@ -134,14 +170,13 @@ func startControlSocketWithTail(
 
 func handleControlConn(
 	conn net.Conn,
-	onPrompt func(string) error,
-	onTail func(int) ([]string, time.Time),
+	handlers controlSocketHandlers,
 ) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(controlSocketTimeout))
 
-	reader := bufio.NewReader(io.LimitReader(conn, controlMaxPayloadSize))
-	line, err := reader.ReadBytes('\n')
+	reader := bufio.NewReaderSize(conn, controlMaxPayloadSize)
+	line, err := readControlLine(reader, controlMaxPayloadSize)
 	if err != nil && !errors.Is(err, io.EOF) {
 		writeControlResponse(conn, controlResponse{OK: false, Error: "read failed"})
 		return
@@ -165,21 +200,21 @@ func handleControlConn(
 			writeControlResponse(conn, controlResponse{OK: false, Error: "empty prompt"})
 			return
 		}
-		if onPrompt == nil {
+		if handlers.onPrompt == nil {
 			writeControlResponse(conn, controlResponse{OK: false, Error: "prompt handler unavailable"})
 			return
 		}
-		if err := onPrompt(clean); err != nil {
+		if err := handlers.onPrompt(clean); err != nil {
 			writeControlResponse(conn, controlResponse{OK: false, Error: err.Error()})
 			return
 		}
 		writeControlResponse(conn, controlResponse{OK: true})
 	case "tail":
-		if onTail == nil {
+		if handlers.onTail == nil {
 			writeControlResponse(conn, controlResponse{OK: false, Error: "unsupported type"})
 			return
 		}
-		lines, updatedAt := onTail(req.Lines)
+		lines, updatedAt := handlers.onTail(req.Lines)
 		if lines == nil {
 			lines = []string{}
 		}
@@ -192,8 +227,167 @@ func handleControlConn(
 			resp.UpdatedAt = &ts
 		}
 		writeTailResponse(conn, resp)
+	case "attach":
+		handleAttachConn(conn, reader, handlers)
 	default:
 		writeControlResponse(conn, controlResponse{OK: false, Error: "unsupported type"})
+	}
+}
+
+func handleAttachConn(conn net.Conn, reader *bufio.Reader, handlers controlSocketHandlers) {
+	if handlers.hub == nil {
+		writeControlResponse(conn, controlResponse{OK: false, Error: "unsupported type"})
+		return
+	}
+
+	replay, cols, rows, subCh, unsubscribe, err := handlers.hub.Subscribe()
+	if err != nil {
+		writeControlResponse(conn, controlResponse{OK: false, Error: err.Error()})
+		return
+	}
+	defer unsubscribe()
+
+	// Disable single-shot 2s deadline for long-lived bidirectional PTY stream.
+	_ = conn.SetDeadline(time.Time{})
+
+	if err := writeAttachFrame(conn, attachServerFrame{
+		Type: "ready",
+		Cols: cols,
+		Rows: rows,
+	}); err != nil {
+		return
+	}
+
+	for offset := 0; offset < len(replay); offset += ptyMaxOutputChunkBytes {
+		end := offset + ptyMaxOutputChunkBytes
+		if end > len(replay) {
+			end = len(replay)
+		}
+		if err := writeAttachFrame(conn, attachServerFrame{
+			Type: "output",
+			Data: base64.StdEncoding.EncodeToString(replay[offset:end]),
+		}); err != nil {
+			return
+		}
+	}
+
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		for {
+			line, readErr := readControlLine(reader, controlMaxPayloadSize)
+			if len(line) > 0 {
+				trimmed := strings.TrimSpace(string(line))
+				if trimmed != "" {
+					var frame attachClientFrame
+					if json.Unmarshal([]byte(trimmed), &frame) == nil {
+						handleAttachClientFrame(frame, handlers)
+					}
+				}
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-readDone:
+			return
+		case ev, ok := <-subCh:
+			if !ok {
+				_ = conn.Close()
+				<-readDone
+				return
+			}
+			if err := writeAttachHubEvent(conn, ev); err != nil {
+				_ = conn.Close()
+				<-readDone
+				return
+			}
+			if ev.kind == ptyEventExit {
+				_ = conn.Close()
+				<-readDone
+				return
+			}
+		}
+	}
+}
+
+func handleAttachClientFrame(frame attachClientFrame, handlers controlSocketHandlers) {
+	switch frame.Type {
+	case "input":
+		if handlers.onInput == nil || frame.Data == "" {
+			return
+		}
+		decoded, err := base64.StdEncoding.DecodeString(frame.Data)
+		if err != nil || len(decoded) == 0 || len(decoded) > attachMaxInputBytes {
+			return
+		}
+		_ = handlers.onInput(decoded)
+	case "resize":
+		if handlers.onResize == nil {
+			return
+		}
+		cols, rows, ok := clampTerminalSize(frame.Cols, frame.Rows)
+		if !ok {
+			return
+		}
+		if err := handlers.onResize(cols, rows); err == nil && handlers.hub != nil {
+			handlers.hub.NotifySize(cols, rows)
+		}
+	}
+}
+
+func writeAttachHubEvent(w io.Writer, ev ptyHubEvent) error {
+	switch ev.kind {
+	case ptyEventOutput:
+		return writeAttachFrame(w, attachServerFrame{
+			Type: "output",
+			Data: base64.StdEncoding.EncodeToString(ev.data),
+		})
+	case ptyEventSize:
+		return writeAttachFrame(w, attachServerFrame{
+			Type: "size",
+			Cols: ev.cols,
+			Rows: ev.rows,
+		})
+	case ptyEventExit:
+		return writeAttachFrame(w, attachServerFrame{
+			Type:   "exit",
+			Reason: ev.reason,
+		})
+	default:
+		return nil
+	}
+}
+
+func writeAttachFrame(w io.Writer, frame attachServerFrame) error {
+	data, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	_, err = w.Write(data)
+	return err
+}
+
+func readControlLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > maxBytes {
+			return nil, errors.New("line exceeds max payload size")
+		}
+		buf = append(buf, frag...)
+		if err == nil {
+			return buf, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return buf, err
 	}
 }
 

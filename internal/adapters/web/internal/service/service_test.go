@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -163,10 +164,11 @@ func (m *mockHandoffRepo) SyncSessionScope(_ context.Context, _, _ string) error
 }
 
 type mockSessionRepo struct {
-	mu           sync.Mutex
-	sessions     []schema.SessionView
-	readOutputFn func(ctx context.Context, id string, lines int) (schema.SessionOutputResponse, error)
-	pushPromptFn func(ctx context.Context, id, prompt string) (bool, string)
+	mu             sync.Mutex
+	sessions       []schema.SessionView
+	readOutputFn   func(ctx context.Context, id string, lines int) (schema.SessionOutputResponse, error)
+	pushPromptFn   func(ctx context.Context, id, prompt string) (bool, string)
+	dialTerminalFn func(ctx context.Context, id string) (net.Conn, error)
 }
 
 func (m *mockSessionRepo) ListActive(_ context.Context) ([]schema.SessionView, error) {
@@ -285,6 +287,20 @@ func (m *mockSessionRepo) PushPrompt(ctx context.Context, id, prompt string) (bo
 		}
 	}
 	return false, "not_found"
+}
+
+func (m *mockSessionRepo) DialTerminal(ctx context.Context, id string) (net.Conn, error) {
+	if m.dialTerminalFn != nil {
+		return m.dialTerminalFn(ctx, id)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if s.ID == id {
+			return nil, errors.New("socket unavailable")
+		}
+	}
+	return nil, contract.ErrNotFound
 }
 
 type mockPolicyRepo struct {

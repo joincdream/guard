@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -441,6 +442,17 @@ func (s *sessionService) SendPrompt(ctx context.Context, sessionID string, req s
 		Pushed:     pushed,
 		PushReason: pushReason,
 	}, nil
+}
+
+func (s *sessionService) DialTerminal(ctx context.Context, sessionID string) (net.Conn, error) {
+	if s.sessions == nil {
+		return nil, fmt.Errorf("%w: session repository is nil", contract.ErrInvalidInput)
+	}
+	trimmedID := strings.TrimSpace(sessionID)
+	if trimmedID == "" {
+		return nil, fmt.Errorf("%w: session_id is required", contract.ErrInvalidInput)
+	}
+	return s.sessions.DialTerminal(ctx, trimmedID)
 }
 
 func (s *sessionService) isWorkspaceModeAllowed(normMode string) bool {

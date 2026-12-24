@@ -453,6 +453,7 @@ function toggleAllLevel3(): void {
         @refresh-output="emit('refreshSessionOutput', $event)"
         @send-prompt="(sid, text) => emit('sendSessionPrompt', sid, text)"
         @pause-session="emit('pauseSession', $event)"
+        @open-terminal="emit('openTerminal', $event)"
       />
 
       <!-- Level 3: Deep Evidence Accordions (Collapsed by default) -->

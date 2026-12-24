@@ -91,6 +91,7 @@ export interface SidebarPaneEmits {
   selectSessionOverview: [];
   selectSession: [sessionId: string];
   selectPolicies: [];
+  openTerminal: [sessionId: string];
 }
 
 export interface ThreadListPaneProps {
@@ -164,6 +165,7 @@ export interface StageInspectorEmits {
   refreshOutput: [sessionId: string];
   sendPrompt: [sessionId: string, text: string];
   pauseSession: [sessionId: string];
+  openTerminal: [sessionId: string];
 }
 
 export interface SessionEventAccordionProps {
@@ -221,6 +223,7 @@ export interface ThreadDetailPaneEmits {
   refreshSessionOutput: [sessionId: string];
   sendSessionPrompt: [sessionId: string, text: string];
   pauseSession: [sessionId: string];
+  openTerminal: [sessionId: string];
 }
 
 export interface ApproveModalProps {
@@ -273,6 +276,21 @@ export interface SessionDetailPaneEmits {
   openPolicyRule: [mode: string, ruleName: string];
   refreshOutput: [sessionId: string];
   sendPrompt: [sessionId: string, text: string];
+  openTerminal: [sessionId: string];
+}
+
+export interface TerminalDrawerProps {
+  open: boolean;
+  sessionId: string | null;
+  sessions: SessionView[];
+  vaultId?: string | null;
+  theme?: ThemeMode;
+}
+
+export interface TerminalDrawerEmits {
+  close: [];
+  selectSession: [sessionId: string];
+  openSessionDetail: [sessionId: string];
 }
 
 export interface WorkflowGateStripProps {
