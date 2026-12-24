@@ -270,6 +270,14 @@ const statusBadge = computed<{ label: string; tone: 'wait' | 'active' | 'blocked
 
 const trimmedPayload = computed<string>(() => props.message.payload?.trim() ?? '');
 
+const trimmedApproveComment = computed<string>(
+  () => props.message.approve_comment?.trim() ?? '',
+);
+
+const trimmedRejectReason = computed<string>(
+  () => props.message.reject_reason?.trim() ?? '',
+);
+
 const trimmedResolutionSummary = computed<string>(
   () => props.message.resolution?.summary?.trim() ?? '',
 );
@@ -414,18 +422,25 @@ const isLongLegacySummary = computed<boolean>(() => {
     </div>
 
     <div
-      v-if="message.approve_comment"
-      class="rounded-control border border-status-active-border bg-status-active-bg px-3 py-2 text-meta text-status-active"
+      v-if="trimmedApproveComment !== ''"
+      class="flex flex-col gap-1 rounded-control border border-status-active-border bg-status-active-bg px-3 py-2 text-meta text-status-active"
     >
-      <span class="font-semibold">승인 코멘트:</span>
-      <span class="whitespace-pre-wrap break-words">{{ message.approve_comment }}</span>
+      <span class="font-semibold">승인 코멘트</span>
+      <MarkdownContent
+        :content="trimmedApproveComment"
+        compact
+      />
     </div>
 
     <div
-      v-if="message.reject_reason"
-      class="rounded-control border border-status-blocked-border bg-status-blocked-bg px-3 py-2 text-meta text-status-blocked"
+      v-if="trimmedRejectReason !== ''"
+      class="flex flex-col gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-3 py-2 text-meta text-status-blocked"
     >
-      반려 사유: {{ message.reject_reason }}
+      <span class="font-semibold">반려 사유</span>
+      <MarkdownContent
+        :content="trimmedRejectReason"
+        compact
+      />
     </div>
 
     <div

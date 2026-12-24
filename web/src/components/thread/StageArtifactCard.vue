@@ -25,6 +25,12 @@ watch(
 );
 
 const trimmedPayload = computed<string>(() => props.artifact.payload?.trim() ?? '');
+const trimmedApproveComment = computed<string>(
+  () => props.artifact.approve_comment?.trim() ?? '',
+);
+const trimmedRejectReason = computed<string>(
+  () => props.artifact.reject_reason?.trim() ?? '',
+);
 const isLongPayload = computed<boolean>(
   () => trimmedPayload.value.length > PAYLOAD_COLLAPSE_THRESHOLD,
 );
@@ -328,24 +334,26 @@ function approvalBadgeClass(mode?: string): string {
 
     <!-- Operator Approve Comment -->
     <div
-      v-if="artifact.approve_comment"
+      v-if="trimmedApproveComment !== ''"
       class="flex flex-col gap-1 rounded-control border border-status-active-border bg-status-active-bg p-2.5"
     >
       <span class="text-code font-semibold text-status-active">운영자 승인 지시어</span>
-      <p class="whitespace-pre-wrap break-words text-meta text-fg-primary">
-        {{ artifact.approve_comment }}
-      </p>
+      <MarkdownContent
+        :content="trimmedApproveComment"
+        compact
+      />
     </div>
 
     <!-- Reject Reason -->
     <div
-      v-if="artifact.reject_reason"
+      v-if="trimmedRejectReason !== ''"
       class="flex flex-col gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg p-2.5"
     >
       <span class="text-code font-semibold text-status-blocked">반려 사유</span>
-      <p class="whitespace-pre-wrap break-words text-meta text-fg-primary">
-        {{ artifact.reject_reason }}
-      </p>
+      <MarkdownContent
+        :content="trimmedRejectReason"
+        compact
+      />
     </div>
 
     <!-- Footer Metadata -->
