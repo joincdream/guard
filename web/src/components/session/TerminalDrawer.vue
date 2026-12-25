@@ -8,11 +8,14 @@ import {
   ExternalLink,
   Keyboard,
   Maximize2,
+  PanelBottom,
+  PanelRight,
   RefreshCw,
   Terminal,
   X,
 } from 'lucide-vue-next';
 import type {
+  TerminalDockPosition,
   TerminalDrawerEmits,
   TerminalDrawerProps,
 } from '../../contract/components';
@@ -28,16 +31,19 @@ import {
 } from '../../utils/terminalClient';
 import type { TerminalClientFrame } from '../../utils/terminalClient';
 
-type DrawerHeightPreset = 'small' | 'medium' | 'full';
+type DrawerHeightPreset = 'small' | 'medium' | 'large' | 'full';
 type TerminalControlMode = 'watch' | 'control';
 type TerminalConnectionState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
 
 const HEIGHT_STORAGE_KEY = 'guard-web-terminal-height';
+const CONTROL_MODE_STORAGE_KEY = 'guard-web-terminal-control-mode';
+const FIT_TO_WEB_STORAGE_KEY = 'guard-web-terminal-fit-to-web';
 const MAX_INPUT_CHUNK_BYTES = 16384;
 
 const HEIGHT_OPTIONS: readonly { id: DrawerHeightPreset; label: string }[] = [
   { id: 'small', label: '작게' },
   { id: 'medium', label: '보통' },
+  { id: 'large', label: '크게' },
   { id: 'full', label: '전체' },
 ] as const;
 
@@ -45,7 +51,7 @@ const props = defineProps<TerminalDrawerProps>();
 const emit = defineEmits<TerminalDrawerEmits>();
 
 function isValidHeightPreset(raw: string | null): raw is DrawerHeightPreset {
-  return raw === 'small' || raw === 'medium' || raw === 'full';
+  return raw === 'small' || raw === 'medium' || raw === 'large' || raw === 'full';
 }
 
 function readInitialHeightPreset(): DrawerHeightPreset {
@@ -62,12 +68,39 @@ function readInitialHeightPreset(): DrawerHeightPreset {
   return 'medium';
 }
 
+function readInitialControlMode(): TerminalControlMode {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      const saved = globalThis.localStorage.getItem(CONTROL_MODE_STORAGE_KEY);
+      if (saved === 'watch' || saved === 'control') {
+        return saved;
+      }
+    }
+  } catch {
+    // Fallback to control when storage is unavailable or restricted.
+  }
+  return 'control';
+}
+
+function readInitialFitToWeb(): boolean {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      return globalThis.localStorage.getItem(FIT_TO_WEB_STORAGE_KEY) === 'true';
+    }
+  } catch {
+    // Fallback to false when storage is unavailable or restricted.
+  }
+  return false;
+}
+
 const heightPreset = ref<DrawerHeightPreset>(readInitialHeightPreset());
-const controlMode = ref<TerminalControlMode>('watch');
-const fitToWeb = ref<boolean>(false);
+const controlMode = ref<TerminalControlMode>(readInitialControlMode());
+const fitToWeb = ref<boolean>(readInitialFitToWeb());
 const connectionState = ref<TerminalConnectionState>('idle');
 const cols = ref<number>(80);
 const rows = ref<number>(24);
+const hostCols = ref<number>(80);
+const hostRows = ref<number>(24);
 const errorCode = ref<string | null>(null);
 const bannerMessage = ref<string | null>(null);
 const terminalContainerRef = ref<HTMLElement | null>(null);
@@ -88,16 +121,47 @@ const activeSession = computed<SessionView | null>(() => {
   return props.sessions.find((s) => s.id === props.sessionId) ?? null;
 });
 
+const effectiveDockPosition = computed<TerminalDockPosition>(() =>
+  props.dockPosition === 'right' ? 'right' : 'bottom',
+);
+
 const drawerLayoutClass = computed<string>(() => {
+  if (heightPreset.value === 'full') {
+    return 'fixed inset-0 z-40 h-full shadow-2xl';
+  }
+  if (effectiveDockPosition.value === 'right') {
+    switch (heightPreset.value) {
+      case 'small':
+        return 'shrink-0 w-2/5';
+      case 'large':
+        return 'shrink-0 w-3/5';
+      case 'medium':
+      default:
+        return 'shrink-0 w-1/2';
+    }
+  }
   switch (heightPreset.value) {
     case 'small':
-      return 'shrink-0 h-72';
-    case 'full':
-      return 'fixed inset-0 z-40 h-full shadow-2xl';
+      return 'shrink-0 h-1/3';
+    case 'large':
+      return 'shrink-0 h-2/3';
     case 'medium':
     default:
-      return 'shrink-0 h-96';
+      return 'shrink-0 h-1/2';
   }
+});
+
+const drawerBorderClass = computed<string>(() => {
+  const isRightDocked =
+    heightPreset.value !== 'full' && effectiveDockPosition.value === 'right';
+  if (isRightDocked) {
+    return controlMode.value === 'control'
+      ? 'border-l-2 border-status-info'
+      : 'border-l border-border-strong';
+  }
+  return controlMode.value === 'control'
+    ? 'border-t-2 border-status-info'
+    : 'border-t border-border-strong';
 });
 
 const statusLabel = computed<string>(() => {
@@ -227,19 +291,59 @@ function syncWebFitSize(): void {
   }
 }
 
-function handleToggleFitToWeb(): void {
-  fitToWeb.value = !fitToWeb.value;
-  if (fitToWeb.value) {
+function setFitToWeb(next: boolean): void {
+  fitToWeb.value = next;
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      globalThis.localStorage.setItem(FIT_TO_WEB_STORAGE_KEY, String(next));
+    }
+  } catch {
+    // Ignore storage write failures in restricted environments.
+  }
+  if (next) {
     void nextTick(() => {
       syncWebFitSize();
     });
+  } else {
+    cols.value = hostCols.value;
+    rows.value = hostRows.value;
+    if (xtermInstance && hostCols.value > 0 && hostRows.value > 0) {
+      xtermInstance.resize(hostCols.value, hostRows.value);
+    }
   }
+}
+
+function handleToggleFitToWeb(): void {
+  setFitToWeb(!fitToWeb.value);
 }
 
 function handleSetControlMode(mode: TerminalControlMode): void {
   controlMode.value = mode;
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      globalThis.localStorage.setItem(CONTROL_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage write failures in restricted environments.
+  }
   if (mode === 'control') {
     xtermInstance?.focus();
+  }
+}
+
+function handleFocusTerminalCanvas(): void {
+  xtermInstance?.focus();
+}
+
+function handleChangeDockPosition(position: TerminalDockPosition): void {
+  if (effectiveDockPosition.value === position) {
+    return;
+  }
+  emit('changeDockPosition', position);
+  if (fitToWeb.value) {
+    void nextTick(() => {
+      syncWebFitSize();
+    });
   }
 }
 
@@ -390,12 +494,16 @@ async function connectSession(): Promise<void> {
         connectionState.value = 'connected';
         errorCode.value = null;
         bannerMessage.value = null;
-        cols.value = frame.cols;
-        rows.value = frame.rows;
+        hostCols.value = frame.cols;
+        hostRows.value = frame.rows;
         if (fitToWeb.value) {
           syncWebFitSize();
-        } else if (xtermInstance) {
-          xtermInstance.resize(frame.cols, frame.rows);
+        } else {
+          cols.value = frame.cols;
+          rows.value = frame.rows;
+          if (xtermInstance) {
+            xtermInstance.resize(frame.cols, frame.rows);
+          }
         }
         break;
       case 'output':
@@ -408,10 +516,14 @@ async function connectSession(): Promise<void> {
         }
         break;
       case 'size':
-        cols.value = frame.cols;
-        rows.value = frame.rows;
-        if (!fitToWeb.value && xtermInstance) {
-          xtermInstance.resize(frame.cols, frame.rows);
+        if (!fitToWeb.value) {
+          hostCols.value = frame.cols;
+          hostRows.value = frame.rows;
+          cols.value = frame.cols;
+          rows.value = frame.rows;
+          if (xtermInstance) {
+            xtermInstance.resize(frame.cols, frame.rows);
+          }
         }
         break;
       case 'exit':
@@ -492,14 +604,15 @@ function sessionTabDotClass(sess: SessionView): string {
 
 watch(
   [() => props.open, () => props.sessionId, () => props.vaultId],
-  ([nextOpen, nextSessionId, nextVaultId], [prevOpen, prevSessionId, prevVaultId]) => {
+  ([nextOpen, , nextVaultId], [prevOpen, , prevVaultId]) => {
+    const vaultChanged =
+      prevVaultId !== undefined &&
+      nextVaultId !== prevVaultId &&
+      (prevVaultId !== null || Boolean(prevOpen));
+    if (vaultChanged) {
+      controlMode.value = 'watch';
+    }
     if (nextOpen) {
-      if (!prevOpen || nextSessionId !== prevSessionId || nextVaultId !== prevVaultId) {
-        controlMode.value = 'watch';
-      }
-      if (!prevOpen) {
-        fitToWeb.value = false;
-      }
       void connectSession();
     } else {
       connectGen += 1;
@@ -510,6 +623,17 @@ watch(
     }
   },
   { immediate: true },
+);
+
+watch(
+  () => props.dockPosition,
+  () => {
+    if (props.open && fitToWeb.value) {
+      void nextTick(() => {
+        syncWebFitSize();
+      });
+    }
+  },
 );
 
 watch(
@@ -535,17 +659,12 @@ onBeforeUnmount(() => {
     v-if="open"
     role="region"
     aria-label="실시간 세션 웹 터미널"
-    class="flex flex-col border-t bg-surface"
-    :class="[
-      drawerLayoutClass,
-      controlMode === 'control'
-        ? 'border-t-2 border-status-info'
-        : 'border-border-strong',
-    ]"
+    class="flex flex-col bg-surface"
+    :class="[drawerLayoutClass, drawerBorderClass]"
   >
-    <!-- Top Bar: Session Switcher Tabs & Connection Status -->
-    <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-3 py-2">
-      <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+    <!-- Row 1: Session Switcher Tabs & Connection Status + Pinned Close -->
+    <header class="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-2.5 py-1">
+      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         <span class="inline-flex shrink-0 items-center gap-1 pr-1 text-code font-semibold text-fg-secondary">
           <Terminal class="h-3.5 w-3.5 text-status-info" />
           <span>터미널</span>
@@ -554,7 +673,7 @@ onBeforeUnmount(() => {
           v-for="sess in sessions"
           :key="sess.id"
           type="button"
-          class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-1 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+          class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-0.5 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
           :class="
             sess.id === sessionId
               ? 'border-border-strong bg-surface font-semibold text-fg-primary shadow-xs'
@@ -572,39 +691,62 @@ onBeforeUnmount(() => {
         </button>
         <span
           v-if="sessions.length === 0 && sessionId"
-          class="rounded-control border border-border-subtle bg-surface px-2 py-1 font-mono text-code text-fg-primary"
+          class="rounded-control border border-border-subtle bg-surface px-2 py-0.5 font-mono text-code text-fg-primary"
         >
           {{ sessionId.slice(0, 8) }}
         </span>
       </div>
 
-      <div class="flex shrink-0 flex-wrap items-center gap-2 font-mono text-code">
-        <span class="inline-flex items-center gap-1.5 text-fg-secondary">
+      <div class="flex shrink-0 items-center gap-1.5 font-mono text-code">
+        <span
+          class="inline-flex items-center gap-1 text-fg-secondary"
+          :title="statusLabel"
+        >
           <span
             class="h-2 w-2 rounded-badge"
             :class="statusDotClass"
           />
-          <span>{{ statusLabel }}</span>
+          <span class="hidden sm:inline">{{ statusLabel }}</span>
         </span>
         <span class="text-fg-muted">
-          · {{ cols }}×{{ rows }} ({{ fitToWeb ? '웹 크기' : '호스트 크기' }})
+          {{ cols }}×{{ rows }}
         </span>
+        <button
+          v-if="connectionState === 'connected' && !fitToWeb && cols > 0 && rows > 0"
+          type="button"
+          class="inline-flex cursor-pointer items-center rounded-tag border border-status-info-border bg-status-info-bg px-1.5 py-0.5 font-sans text-code font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+          title="웹 터미널 창 크기에 맞게 열/행 동기화"
+          @click="setFitToWeb(true)"
+        >
+          창 맞춤
+        </button>
         <button
           v-if="activeSession"
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 font-sans text-code font-medium text-status-info transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
+          aria-label="세션 상세"
+          title="세션 상세"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-1.5 py-0.5 font-sans text-code font-medium text-status-info transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
           @click="handleOpenSessionDetail(activeSession.id)"
         >
-          <span>세션 상세</span>
-          <ExternalLink class="h-3 w-3" />
+          <span class="hidden md:inline">세션 상세</span>
+          <ExternalLink class="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label="터미널 닫기"
+          title="터미널 닫기"
+          class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+          @click="emit('close')"
+        >
+          <X class="h-4 w-4" />
         </button>
       </div>
     </header>
 
-    <!-- Control Toolbar -->
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-canvas px-3 py-1.5">
-      <div class="flex flex-wrap items-center gap-2">
-        <!-- Watch / Control Mode Toggle -->
+    <!-- Row 2: Control & Layout Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-border-subtle bg-canvas px-2.5 py-1">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <!-- Control / Watch Mode Toggle -->
         <div
           role="group"
           aria-label="터미널 입력 모드"
@@ -614,42 +756,45 @@ onBeforeUnmount(() => {
             type="button"
             class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
             :class="
-              controlMode === 'watch'
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-muted hover:text-fg-primary'
-            "
-            :aria-pressed="controlMode === 'watch'"
-            @click="handleSetControlMode('watch')"
-          >
-            <Eye class="h-3.5 w-3.5" />
-            <span>관전 모드</span>
-          </button>
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :class="
               controlMode === 'control'
                 ? 'bg-status-info-bg text-status-info'
                 : 'text-fg-muted hover:text-fg-primary'
             "
             :aria-pressed="controlMode === 'control'"
+            title="키 입력을 세션 PTY로 실시간 전달 (Esc는 터미널로 전달)"
             @click="handleSetControlMode('control')"
           >
             <Keyboard class="h-3.5 w-3.5" />
             <span>직접 제어</span>
+          </button>
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              controlMode === 'watch'
+                ? 'bg-surface-active text-fg-primary'
+                : 'text-fg-muted hover:text-fg-primary'
+            "
+            :aria-pressed="controlMode === 'watch'"
+            title="읽기 전용 · 키 입력 잠금 (Esc로 닫기)"
+            @click="handleSetControlMode('watch')"
+          >
+            <Eye class="h-3.5 w-3.5" />
+            <span>관전 모드</span>
           </button>
         </div>
 
         <!-- Web Fit Toggle -->
         <button
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border px-2 py-1 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
           :class="
             fitToWeb
               ? 'border-status-info-border bg-status-info-bg text-status-info'
               : 'border-border-subtle bg-surface text-fg-secondary hover:border-border-strong hover:text-fg-primary'
           "
           :aria-pressed="fitToWeb"
+          title="웹 터미널 크기에 맞춰 PTY 열/행 동기화"
           @click="handleToggleFitToWeb"
         >
           <Maximize2 class="h-3.5 w-3.5" />
@@ -659,7 +804,7 @@ onBeforeUnmount(() => {
         <!-- Ctrl+C Button -->
         <button
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-2 py-1 font-mono text-code font-medium text-status-blocked transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-focus-ring"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-2 py-0.5 font-mono text-code font-medium text-status-blocked transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-focus-ring"
           :disabled="!canSendControlInput"
           :title="
             controlMode === 'watch'
@@ -670,23 +815,48 @@ onBeforeUnmount(() => {
         >
           <span>Ctrl+C</span>
         </button>
-
-        <span
-          v-if="controlMode === 'watch'"
-          class="rounded-tag border border-border-subtle bg-surface px-2 py-0.5 text-code text-fg-muted"
-        >
-          읽기 전용 · 키 입력 잠금 (Esc로 닫기)
-        </span>
-        <span
-          v-else
-          class="rounded-tag border border-status-info-border bg-status-info-bg px-2 py-0.5 text-code font-medium text-status-info"
-        >
-          키 입력 실시간 전달 중 (Esc는 터미널로 전달)
-        </span>
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5">
-        <!-- 3-Step Height Preset Switcher -->
+        <!-- Dock Position Toggle (Bottom / Right) -->
+        <div
+          role="group"
+          aria-label="터미널 도킹 위치"
+          class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
+        >
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-1.5 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              effectiveDockPosition === 'bottom'
+                ? 'bg-surface-active text-fg-primary'
+                : 'text-fg-muted hover:text-fg-primary'
+            "
+            :aria-pressed="effectiveDockPosition === 'bottom'"
+            title="하단 분할 도킹"
+            @click="handleChangeDockPosition('bottom')"
+          >
+            <PanelBottom class="h-3.5 w-3.5" />
+            <span>하단</span>
+          </button>
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-1.5 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              effectiveDockPosition === 'right'
+                ? 'bg-surface-active text-fg-primary'
+                : 'text-fg-muted hover:text-fg-primary'
+            "
+            :aria-pressed="effectiveDockPosition === 'right'"
+            title="우측 분할 도킹"
+            @click="handleChangeDockPosition('right')"
+          >
+            <PanelRight class="h-3.5 w-3.5" />
+            <span>우측</span>
+          </button>
+        </div>
+
+        <!-- 4-Step Size Preset Switcher -->
         <div
           role="group"
           aria-label="터미널 높이"
@@ -696,7 +866,7 @@ onBeforeUnmount(() => {
             v-for="opt in HEIGHT_OPTIONS"
             :key="opt.id"
             type="button"
-            class="cursor-pointer rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            class="cursor-pointer rounded-tag px-1.5 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
             :class="
               heightPreset === opt.id
                 ? 'bg-surface-active text-fg-primary'
@@ -712,21 +882,13 @@ onBeforeUnmount(() => {
         <!-- Reconnect Button -->
         <button
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-1 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+          aria-label="재연결"
+          title="터미널 재연결"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
           @click="handleReconnect"
         >
           <RefreshCw class="h-3.5 w-3.5" />
-          <span>재연결</span>
-        </button>
-
-        <!-- Close Button -->
-        <button
-          type="button"
-          aria-label="터미널 닫기"
-          class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
-          @click="emit('close')"
-        >
-          <X class="h-4 w-4" />
+          <span class="hidden sm:inline">재연결</span>
         </button>
       </div>
     </div>
@@ -763,8 +925,11 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <!-- xterm.js Canvas Container -->
-    <div class="min-h-0 flex-1 overflow-auto bg-code-bg p-2">
+    <!-- xterm.js Canvas Container (Always High-Contrast Dark Palette) -->
+    <div
+      class="min-h-0 flex-1 overflow-auto bg-terminal-bg p-2"
+      @click="handleFocusTerminalCanvas"
+    >
       <div
         ref="terminalContainerRef"
         data-testid="terminal-canvas"

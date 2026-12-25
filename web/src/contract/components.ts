@@ -55,6 +55,8 @@ export type LabelMode = 'plan' | 'dev' | 'test' | 'review';
 
 export type ThemeMode = 'light' | 'dark';
 
+export type TerminalDockPosition = 'bottom' | 'right';
+
 export type PolicyCatalogTab = 'workflow' | 'semantics' | 'trust' | 'rules';
 
 export type MainViewMode =
@@ -269,12 +271,14 @@ export interface TerminalDrawerProps {
   sessions: SessionView[];
   vaultId?: string | null;
   theme?: ThemeMode;
+  dockPosition?: TerminalDockPosition;
 }
 
 export interface TerminalDrawerEmits {
   close: [];
   selectSession: [sessionId: string];
   openSessionDetail: [sessionId: string];
+  changeDockPosition: [position: TerminalDockPosition];
 }
 
 export interface WorkflowGateStripProps {
@@ -393,6 +397,7 @@ export interface AppShellProps {
   trustPolicy?: TrustPolicyResponse | null;
   togglingStrictHitl?: boolean;
   theme?: ThemeMode;
+  terminalDock?: TerminalDockPosition;
 }
 
 export interface AppShellEmits {

@@ -72,6 +72,28 @@
   --color-step-passed-bg: #f3f4f6;
   --color-step-passed-border: #e5e7eb;
 
+  /* === Terminal Dedicated High-Contrast Dark Palette (Theme-Independent, AG-25) === */
+  --color-terminal-bg: #0d1117;
+  --color-terminal-fg: #e6edf3;
+  --color-terminal-cursor: #58a6ff;
+  --color-terminal-selection: rgb(56 139 253 / 0.35);
+  --color-terminal-black: #484f58;
+  --color-terminal-red: #ff7b72;
+  --color-terminal-green: #3fb950;
+  --color-terminal-yellow: #d29922;
+  --color-terminal-blue: #58a6ff;
+  --color-terminal-magenta: #bc8cff;
+  --color-terminal-cyan: #39c5cf;
+  --color-terminal-white: #b1bac4;
+  --color-terminal-bright-black: #6e7681;
+  --color-terminal-bright-red: #ffa198;
+  --color-terminal-bright-green: #56d364;
+  --color-terminal-bright-yellow: #e3b341;
+  --color-terminal-bright-blue: #79c0ff;
+  --color-terminal-bright-magenta: #d2a8ff;
+  --color-terminal-bright-cyan: #56d4dd;
+  --color-terminal-bright-white: #f0f6fc;
+
   /* === Typography (13px Strict Minimum Floor, 15px Body) === */
   --font-sans: "Pretendard", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

@@ -189,7 +189,7 @@ function sessionDotClass(sess: SessionView): string {
             "
             :aria-label="`${sessionLabels.get(sess.id) ?? sess.mode.toUpperCase()} 터미널 열기`"
             :aria-pressed="activeTerminalSessionId === sess.id"
-            title="터미널 열기"
+            :title="activeTerminalSessionId === sess.id ? '터미널 닫기' : '터미널 열기'"
             @click.stop="emit('openTerminal', sess.id)"
           >
             <Terminal class="h-3.5 w-3.5" />

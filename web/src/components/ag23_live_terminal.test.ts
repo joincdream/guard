@@ -367,7 +367,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     return wrapper;
   }
 
-  it('opens WS with ?vault=, defaults to 관전 모드 (blocks keyboard input) & 호스트 크기 유지 (no auto-resize sent)', async () => {
+  it('opens WS with ?vault=, defaults to 직접 제어 & 호스트 크기 유지 (no auto-resize sent), and blocks input/Ctrl+C in 관전 모드', async () => {
     const wrapper = await mountOpenDrawer();
     expect(wsInstances).toHaveLength(1);
     expect(wsInstances[0]!.url).toContain('/api/sessions/dev-1111/terminal?vault=v-main');
@@ -394,12 +394,16 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
       .join('');
     expect(writtenCombined).toContain('안녕하세요 AG-23');
 
-    // SAFETY INVARIANT: In default 관전 모드, keyboard input via xterm.onData MUST NOT send to WebSocket!
+    // Switch to 관전 모드 -> keyboard input & Ctrl+C MUST be blocked!
+    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
+    expect(watchBtn).toBeDefined();
+    await watchBtn!.trigger('click');
+    await flushPromises();
+
     term.emitData('rm -rf /\r');
     await flushPromises();
     expect(ws.sent).toHaveLength(0);
 
-    // SAFETY INVARIANT: In default 관전 모드, Ctrl+C button MUST NOT send \x03 to PTY!
     const ctrlCBtn = wrapper.findAll('button').find((b) => b.text().includes('Ctrl+C'));
     expect(ctrlCBtn).toBeDefined();
     await ctrlCBtn!.trigger('click');
@@ -409,7 +413,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     wrapper.unmount();
   });
 
-  it('toggles 직접 제어 to forward UTF-8 input & Ctrl+C, and respects Escape key branching', async () => {
+  it('toggles 관전 모드 / 직접 제어 to forward UTF-8 input & Ctrl+C, and respects Escape key branching', async () => {
     const wrapper = await mountOpenDrawer();
     const ws = wsInstances[0]!;
     ws.simulateOpen();
@@ -417,7 +421,12 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     await flushPromises();
     const term = terminalInstances[terminalInstances.length - 1]!;
 
-    // 1. In default 관전 모드, Escape MUST emit close
+    // 1. Switch to 관전 모드 -> Escape MUST emit close
+    const watchBtnFirst = wrapper.findAll('button').find((b) => b.text().includes('관전'));
+    expect(watchBtnFirst).toBeDefined();
+    await watchBtnFirst!.trigger('click');
+    await flushPromises();
+
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await flushPromises();
     expect(wrapper.emitted('close')).toHaveLength(1);
@@ -488,21 +497,28 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     wrapper.unmount();
   });
 
-  it('persists 3 height presets (작게 h-72, 보통 h-96, 전체 inset-0 h-full) in localStorage and survives corrupted value', async () => {
-    // Corrupted localStorage value must fall back gracefully to default 보통 (h-96)
+  it('persists 4 height presets (작게 h-1/3, 보통 h-1/2, 크게 h-2/3, 전체 inset-0 h-full) in localStorage and survives corrupted value', async () => {
+    // Corrupted localStorage value must fall back gracefully to default 보통 (h-1/2)
     localStorage.setItem('guard-web-terminal-height', 'invalid_corrupt_value');
     const wrapper = await mountOpenDrawer();
-    expect(wrapper.html()).toContain('h-96');
+    expect(wrapper.html()).toContain('h-1/2');
 
     const smallBtn = wrapper.findAll('button').find((b) => b.text().trim() === '작게');
+    const largeBtn = wrapper.findAll('button').find((b) => b.text().trim() === '크게');
     const fullBtn = wrapper.findAll('button').find((b) => b.text().trim() === '전체');
     expect(smallBtn).toBeDefined();
+    expect(largeBtn).toBeDefined();
     expect(fullBtn).toBeDefined();
 
     await smallBtn!.trigger('click');
     await flushPromises();
-    expect(wrapper.html()).toContain('h-72');
+    expect(wrapper.html()).toContain('h-1/3');
     expect(localStorage.getItem('guard-web-terminal-height')).toBe('small');
+
+    await largeBtn!.trigger('click');
+    await flushPromises();
+    expect(wrapper.html()).toContain('h-2/3');
+    expect(localStorage.getItem('guard-web-terminal-height')).toBe('large');
 
     await fullBtn!.trigger('click');
     await flushPromises();
@@ -637,7 +653,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     expect(smallBtn).toBeDefined();
     await smallBtn!.trigger('click');
     await flushPromises();
-    expect(wrapper.html()).toContain('h-72');
+    expect(wrapper.html()).toContain('h-1/3');
 
     // 4. Closing drawer via open=false must close WebSocket (no background leak)
     await wrapper.setProps({ open: false });
@@ -703,7 +719,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     await flushPromises();
 
     const term = terminalInstances[terminalInstances.length - 1]!;
-    document.documentElement.style.setProperty('--color-code-bg', '#112233');
+    document.documentElement.style.setProperty('--color-terminal-bg', '#112233');
     document.documentElement.setAttribute('data-theme', 'dark');
     await flushPromises();
     await nextTick();
@@ -716,7 +732,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     wrapper.unmount();
     await flushPromises();
     expect(moDisconnectCalls).toBeGreaterThanOrEqual(1);
-    document.documentElement.style.removeProperty('--color-code-bg');
+    document.documentElement.style.removeProperty('--color-terminal-bg');
   });
 
   it('does not leak WebSocket or Terminal if unmounted immediately before async xterm load completes', async () => {
@@ -745,16 +761,17 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     }
   });
 
-  it('re-opening drawer (open true -> false -> true) reconnects cleanly with fresh Terminal and resets to safe 관전 모드', async () => {
+  it('re-opening drawer (open true -> false -> true) reconnects cleanly with fresh Terminal and preserves persisted 관전 모드 preference', async () => {
     const wrapper = await mountOpenDrawer();
     const ws1 = wsInstances[0]!;
     ws1.simulateOpen();
     ws1.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
-    // Switch to 직접 제어 while open
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    await controlBtn!.trigger('click');
+    // Explicitly switch to 관전 모드 while open (persisted in localStorage per AG-25)
+    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
+    expect(watchBtn).toBeDefined();
+    await watchBtn!.trigger('click');
     await flushPromises();
 
     // Close drawer
@@ -762,7 +779,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     await flushPromises();
     expect(ws1.closeCalls).toBeGreaterThanOrEqual(1);
 
-    // Re-open drawer on another session
+    // Re-open drawer on another session in same Vault
     await wrapper.setProps({ open: true, sessionId: 'test-2222' });
     await flushPromises();
     await nextTick();
@@ -775,7 +792,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     ws2.simulateMessage({ type: 'ready', cols: 90, rows: 30 });
     await flushPromises();
 
-    // After closing & re-opening, must be back in safe 관전 모드 (input blocked!)
+    // Persisted 관전 모드 preference survives close & re-open (input blocked!)
     const term2 = terminalInstances[terminalInstances.length - 1]!;
     expect(term2.disposed).toBe(false);
     term2.emitData('accidental-keystroke');
@@ -832,7 +849,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     wrapper.unmount();
   });
 
-  it('resets to safe 관전 모드 when switching to another session tab while in 직접 제어 mode', async () => {
+  it('preserves controlMode across same-Vault session tab switch (without auto-focus) and resets to safe 관전 모드 when vaultId changes', async () => {
     const wrapper = await mountOpenDrawer();
     const ws1 = wsInstances[0]!;
     ws1.simulateOpen();
@@ -844,7 +861,7 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     await controlBtn!.trigger('click');
     await flushPromises();
 
-    // Switch to session 2
+    // Switch to session 2 in SAME Vault -> keeps controlMode (AG-25)
     await wrapper.setProps({ sessionId: 'test-2222' });
     await flushPromises();
     await nextTick();
@@ -855,11 +872,26 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     ws2.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
-    // Typing after switching sessions MUST be blocked (safe 관전 모드) unless user explicitly re-enables control
-    const term = terminalInstances[terminalInstances.length - 1]!;
-    term.emitData('accidental-wrong-session-input\r');
+    const term2 = terminalInstances[terminalInstances.length - 1]!;
+    term2.emitData('same-vault-input\r');
     await flushPromises();
-    expect(ws2.sent).toHaveLength(0);
+    expect(ws2.sent).toHaveLength(1);
+
+    // Switch to DIFFERENT Vault -> MUST force safe 관전 모드 (block input!)
+    await wrapper.setProps({ vaultId: 'v-other' });
+    await flushPromises();
+    await nextTick();
+    await flushPromises();
+
+    const ws3 = wsInstances[2]!;
+    ws3.simulateOpen();
+    ws3.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
+    await flushPromises();
+
+    const term3 = terminalInstances[terminalInstances.length - 1]!;
+    term3.emitData('accidental-wrong-vault-input\r');
+    await flushPromises();
+    expect(ws3.sent).toHaveLength(0);
 
     wrapper.unmount();
   });

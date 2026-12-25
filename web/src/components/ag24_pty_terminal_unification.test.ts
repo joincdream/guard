@@ -370,20 +370,20 @@ describe('AG-24 Split Dock Layout (AppShell + TerminalDrawer)', () => {
     expect(mainParent!.className).toContain('flex-col');
     expect(mainParent!.contains(drawerInShell.element), 'TerminalDrawer must be in the same vertical flex container as <main>').toBe(true);
 
-    // 3. Default preset ('medium' = h-96): docked (shrink-0, NO fixed/inset-x-0/bottom-0)
+    // 3. Default preset ('medium' = h-1/2): docked (shrink-0, NO fixed/inset-x-0/bottom-0)
     const mediumClasses = drawerInShell.classes();
-    expect(mediumClasses).toContain('h-96');
+    expect(mediumClasses).toContain('h-1/2');
     expect(mediumClasses).toContain('shrink-0');
     expect(mediumClasses).not.toContain('fixed');
     expect(mediumClasses).not.toContain('inset-x-0');
     expect(mediumClasses).not.toContain('bottom-0');
 
-    // 4. '작게' preset (h-72): still docked (shrink-0, NO fixed)
+    // 4. '작게' preset (h-1/3): still docked (shrink-0, NO fixed)
     const smallBtn = wrapper.findAll('button').find((b) => b.text().trim() === '작게');
     expect(smallBtn).toBeDefined();
     await smallBtn!.trigger('click');
     await flushPromises();
-    expect(drawerInShell.classes()).toContain('h-72');
+    expect(drawerInShell.classes()).toContain('h-1/3');
     expect(drawerInShell.classes()).toContain('shrink-0');
     expect(drawerInShell.classes()).not.toContain('fixed');
 
@@ -402,7 +402,7 @@ describe('AG-24 Split Dock Layout (AppShell + TerminalDrawer)', () => {
     expect(medBtn).toBeDefined();
     await medBtn!.trigger('click');
     await flushPromises();
-    expect(drawerInShell.classes()).toContain('h-96');
+    expect(drawerInShell.classes()).toContain('h-1/2');
     expect(drawerInShell.classes()).toContain('shrink-0');
     expect(drawerInShell.classes()).not.toContain('fixed');
     expect(drawerInShell.classes()).not.toContain('inset-0');
@@ -1009,7 +1009,14 @@ describe('AG-24 App.vue Full Integration (Split Dock, 4 Entry Points, Zero /outp
 
     expect(wsInstances[wsInstances.length - 1]!.url).toContain('/api/sessions/dev-app-01/terminal');
 
-    // 5. Close drawer via Escape (in safe 관전 모드) -> clears Sidebar active highlight!
+    // 5. Switch to 관전 모드 then close drawer via Escape -> clears Sidebar active highlight!
+    const drawerWatchBtn = wrapper
+      .find('[role="region"][aria-label*="터미널"]')
+      .findAll('button')
+      .find((b) => b.text().includes('관전'));
+    expect(drawerWatchBtn).toBeDefined();
+    await drawerWatchBtn!.trigger('click');
+    await flushPromises();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await flushPromises();
     expect(sidebarTermBtns()[0]!.attributes('aria-pressed')).toBe('false');
@@ -1272,7 +1279,7 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     await controlBtn!.trigger('click');
     await flushPromises();
 
-    // Switch sessionId -> session 2
+    // Switch sessionId -> session 2 (same Vault preserves controlMode per AG-25)
     await wrapper.setProps({ sessionId: 'test-2222bbbb' });
     await flushPromises();
     await nextTick();
@@ -1283,22 +1290,7 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     ws2.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
-    // 1. Ctrl+C must be blocked in reset 관전 모드
-    const ctrlCBtn = wrapper.findAll('button').find((b) => b.text().includes('Ctrl+C'));
-    await ctrlCBtn!.trigger('click');
-    await flushPromises();
-    expect(ws2.sent).toHaveLength(0);
-
-    // 2. Escape MUST emit close because controlMode is back to watch
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await flushPromises();
-    expect(wrapper.emitted('close')).toHaveLength(1);
-
-    // 3. Enable 직접 제어 again, then switch vaultId while keeping same sessionId -> MUST reset to watch!
-    const controlBtn2 = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    await controlBtn2!.trigger('click');
-    await flushPromises();
-
+    // 1. Switch vaultId while keeping same sessionId -> MUST reset to safe 관전 모드!
     await wrapper.setProps({ vaultId: 'vault-b' });
     await flushPromises();
     await nextTick();
@@ -1309,6 +1301,10 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     ws3.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
+    // 2. Ctrl+C and typing must be blocked in cross-vault reset 관전 모드
+    const ctrlCBtn = wrapper.findAll('button').find((b) => b.text().includes('Ctrl+C'));
+    await ctrlCBtn!.trigger('click');
+    await flushPromises();
     const term3 = terminalInstances[terminalInstances.length - 1]!;
     term3.emitData('cross-vault-accidental-input\r');
     await flushPromises();
@@ -1317,11 +1313,16 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
       'DEFECT (2nd-order DEF-1): switching vaultId with same sessionId did NOT reset controlMode to safe 관전 모드!',
     ).toHaveLength(0);
 
+    // 3. Escape MUST emit close because controlMode is back to watch
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(wrapper.emitted('close')).toHaveLength(1);
+
     wrapper.unmount();
   });
 
-  it('2ND-ORDER DEF-4 & DEF-3: openSessionDetail preserves small preset (h-72) without forcing medium, and clicking inner text span of SessionListPane card still emits selectSession', async () => {
-    // 1. TerminalDrawer in 'small' preset: clicking 세션 상세 keeps 'h-72'
+  it('2ND-ORDER DEF-4 & DEF-3: openSessionDetail preserves small preset (h-1/3) without forcing medium, and clicking inner text span of SessionListPane card still emits selectSession', async () => {
+    // 1. TerminalDrawer in 'small' preset: clicking 세션 상세 keeps 'h-1/3'
     const drawer = mount(TerminalDrawer, {
       attachTo: document.body,
       props: {
@@ -1338,7 +1339,7 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     const smallBtn = drawer.findAll('button').find((b) => b.text().trim() === '작게');
     await smallBtn!.trigger('click');
     await flushPromises();
-    expect(drawer.html()).toContain('h-72');
+    expect(drawer.html()).toContain('h-1/3');
 
     const detailBtn = drawer
       .findAll('button')
@@ -1347,7 +1348,7 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     await detailBtn!.trigger('click');
     await flushPromises();
     expect(drawer.emitted('openSessionDetail')).toEqual([['dev-1111aaaa']]);
-    expect(drawer.html()).toContain('h-72');
+    expect(drawer.html()).toContain('h-1/3');
     drawer.unmount();
 
     // 2. SessionListPane: clicking inner span inside card emits selectSession

@@ -118,51 +118,50 @@ export function readTerminalTheme(doc?: Document): ITheme {
     return {};
   }
   const style = getComputedStyle(targetDoc.documentElement);
-  const bg = readCssVar(style, '--color-code-bg');
-  const fg = readCssVar(style, '--color-fg-primary');
-  const muted = readCssVar(style, '--color-fg-muted');
-  const selection = readCssVar(style, '--color-surface-active');
-  const active = readCssVar(style, '--color-status-active');
-  const blocked = readCssVar(style, '--color-status-blocked');
-  const wait = readCssVar(style, '--color-status-wait');
-  const info = readCssVar(style, '--color-status-info');
-  const waiting = readCssVar(style, '--color-status-waiting');
+  const bg = readCssVar(style, '--color-terminal-bg');
+  const fg = readCssVar(style, '--color-terminal-fg');
+  const cursor = readCssVar(style, '--color-terminal-cursor');
+  const selection = readCssVar(style, '--color-terminal-selection');
+  const black = readCssVar(style, '--color-terminal-black');
+  const red = readCssVar(style, '--color-terminal-red');
+  const green = readCssVar(style, '--color-terminal-green');
+  const yellow = readCssVar(style, '--color-terminal-yellow');
+  const blue = readCssVar(style, '--color-terminal-blue');
+  const magenta = readCssVar(style, '--color-terminal-magenta');
+  const cyan = readCssVar(style, '--color-terminal-cyan');
+  const white = readCssVar(style, '--color-terminal-white');
+  const brightBlack = readCssVar(style, '--color-terminal-bright-black');
+  const brightRed = readCssVar(style, '--color-terminal-bright-red');
+  const brightGreen = readCssVar(style, '--color-terminal-bright-green');
+  const brightYellow = readCssVar(style, '--color-terminal-bright-yellow');
+  const brightBlue = readCssVar(style, '--color-terminal-bright-blue');
+  const brightMagenta = readCssVar(style, '--color-terminal-bright-magenta');
+  const brightCyan = readCssVar(style, '--color-terminal-bright-cyan');
+  const brightWhite = readCssVar(style, '--color-terminal-bright-white');
 
   const theme: ITheme = {};
-  if (bg) theme.background = bg;
-  if (fg) {
-    theme.foreground = fg;
-    theme.cursor = fg;
-    theme.white = fg;
-    theme.brightWhite = fg;
+  if (bg) {
+    theme.background = bg;
+    theme.cursorAccent = bg;
   }
-  if (bg) theme.cursorAccent = bg;
+  if (fg) theme.foreground = fg;
+  if (cursor) theme.cursor = cursor;
   if (selection) theme.selectionBackground = selection;
-  if (muted) {
-    theme.black = muted;
-    theme.brightBlack = muted;
-  }
-  if (blocked) {
-    theme.red = blocked;
-    theme.brightRed = blocked;
-  }
-  if (active) {
-    theme.green = active;
-    theme.brightGreen = active;
-  }
-  if (wait) {
-    theme.yellow = wait;
-    theme.brightYellow = wait;
-  }
-  if (info) {
-    theme.blue = info;
-    theme.brightBlue = info;
-    theme.cyan = info;
-    theme.brightCyan = info;
-  }
-  if (waiting) {
-    theme.magenta = waiting;
-    theme.brightMagenta = waiting;
-  }
+  if (black) theme.black = black;
+  if (red) theme.red = red;
+  if (green) theme.green = green;
+  if (yellow) theme.yellow = yellow;
+  if (blue) theme.blue = blue;
+  if (magenta) theme.magenta = magenta;
+  if (cyan) theme.cyan = cyan;
+  if (white) theme.white = white;
+  if (brightBlack) theme.brightBlack = brightBlack;
+  if (brightRed) theme.brightRed = brightRed;
+  if (brightGreen) theme.brightGreen = brightGreen;
+  if (brightYellow) theme.brightYellow = brightYellow;
+  if (brightBlue) theme.brightBlue = brightBlue;
+  if (brightMagenta) theme.brightMagenta = brightMagenta;
+  if (brightCyan) theme.brightCyan = brightCyan;
+  if (brightWhite) theme.brightWhite = brightWhite;
   return theme;
 }

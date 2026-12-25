@@ -348,8 +348,11 @@ onBeforeUnmount(() => {
       <aside class="w-sidebar shrink-0 overflow-y-auto border-r border-border-subtle bg-surface">
         <slot name="sidebar" />
       </aside>
-      <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <main class="min-h-0 flex-1 overflow-y-auto bg-canvas">
+      <div
+        class="flex min-w-0 flex-1 overflow-hidden"
+        :class="terminalDock === 'right' ? 'flex-row' : 'flex-col'"
+      >
+        <main class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
           <slot name="main" />
         </main>
         <slot name="terminal" />

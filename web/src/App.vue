@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { DEFAULT_LABEL_MODES } from './contract/components';
-import type { MainViewMode, PolicyCatalogTab, ThemeMode } from './contract/components';
+import type {
+  MainViewMode,
+  PolicyCatalogTab,
+  TerminalDockPosition,
+  ThemeMode,
+} from './contract/components';
 import type {
   ApplyModeSemanticsPresetRequest,
   ApplyWorkflowPresetRequest,
@@ -117,9 +122,51 @@ const vaultModalError = ref<string | null>(null);
 const terminalDrawerOpen = ref(false);
 const terminalSessionId = ref<string | null>(null);
 
+const TERMINAL_DOCK_STORAGE_KEY = 'guard-web-terminal-dock';
+
+function readInitialTerminalDock(): TerminalDockPosition {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      const saved = globalThis.localStorage.getItem(TERMINAL_DOCK_STORAGE_KEY);
+      if (saved === 'right' || saved === 'bottom') {
+        return saved;
+      }
+    }
+  } catch {
+    // Ignore storage access failures in restricted environments.
+  }
+  return 'bottom';
+}
+
+const terminalDock = ref<TerminalDockPosition>(readInitialTerminalDock());
+
+function handleChangeTerminalDock(position: TerminalDockPosition): void {
+  terminalDock.value = position;
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      globalThis.localStorage.setItem(TERMINAL_DOCK_STORAGE_KEY, position);
+    }
+  } catch {
+    // Ignore storage write failures in restricted environments.
+  }
+}
+
 function handleOpenTerminal(sessionId: string): void {
   const sid = sessionId.trim();
   if (!sid) {
+    return;
+  }
+  terminalSessionId.value = sid;
+  terminalDrawerOpen.value = true;
+}
+
+function handleToggleSidebarTerminal(sessionId: string): void {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return;
+  }
+  if (terminalDrawerOpen.value && terminalSessionId.value === sid) {
+    terminalDrawerOpen.value = false;
     return;
   }
   terminalSessionId.value = sid;
@@ -1088,6 +1135,7 @@ onBeforeUnmount(() => {
     :trust-policy="policyStore.trustPolicy"
     :toggling-strict-hitl="policyStore.savingTrustPolicy"
     :theme="theme"
+    :terminal-dock="terminalDock"
     @request-notification="handleRequestNotification"
     @toggle-log-drawer="logStore.toggleDrawer"
     @jump-pending="handleJumpPending"
@@ -1112,7 +1160,7 @@ onBeforeUnmount(() => {
         @select-session-overview="handleSelectSessionOverview"
         @select-session="handleSelectSession"
         @select-policies="handleSelectPolicies"
-        @open-terminal="handleOpenTerminal"
+        @open-terminal="handleToggleSidebarTerminal"
       />
     </template>
 
@@ -1242,9 +1290,11 @@ onBeforeUnmount(() => {
         :sessions="sessionStore.sessions"
         :vault-id="vaultStore.activeVaultId"
         :theme="theme"
+        :dock-position="terminalDock"
         @close="handleCloseTerminal"
         @select-session="handleSelectTerminalSession"
         @open-session-detail="handleOpenSessionDetailFromTerminal"
+        @change-dock-position="handleChangeTerminalDock"
       />
     </template>
   </AppShell>
