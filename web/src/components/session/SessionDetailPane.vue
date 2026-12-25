@@ -7,9 +7,7 @@ import {
   Pause,
   Play,
   Plus,
-  RefreshCw,
   RotateCcw,
-  Send,
   Terminal,
   Unlock,
   X,
@@ -29,9 +27,6 @@ const props = defineProps<SessionDetailPaneProps>();
 
 const emit = defineEmits<SessionDetailPaneEmits>();
 
-const OUTPUT_PREVIEW_LINES = 8;
-const MAX_PROMPT_LENGTH = 2000;
-
 const eventFilter = ref<'ALL' | 'DENY'>('ALL');
 const nowMs = ref(Date.now());
 const selectedMode = ref<string>('');
@@ -39,8 +34,6 @@ const newScopePath = ref<string>('');
 const pauseReason = ref<string>('');
 const resumeNotify = ref<boolean>(true);
 const localScopeError = ref<string | null>(null);
-const outputExpanded = ref<boolean>(false);
-const quickPrompt = ref<string>('');
 let elapsedTimer: ReturnType<typeof setInterval> | undefined;
 
 onMounted(() => {
@@ -63,19 +56,8 @@ watch(
     pauseReason.value = '';
     newScopePath.value = '';
     localScopeError.value = null;
-    outputExpanded.value = false;
-    quickPrompt.value = '';
   },
   { immediate: true },
-);
-
-watch(
-  () => props.sendingPrompt,
-  (next, prev) => {
-    if (prev && !next) {
-      quickPrompt.value = '';
-    }
-  },
 );
 
 watch(
@@ -212,41 +194,6 @@ function handleResume(): void {
   }
   emit('resumeSession', props.session.id, resumeNotify.value);
 }
-
-const allOutputLines = computed<string[]>(() => props.sessionOutput?.lines ?? []);
-
-const visibleOutputLines = computed<string[]>(() => {
-  if (outputExpanded.value || allOutputLines.value.length <= OUTPUT_PREVIEW_LINES) {
-    return allOutputLines.value;
-  }
-  return allOutputLines.value.slice(-OUTPUT_PREVIEW_LINES);
-});
-
-const outputUnavailableNotice = computed<string>(() => {
-  const reason = props.sessionOutput?.reason;
-  if (reason === 'unsupported_launcher') {
-    return '구버전 런처 세션 · 재시작 시 실시간 PTY 출력 활성화';
-  }
-  if (reason === 'socket_unavailable' || reason === 'no_active_session') {
-    return 'PTY 제어 소켓 미연결';
-  }
-  return '실시간 PTY 출력을 아직 불러오지 못했습니다';
-});
-
-const canSendPrompt = computed<boolean>(
-  () => Boolean(props.session) && props.sessionOutput?.can_prompt !== false,
-);
-
-function handleSendQuickPrompt(): void {
-  if (!props.session || props.sendingPrompt) {
-    return;
-  }
-  const text = quickPrompt.value.trim();
-  if (!text) {
-    return;
-  }
-  emit('sendPrompt', props.session.id, text);
-}
 </script>
 
 <template>
@@ -375,15 +322,26 @@ function handleSendQuickPrompt(): void {
           </p>
         </div>
 
-        <ActionButton
-          variant="danger"
-          :loading="resetting"
-          :disabled="session.violation_count === 0"
-          @click="handleReset"
-        >
-          <RotateCcw class="h-4 w-4" />
-          <span>DENY 초기화</span>
-        </ActionButton>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-control border border-status-info-border bg-status-info-bg px-3 py-1.5 text-meta font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :aria-label="`${session.mode.toUpperCase()} 터미널 열기`"
+            @click="emit('openTerminal', session.id)"
+          >
+            <Terminal class="h-4 w-4" />
+            <span>터미널</span>
+          </button>
+          <ActionButton
+            variant="danger"
+            :loading="resetting"
+            :disabled="session.violation_count === 0"
+            @click="handleReset"
+          >
+            <RotateCcw class="h-4 w-4" />
+            <span>DENY 초기화</span>
+          </ActionButton>
+        </div>
       </header>
 
       <section class="flex flex-col gap-4 rounded-panel border border-border-subtle bg-surface p-4">
@@ -551,108 +509,6 @@ function handleSendQuickPrompt(): void {
               <span>추가</span>
             </ActionButton>
           </div>
-        </div>
-      </section>
-
-      <!-- Live PTY Terminal Output Preview & Quick Prompt Bar (AG-22) -->
-      <section
-        aria-label="최근 PTY 터미널 출력 미리보기"
-        class="flex flex-col gap-3 rounded-panel border border-border-subtle bg-surface p-4"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5">
-            <Terminal class="h-4 w-4 text-fg-muted" />
-            <h3 class="text-section-title font-semibold text-fg-primary">
-              최근 터미널 출력 (PTY 링버퍼)
-            </h3>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <span
-              v-if="sessionOutput?.updated_at"
-              class="font-mono text-code text-fg-muted"
-            >
-              {{ sessionOutput.updated_at }}
-            </span>
-            <button
-              v-if="sessionOutput?.available && allOutputLines.length > OUTPUT_PREVIEW_LINES"
-              type="button"
-              class="cursor-pointer rounded-control border border-border-subtle bg-canvas px-2 py-1 text-code font-medium text-status-info hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
-              @click="outputExpanded = !outputExpanded"
-            >
-              {{ outputExpanded ? '접기' : `전체 펼치기 (${allOutputLines.length}줄)` }}
-            </button>
-            <button
-              type="button"
-              class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-info-border bg-status-info-bg px-2.5 py-1 text-code font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
-              @click="emit('openTerminal', session.id)"
-            >
-              <Terminal class="h-3.5 w-3.5" />
-              <span>라이브 터미널 열기</span>
-            </button>
-            <button
-              type="button"
-              class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-canvas px-2.5 py-1 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-focus-ring"
-              :disabled="Boolean(sessionOutputLoading)"
-              @click="emit('refreshOutput', session.id)"
-            >
-              <RefreshCw
-                class="h-3.5 w-3.5"
-                :class="sessionOutputLoading ? 'animate-spin' : ''"
-              />
-              <span>새로고침</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="rounded-control border border-border-subtle bg-code-bg p-3 font-mono text-code">
-          <template v-if="sessionOutput?.available">
-            <p
-              v-if="allOutputLines.length === 0"
-              class="font-sans text-meta text-fg-muted"
-            >
-              아직 캡처된 터미널 출력이 없습니다.
-            </p>
-            <pre
-              v-else
-              class="overflow-x-auto whitespace-pre-wrap break-words text-fg-primary"
-            >{{ visibleOutputLines.join('\n') }}</pre>
-          </template>
-          <p
-            v-else-if="sessionOutputLoading && !sessionOutput"
-            class="font-sans text-meta text-fg-muted"
-          >
-            터미널 출력을 불러오는 중...
-          </p>
-          <p
-            v-else
-            class="font-sans text-meta text-fg-muted"
-          >
-            {{ outputUnavailableNotice }}
-          </p>
-        </div>
-
-        <div
-          v-if="canSendPrompt"
-          class="flex flex-wrap items-center gap-2"
-        >
-          <input
-            v-model="quickPrompt"
-            type="text"
-            :maxlength="MAX_PROMPT_LENGTH"
-            :disabled="Boolean(sendingPrompt)"
-            placeholder="에이전트에게 빠른 프롬프트 전송... (Enter)"
-            class="min-w-0 flex-1 rounded-control border border-border-strong bg-canvas px-3 py-1.5 text-body text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring disabled:opacity-60"
-            @keydown.enter.prevent="handleSendQuickPrompt"
-          >
-          <ActionButton
-            variant="primary"
-            :loading="Boolean(sendingPrompt)"
-            :disabled="quickPrompt.trim() === ''"
-            @click="handleSendQuickPrompt"
-          >
-            <Send class="h-3.5 w-3.5" />
-            <span>전송</span>
-          </ActionButton>
         </div>
       </section>
 

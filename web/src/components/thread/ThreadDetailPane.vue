@@ -16,7 +16,6 @@ import type {
 import type {
   Message,
   PipelineStageNode,
-  SessionOutputResponse,
   SessionView,
 } from '../../contract/schema';
 import { normalizeMessageStatus } from '../../utils/format';
@@ -204,24 +203,6 @@ const boundSession = computed<SessionView | null>(() => {
   }
   return props.sessions.find((s) => s.id === sid) ?? null;
 });
-
-const boundSessionOutput = computed<SessionOutputResponse | null>(() => {
-  const sid = boundSession.value?.id;
-  if (!sid || !props.sessionOutputs) {
-    return null;
-  }
-  return props.sessionOutputs[sid] ?? null;
-});
-
-watch(
-  [() => selectedStageNode.value?.is_current, () => boundSession.value?.id, isThreadClosed],
-  ([isCurrent, sid, closed]) => {
-    if (isCurrent && sid && !closed) {
-      emit('refreshSessionOutput', sid);
-    }
-  },
-  { immediate: true },
-);
 
 const totalStepsCount = computed<number>(
   () => props.thread?.pipeline?.total_steps ?? pipelineStages.value.length,
@@ -434,7 +415,7 @@ function toggleAllLevel3(): void {
         @open-session="emit('openSession', $event)"
       />
 
-      <!-- Level 2-B: Stage Inspector (Left/Right I/O Comparison + Live Session Output + Bottom Guardrails) -->
+      <!-- Level 2-B: Stage Inspector (Left/Right I/O Comparison + Compact Active Session Bar + Bottom Guardrails) -->
       <StageInspector
         v-if="selectedStageNode"
         :stage="selectedStageNode"
@@ -443,15 +424,9 @@ function toggleAllLevel3(): void {
         :thread-subject="thread.subject"
         :git-diff="thread.git_diff_stat"
         :bound-session="boundSession"
-        :session-output="boundSessionOutput"
-        :session-output-loading="boundSession !== null && sessionOutputLoadingId === boundSession.id"
-        :sending-prompt="boundSession !== null && sendingPromptSessionId === boundSession.id"
-        :prompt-error="promptError ?? null"
         @open-file="emit('openFile', $event)"
         @open-policy-rule="(mode, ruleName) => emit('openPolicyRule', mode, ruleName)"
         @open-session="emit('openSession', $event)"
-        @refresh-output="emit('refreshSessionOutput', $event)"
-        @send-prompt="(sid, text) => emit('sendSessionPrompt', sid, text)"
         @pause-session="emit('pauseSession', $event)"
         @open-terminal="emit('openTerminal', $event)"
       />

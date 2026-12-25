@@ -510,11 +510,11 @@ describe('AG-22 StageInspector.vue — Guardrail Collapse & Exception Promotion'
 });
 
 // =============================================================================
-// 3. StageInspector.vue & SessionDetailPane.vue — Live PTY Output & Quick Prompt
+// 3. StageInspector.vue & SessionDetailPane.vue — Unified Compact Status Bar (AG-24 Sync)
 // =============================================================================
 
-describe('AG-22 Live Session Output Preview & Quick Prompt Bar', () => {
-  it('StageInspector shows 6-line preview with expand toggle, empty state, unsupported_launcher fallback (can_prompt=true), socket_unavailable (can_prompt=false), and hides bar on closed/past stages', async () => {
+describe('AG-22 / AG-24 Live Session Status Bar & Removal of Inline PTY Snapshot / Quick Prompt', () => {
+  it('StageInspector renders compact active session bar with [터미널]/[일시정지]/[세션 상세], omits inline PTY snapshot & quick prompt, and hides bar on closed/past stages', async () => {
     const currentStage: PipelineStageNode = {
       step_id: 'step-2',
       step_index: 2,
@@ -524,237 +524,71 @@ describe('AG-22 Live Session Output Preview & Quick Prompt Bar', () => {
       session_id: 'dev-01',
     };
     const sess = makeSession({ id: 'dev-01', paused: false });
-    const twelveLines = Array.from({ length: 12 }, (_, i) => `OUTPUT_LINE_${i + 1}`);
 
     const wrapper = mount(StageInspector, {
       props: {
         stage: currentStage,
         threadStatus: 'open',
         boundSession: sess,
-        sessionOutput: {
-          session_id: 'dev-01',
-          available: true,
-          lines: twelveLines,
-          can_prompt: true,
-          updated_at: '2026-12-23T05:10:00Z',
-        },
       },
     });
 
-    // Shows latest 6 lines by default (OUTPUT_LINE_7..12), hiding older OUTPUT_LINE_1
-    expect(wrapper.text()).toContain('OUTPUT_LINE_12');
-    expect(wrapper.text()).not.toContain('OUTPUT_LINE_1\n');
-    const expandOutBtn = wrapper.findAll('button').find((b) => b.text().includes('전체 펼치기') && b.text().includes('12'));
-    expect(expandOutBtn).toBeDefined();
-    await expandOutBtn!.trigger('click');
-    expect(wrapper.text()).toContain('OUTPUT_LINE_1');
+    // Inline PTY snapshot & quick prompt removed in AG-24 unification
+    expect(wrapper.find('input[type="text"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('새로고침');
+    expect(wrapper.text()).not.toContain('전체 펼치기');
+    expect(wrapper.text()).toContain('WORKING');
+    expect(wrapper.text()).toContain('make lint-frontend');
 
-    // Quick prompt: whitespace-only does NOT emit; valid text emits sendPrompt and clears input
-    const input = wrapper.find('input[type="text"]');
-    expect(input.exists()).toBe(true);
-    expect(input.attributes('maxlength')).toBe('2000');
-    await input.setValue('   ');
-    await input.trigger('keydown.enter');
-    expect(wrapper.emitted('sendPrompt')).toBeUndefined();
-
-    await input.setValue('go test -race ./...');
-    await input.trigger('keydown.enter');
-    expect(wrapper.emitted('sendPrompt')).toEqual([['dev-01', 'go test -race ./...']]);
-
-    // Refresh & Pause buttons emit properly
-    const refreshBtn = wrapper.findAll('button').find((b) => b.text().includes('새로고침'));
-    await refreshBtn!.trigger('click');
-    expect(wrapper.emitted('refreshOutput')).toEqual([['dev-01']]);
+    // Terminal, Pause & Session Detail buttons emit properly
+    const termBtn = wrapper.findAll('button').find((b) => b.text().trim() === '터미널');
+    expect(termBtn).toBeDefined();
+    await termBtn!.trigger('click');
+    expect(wrapper.emitted('openTerminal')).toEqual([['dev-01']]);
 
     const pauseBtn = wrapper.findAll('button').find((b) => b.text().includes('일시정지'));
+    expect(pauseBtn).toBeDefined();
     await pauseBtn!.trigger('click');
     expect(wrapper.emitted('pauseSession')).toEqual([['dev-01']]);
 
-    // Empty output state
-    await wrapper.setProps({
-      sessionOutput: { session_id: 'dev-01', available: true, lines: [], can_prompt: true },
-    });
-    expect(wrapper.text()).toContain('아직 캡처된 터미널 출력이 없습니다.');
+    const detailBtn = wrapper.findAll('button').find((b) => b.text().includes('세션 상세'));
+    expect(detailBtn).toBeDefined();
+    await detailBtn!.trigger('click');
+    expect(wrapper.emitted('openSession')).toEqual([['dev-01']]);
 
-    // Legacy launcher fallback: tool events visible + guidance + quick prompt STILL available
-    await wrapper.setProps({
-      sessionOutput: {
-        session_id: 'dev-01',
-        available: false,
-        reason: 'unsupported_launcher',
-        lines: [],
-        can_prompt: true,
-      },
-    });
-    expect(wrapper.text()).toContain('구버전 런처');
-    expect(wrapper.text()).toContain('make lint-frontend');
-    expect(wrapper.find('input[type="text"]').exists()).toBe(true);
-
-    // Socket unavailable (can_prompt=false): quick prompt bar MUST be hidden/disabled
-    await wrapper.setProps({
-      sessionOutput: {
-        session_id: 'dev-01',
-        available: false,
-        reason: 'socket_unavailable',
-        lines: [],
-        can_prompt: false,
-      },
-    });
-    expect(wrapper.text()).toContain('PTY 제어 소켓 미연결');
-    expect(wrapper.find('input[type="text"]').exists()).toBe(false);
-
-    // Closed thread: live bar MUST NOT render at all + "실시간 세션 종료" badge shown
+    // Closed thread: live bar MUST NOT render + "실시간 세션 종료" badge shown
     await wrapper.setProps({ threadStatus: 'closed' });
     expect(wrapper.text()).toContain('실시간 세션 종료');
-    expect(wrapper.text()).not.toContain('PTY 제어 소켓 미연결');
-    expect(wrapper.text()).not.toContain('새로고침');
+    expect(wrapper.findAll('button').some((b) => b.text().trim() === '터미널')).toBe(false);
 
     // Past stage (is_current=false) on open thread: live bar MUST NOT render
     await wrapper.setProps({ threadStatus: 'open', stage: { ...currentStage, is_current: false } });
-    expect(wrapper.text()).not.toContain('새로고침');
+    expect(wrapper.findAll('button').some((b) => b.text().trim() === '터미널')).toBe(false);
 
     wrapper.unmount();
   });
 
-  it('2ND-ORDER EDGE CASES: StageInspector resets quick prompt draft & outputExpanded when switching sessions, and displays promptError', async () => {
-    const stageA: PipelineStageNode = {
-      step_id: 'step-2',
-      step_index: 2,
-      mode: 'dev',
-      state: 'running',
-      is_current: true,
-      session_id: 'dev-A',
-    };
-    const stageB: PipelineStageNode = {
-      step_id: 'step-3',
-      step_index: 3,
-      mode: 'test',
-      state: 'running',
-      is_current: true,
-      session_id: 'test-B',
-    };
-    const twelveLines = Array.from({ length: 12 }, (_, i) => `LINE_A_${i + 1}`);
-    const wrapper = mount(StageInspector, {
-      props: {
-        stage: stageA,
-        threadStatus: 'open',
-        boundSession: makeSession({ id: 'dev-A', mode: 'DEV' }),
-        sessionOutput: { session_id: 'dev-A', available: true, lines: twelveLines, can_prompt: true },
-        promptError: '소켓 전송 실패: timeout',
-      },
-    });
-
-    // 1. Displays promptError visibly
-    expect(wrapper.text()).toContain('소켓 전송 실패: timeout');
-
-    // 2. Expand output & type draft prompt on dev-A
-    const expandBtn = wrapper.findAll('button').find((b) => b.text().includes('전체 펼치기'));
-    expect(expandBtn).toBeDefined();
-    await expandBtn!.trigger('click');
-    expect(wrapper.text()).toContain('LINE_A_1');
-
-    const input = wrapper.find('input[type="text"]');
-    await input.setValue('DEV 전용 비밀 지시어');
-    expect((input.element as HTMLInputElement).value).toBe('DEV 전용 비밀 지시어');
-
-    // 3. Switch to stageB / test-B -> draft prompt MUST reset (prevent cross-session mis-send!) and outputExpanded should reset
-    const linesB = Array.from({ length: 12 }, (_, i) => `LINE_B_${i + 1}`);
-    await wrapper.setProps({
-      stage: stageB,
-      boundSession: makeSession({ id: 'test-B', mode: 'TEST' }),
-      sessionOutput: { session_id: 'test-B', available: true, lines: linesB, can_prompt: true },
-      promptError: null,
-    });
-
-    const inputAfter = wrapper.find('input[type="text"]');
-    expect((inputAfter.element as HTMLInputElement).value, '2ND-ORDER BUG: quick prompt draft leaked across session switch!').toBe('');
-    expect(wrapper.text()).toContain('LINE_B_12');
-    expect(wrapper.text()).not.toContain('LINE_B_1\n');
-
-    // 4. 3RD-ORDER CHECK: On SAME stage & SAME session, SSE refresh (new object refs + guardrail change) MUST NOT wipe in-progress prompt draft!
-    await inputAfter.setValue('작성 중인 TEST 프롬프트');
-    await wrapper.setProps({
-      stage: {
-        ...stageB,
-        deny_count: 1,
-        guardrails: [{ kind: 'deterministic', category: 'policy', label: '정책', status: 'violated', detail: 'DENY 1' }],
-      },
-      boundSession: makeSession({ id: 'test-B', mode: 'TEST', updated_at: '2026-12-23T05:15:00Z' }),
-      sessionOutput: { session_id: 'test-B', available: true, lines: [...linesB, 'LINE_B_13'], can_prompt: true },
-    });
-    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value, '3RD-ORDER BUG: SSE update wiped user prompt draft on same session!').toBe('작성 중인 TEST 프롬프트');
-    wrapper.unmount();
-  });
-
-  it('2ND-ORDER EDGE CASES: SessionDetailPane resets prompt draft on session switch, blocks whitespace submit, and respects can_prompt=false', async () => {
-    const sessA = makeSession({ id: 'sess-A' });
-    const sessB = makeSession({ id: 'sess-B' });
-    const wrapper = mount(SessionDetailPane, {
-      props: {
-        session: sessA,
-        loading: false,
-        error: null,
-        sessionOutput: { session_id: 'sess-A', available: true, lines: ['A-out'], can_prompt: true },
-      },
-    });
-
-    const promptInput = wrapper.findAll('input[type="text"]').find((i) => (i.attributes('placeholder') ?? '').includes('프롬프트'));
-    expect(promptInput).toBeDefined();
-
-    // Whitespace-only must NOT emit sendPrompt
-    await promptInput!.setValue('   ');
-    await promptInput!.trigger('keydown.enter');
-    expect(wrapper.emitted('sendPrompt')).toBeUndefined();
-
-    // Type draft for sess-A then switch to sess-B -> draft MUST NOT leak into sess-B!
-    await promptInput!.setValue('sess-A 전용 명령');
-    await wrapper.setProps({
-      session: sessB,
-      sessionOutput: { session_id: 'sess-B', available: true, lines: ['B-out'], can_prompt: true },
-    });
-    const promptInputB = wrapper.findAll('input[type="text"]').find((i) => (i.attributes('placeholder') ?? '').includes('프롬프트'));
-    expect((promptInputB!.element as HTMLInputElement).value, '2ND-ORDER BUG: SessionDetailPane prompt draft leaked across session switch!').toBe('');
-
-    // can_prompt=false hides prompt input
-    await wrapper.setProps({
-      sessionOutput: { session_id: 'sess-B', available: false, reason: 'socket_unavailable', lines: [], can_prompt: false },
-    });
-    const hiddenInput = wrapper.findAll('input[type="text"]').find((i) => (i.attributes('placeholder') ?? '').includes('프롬프트'));
-    expect(hiddenInput).toBeUndefined();
-
-    wrapper.unmount();
-  });
-
-  it('SessionDetailPane renders live PTY output preview & quick prompt bar and emits refreshOutput / sendPrompt', async () => {
+  it('SessionDetailPane omits inline PTY ringbuffer snapshot & quick prompt while providing unified [터미널] entry point and preserving tool logs', async () => {
     const sess = makeSession({ id: 'sess-detail-1' });
     const wrapper = mount(SessionDetailPane, {
       props: {
         session: sess,
         loading: false,
         error: null,
-        sessionOutput: {
-          session_id: 'sess-detail-1',
-          available: true,
-          lines: ['PASS internal/core', 'PASS internal/hub'],
-          can_prompt: true,
-        },
       },
     });
 
-    expect(wrapper.text()).toContain('PASS internal/core');
-    expect(wrapper.text()).toContain('PASS internal/hub');
+    expect(wrapper.text()).not.toContain('최근 터미널 출력');
+    expect(wrapper.text()).not.toContain('PTY 링버퍼');
+    expect(wrapper.findAll('input[type="text"]').some((i) => (i.attributes('placeholder') ?? '').includes('프롬프트'))).toBe(false);
+    expect(wrapper.findAll('button').some((b) => b.text().includes('새로고침'))).toBe(false);
 
-    const refreshBtn = wrapper.findAll('button').find((b) => b.text().includes('새로고침'));
-    expect(refreshBtn).toBeDefined();
-    await refreshBtn!.trigger('click');
-    expect(wrapper.emitted('refreshOutput')).toEqual([['sess-detail-1']]);
+    const termBtn = wrapper.findAll('button').find((b) => b.text().trim() === '터미널');
+    expect(termBtn).toBeDefined();
+    await termBtn!.trigger('click');
+    expect(wrapper.emitted('openTerminal')).toEqual([['sess-detail-1']]);
 
-    const promptInput = wrapper.findAll('input[type="text"]').find((i) => (i.attributes('placeholder') ?? '').includes('프롬프트'));
-    expect(promptInput).toBeDefined();
-    await promptInput!.setValue('상태 보고해줘');
-    await promptInput!.trigger('keydown.enter');
-    expect(wrapper.emitted('sendPrompt')).toEqual([['sess-detail-1', '상태 보고해줘']]);
-
+    expect(wrapper.text()).toContain('실시간 도구 호출 로그');
     wrapper.unmount();
   });
 });
@@ -899,12 +733,6 @@ describe('AG-22 DecisionSummaryCard.vue compact mode & MessageCard.vue reference
         },
         threadStatus: 'open',
         boundSession: makeSession({ id: 'dev-01' }),
-        sessionOutput: {
-          session_id: 'dev-01',
-          available: true,
-          lines: [xss],
-          can_prompt: true,
-        },
       },
     });
     expect(wXss.findAll('img')).toHaveLength(0);
@@ -1180,7 +1008,7 @@ describe('AG-22 ThreadDetailPane, guardApi, useSessionStore & App.vue Integratio
     expect(sendSessionPrompt).toHaveBeenCalledWith('s-1', { text: 'status' });
   });
 
-  it('App.vue refreshes active stage session output when SSE sessions_updated arrives', async () => {
+  it('App.vue does NOT poll /output on thread open or SSE sessions_updated (AG-24 single terminal policy)', async () => {
     const holder: { handlers: EventStreamHandlers | null } = { handlers: null };
     const events: EventStreamClient = {
       connect: vi.fn((h) => {
@@ -1285,14 +1113,14 @@ describe('AG-22 ThreadDetailPane, guardApi, useSessionStore & App.vue Integratio
     const wrapper = mount(App, { global: { plugins: [createPinia()] } });
     await flushPromises();
 
-    // Open thread -> fetches initial session output
+    // Open thread -> MUST NOT poll /output automatically
     const row = wrapper.find('main').findAll('button').find((b) => b.text().includes('Live Output Thread'));
     expect(row).toBeDefined();
     await row!.trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('FIRST_LINE');
+    expect(wrapper.text()).not.toContain('FIRST_LINE');
 
-    // Trigger SSE sessions_updated -> MUST refresh session output!
+    // Trigger SSE sessions_updated -> MUST STILL NOT call getSessionOutput!
     holder.handlers?.onSessionsUpdated?.({
       active_sessions: 1,
       blocked_session_ids: [],
@@ -1300,8 +1128,8 @@ describe('AG-22 ThreadDetailPane, guardApi, useSessionStore & App.vue Integratio
       timestamp: '2026-12-23T05:11:00Z',
     });
     await flushPromises();
-    expect(wrapper.text()).toContain('SSE_UPDATED_LINE');
-    expect(getSessionOutput).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).not.toContain('SSE_UPDATED_LINE');
+    expect(getSessionOutput).not.toHaveBeenCalled();
 
     wrapper.unmount();
   });

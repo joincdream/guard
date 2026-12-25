@@ -29,7 +29,6 @@ import type {
   RollbackWorkflowRequest,
   SaveApprovePresetRequest,
   SessionEvent,
-  SessionOutputResponse,
   SessionView,
   ThreadBoxFilter,
   ThreadDetailResponse,
@@ -84,6 +83,7 @@ export interface SidebarPaneProps {
   selectedSessionId: string | null;
   sessions: SessionView[];
   policyRuleCount?: number;
+  activeTerminalSessionId?: string | null;
 }
 
 export interface SidebarPaneEmits {
@@ -152,18 +152,12 @@ export interface StageInspectorProps {
   threadSubject?: string;
   gitDiff?: GitDiffStat | null;
   boundSession?: SessionView | null;
-  sessionOutput?: SessionOutputResponse | null;
-  sessionOutputLoading?: boolean;
-  sendingPrompt?: boolean;
-  promptError?: string | null;
 }
 
 export interface StageInspectorEmits {
   openFile: [path: string];
   openPolicyRule: [mode: string, ruleName: string];
   openSession: [sessionId: string];
-  refreshOutput: [sessionId: string];
-  sendPrompt: [sessionId: string, text: string];
   pauseSession: [sessionId: string];
   openTerminal: [sessionId: string];
 }
@@ -199,10 +193,6 @@ export interface ThreadDetailPaneProps {
   nextRootId?: string | null;
   /** Accepts a step_id (AG-21, e.g. "step-4") or legacy mode name. */
   initialFocusStage?: string | null;
-  sessionOutputs?: Record<string, SessionOutputResponse>;
-  sessionOutputLoadingId?: string | null;
-  sendingPromptSessionId?: string | null;
-  promptError?: string | null;
   loadFileDiff?: (path: string, baseRef?: string) => Promise<GitFileDiffResponse>;
 }
 
@@ -220,8 +210,6 @@ export interface ThreadDetailPaneEmits {
   openFile: [path: string];
   openSession: [sessionId: string];
   openPolicyRule: [mode: string, ruleName: string];
-  refreshSessionOutput: [sessionId: string];
-  sendSessionPrompt: [sessionId: string, text: string];
   pauseSession: [sessionId: string];
   openTerminal: [sessionId: string];
 }
@@ -250,6 +238,7 @@ export interface SessionListPaneProps {
 
 export interface SessionListPaneEmits {
   selectSession: [sessionId: string];
+  openTerminal: [sessionId: string];
 }
 
 export interface SessionDetailPaneProps {
@@ -260,9 +249,6 @@ export interface SessionDetailPaneProps {
   availableModes?: readonly string[];
   error: string | null;
   backLabel?: string;
-  sessionOutput?: SessionOutputResponse | null;
-  sessionOutputLoading?: boolean;
-  sendingPrompt?: boolean;
 }
 
 export interface SessionDetailPaneEmits {
@@ -274,8 +260,6 @@ export interface SessionDetailPaneEmits {
   resumeSession: [sessionId: string, notify?: boolean];
   openThread: [rootId: string];
   openPolicyRule: [mode: string, ruleName: string];
-  refreshOutput: [sessionId: string];
-  sendPrompt: [sessionId: string, text: string];
   openTerminal: [sessionId: string];
 }
 

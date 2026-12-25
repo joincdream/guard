@@ -33,6 +33,7 @@ type TerminalControlMode = 'watch' | 'control';
 type TerminalConnectionState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
 
 const HEIGHT_STORAGE_KEY = 'guard-web-terminal-height';
+const MAX_INPUT_CHUNK_BYTES = 16384;
 
 const HEIGHT_OPTIONS: readonly { id: DrawerHeightPreset; label: string }[] = [
   { id: 'small', label: '작게' },
@@ -90,12 +91,12 @@ const activeSession = computed<SessionView | null>(() => {
 const drawerLayoutClass = computed<string>(() => {
   switch (heightPreset.value) {
     case 'small':
-      return 'inset-x-0 bottom-0 h-72';
+      return 'shrink-0 h-72';
     case 'full':
-      return 'inset-0 h-full';
+      return 'fixed inset-0 z-40 h-full shadow-2xl';
     case 'medium':
     default:
-      return 'inset-x-0 bottom-0 h-96';
+      return 'shrink-0 h-96';
   }
 });
 
@@ -157,14 +158,43 @@ function sendClientFrame(frame: TerminalClientFrame): void {
   activeSocket.send(JSON.stringify(frame));
 }
 
+function encodeBytesBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
 function sendRawInput(data: string): void {
   if (!canSendControlInput.value || data === '') {
     return;
   }
-  sendClientFrame({
-    type: 'input',
-    data: encodeBase64Utf8(data),
-  });
+  const bytes = new TextEncoder().encode(data);
+  if (bytes.length <= MAX_INPUT_CHUNK_BYTES) {
+    sendClientFrame({
+      type: 'input',
+      data: encodeBase64Utf8(data),
+    });
+    return;
+  }
+  let offset = 0;
+  while (offset < bytes.length) {
+    let end = Math.min(offset + MAX_INPUT_CHUNK_BYTES, bytes.length);
+    if (end < bytes.length) {
+      while (end > offset && (bytes[end]! & 0xc0) === 0x80) {
+        end -= 1;
+      }
+      if (end === offset) {
+        end = Math.min(offset + MAX_INPUT_CHUNK_BYTES, bytes.length);
+      }
+    }
+    sendClientFrame({
+      type: 'input',
+      data: encodeBytesBase64(bytes.subarray(offset, end)),
+    });
+    offset = end;
+  }
 }
 
 function handleSendCtrlC(): void {
@@ -434,6 +464,13 @@ function handleSelectTab(sessionId: string): void {
   emit('selectSession', sessionId);
 }
 
+function handleOpenSessionDetail(sessionId: string): void {
+  if (heightPreset.value === 'full') {
+    setHeightPreset('medium');
+  }
+  emit('openSessionDetail', sessionId);
+}
+
 function handleKeydown(event: KeyboardEvent): void {
   if (!props.open || event.key !== 'Escape') {
     return;
@@ -455,10 +492,12 @@ function sessionTabDotClass(sess: SessionView): string {
 
 watch(
   [() => props.open, () => props.sessionId, () => props.vaultId],
-  ([nextOpen], [prevOpen]) => {
+  ([nextOpen, nextSessionId, nextVaultId], [prevOpen, prevSessionId, prevVaultId]) => {
     if (nextOpen) {
-      if (!prevOpen) {
+      if (!prevOpen || nextSessionId !== prevSessionId || nextVaultId !== prevVaultId) {
         controlMode.value = 'watch';
+      }
+      if (!prevOpen) {
         fitToWeb.value = false;
       }
       void connectSession();
@@ -492,247 +531,245 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <section
-      v-if="open"
-      role="region"
-      aria-label="실시간 세션 웹 터미널"
-      class="fixed z-40 flex flex-col border-t bg-surface shadow-2xl"
-      :class="[
-        drawerLayoutClass,
-        controlMode === 'control'
-          ? 'border-t-2 border-status-info'
-          : 'border-border-strong',
-      ]"
-    >
-      <!-- Top Bar: Session Switcher Tabs & Connection Status -->
-      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-3 py-2">
-        <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-          <span class="inline-flex shrink-0 items-center gap-1 pr-1 text-code font-semibold text-fg-secondary">
-            <Terminal class="h-3.5 w-3.5 text-status-info" />
-            <span>터미널</span>
-          </span>
-          <button
-            v-for="sess in sessions"
-            :key="sess.id"
-            type="button"
-            class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-1 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :class="
-              sess.id === sessionId
-                ? 'border-border-strong bg-surface font-semibold text-fg-primary shadow-xs'
-                : 'border-transparent bg-transparent text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
-            "
-            :aria-pressed="sess.id === sessionId"
-            @click="handleSelectTab(sess.id)"
-          >
-            <span
-              class="h-2 w-2 shrink-0 rounded-badge"
-              :class="sessionTabDotClass(sess)"
-            />
-            <span>{{ sessionLabels.get(sess.id) ?? sess.mode.toUpperCase() }}</span>
-            <span class="text-fg-muted">{{ sess.id.slice(0, 6) }}</span>
-          </button>
-          <span
-            v-if="sessions.length === 0 && sessionId"
-            class="rounded-control border border-border-subtle bg-surface px-2 py-1 font-mono text-code text-fg-primary"
-          >
-            {{ sessionId.slice(0, 8) }}
-          </span>
-        </div>
-
-        <div class="flex shrink-0 flex-wrap items-center gap-2 font-mono text-code">
-          <span class="inline-flex items-center gap-1.5 text-fg-secondary">
-            <span
-              class="h-2 w-2 rounded-badge"
-              :class="statusDotClass"
-            />
-            <span>{{ statusLabel }}</span>
-          </span>
-          <span class="text-fg-muted">
-            · {{ cols }}×{{ rows }} ({{ fitToWeb ? '웹 크기' : '호스트 크기' }})
-          </span>
-          <button
-            v-if="activeSession"
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 font-sans text-code font-medium text-status-info transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
-            @click="emit('openSessionDetail', activeSession.id)"
-          >
-            <span>세션 상세</span>
-            <ExternalLink class="h-3 w-3" />
-          </button>
-        </div>
-      </header>
-
-      <!-- Control Toolbar -->
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-canvas px-3 py-1.5">
-        <div class="flex flex-wrap items-center gap-2">
-          <!-- Watch / Control Mode Toggle -->
-          <div
-            role="group"
-            aria-label="터미널 입력 모드"
-            class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
-          >
-            <button
-              type="button"
-              class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-              :class="
-                controlMode === 'watch'
-                  ? 'bg-surface-active text-fg-primary'
-                  : 'text-fg-muted hover:text-fg-primary'
-              "
-              :aria-pressed="controlMode === 'watch'"
-              @click="handleSetControlMode('watch')"
-            >
-              <Eye class="h-3.5 w-3.5" />
-              <span>관전 모드</span>
-            </button>
-            <button
-              type="button"
-              class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-              :class="
-                controlMode === 'control'
-                  ? 'bg-status-info-bg text-status-info'
-                  : 'text-fg-muted hover:text-fg-primary'
-              "
-              :aria-pressed="controlMode === 'control'"
-              @click="handleSetControlMode('control')"
-            >
-              <Keyboard class="h-3.5 w-3.5" />
-              <span>직접 제어</span>
-            </button>
-          </div>
-
-          <!-- Web Fit Toggle -->
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-control border px-2 py-1 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :class="
-              fitToWeb
-                ? 'border-status-info-border bg-status-info-bg text-status-info'
-                : 'border-border-subtle bg-surface text-fg-secondary hover:border-border-strong hover:text-fg-primary'
-            "
-            :aria-pressed="fitToWeb"
-            @click="handleToggleFitToWeb"
-          >
-            <Maximize2 class="h-3.5 w-3.5" />
-            <span>웹 크기 맞춤</span>
-          </button>
-
-          <!-- Ctrl+C Button -->
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-2 py-1 font-mono text-code font-medium text-status-blocked transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :disabled="!canSendControlInput"
-            :title="
-              controlMode === 'watch'
-                ? '직접 제어 모드에서 Ctrl+C를 전송할 수 있습니다'
-                : '실행 중인 프로세스에 Ctrl+C 인터럽트를 전송합니다'
-            "
-            @click="handleSendCtrlC"
-          >
-            <span>Ctrl+C</span>
-          </button>
-
-          <span
-            v-if="controlMode === 'watch'"
-            class="rounded-tag border border-border-subtle bg-surface px-2 py-0.5 text-code text-fg-muted"
-          >
-            읽기 전용 · 키 입력 잠금 (Esc로 닫기)
-          </span>
-          <span
-            v-else
-            class="rounded-tag border border-status-info-border bg-status-info-bg px-2 py-0.5 text-code font-medium text-status-info"
-          >
-            키 입력 실시간 전달 중 (Esc는 터미널로 전달)
-          </span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5">
-          <!-- 3-Step Height Preset Switcher -->
-          <div
-            role="group"
-            aria-label="터미널 높이"
-            class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
-          >
-            <button
-              v-for="opt in HEIGHT_OPTIONS"
-              :key="opt.id"
-              type="button"
-              class="cursor-pointer rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-              :class="
-                heightPreset === opt.id
-                  ? 'bg-surface-active text-fg-primary'
-                  : 'text-fg-muted hover:text-fg-primary'
-              "
-              :aria-pressed="heightPreset === opt.id"
-              @click="setHeightPreset(opt.id)"
-            >
-              {{ opt.label }}
-            </button>
-          </div>
-
-          <!-- Reconnect Button -->
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-1 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
-            @click="handleReconnect"
-          >
-            <RefreshCw class="h-3.5 w-3.5" />
-            <span>재연결</span>
-          </button>
-
-          <!-- Close Button -->
-          <button
-            type="button"
-            aria-label="터미널 닫기"
-            class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
-            @click="emit('close')"
-          >
-            <X class="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      <!-- Connecting / Error / Closed Status Banner -->
-      <div
-        v-if="connectionState === 'connecting'"
-        role="status"
-        class="flex items-center gap-2 border-b border-border-subtle bg-surface-subtle px-4 py-1.5 text-code text-fg-secondary"
-      >
-        <span>세션 터미널에 연결하는 중...</span>
-      </div>
-      <div
-        v-else-if="bannerMessage"
-        role="status"
-        class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-meta"
-        :class="
-          errorCode === 'unsupported_launcher' || connectionState === 'closed'
-            ? 'border-status-wait-border bg-status-wait-bg text-status-wait'
-            : 'border-status-blocked-border bg-status-blocked-bg text-status-blocked'
-        "
-      >
-        <span class="inline-flex items-center gap-1.5">
-          <AlertTriangle class="h-4 w-4 shrink-0" />
-          <span>{{ bannerMessage }}</span>
+  <section
+    v-if="open"
+    role="region"
+    aria-label="실시간 세션 웹 터미널"
+    class="flex flex-col border-t bg-surface"
+    :class="[
+      drawerLayoutClass,
+      controlMode === 'control'
+        ? 'border-t-2 border-status-info'
+        : 'border-border-strong',
+    ]"
+  >
+    <!-- Top Bar: Session Switcher Tabs & Connection Status -->
+    <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-3 py-2">
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+        <span class="inline-flex shrink-0 items-center gap-1 pr-1 text-code font-semibold text-fg-secondary">
+          <Terminal class="h-3.5 w-3.5 text-status-info" />
+          <span>터미널</span>
         </span>
         <button
+          v-for="sess in sessions"
+          :key="sess.id"
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-surface px-2.5 py-0.5 text-code font-medium text-fg-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
-          @click="handleReconnect"
+          class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-1 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+          :class="
+            sess.id === sessionId
+              ? 'border-border-strong bg-surface font-semibold text-fg-primary shadow-xs'
+              : 'border-transparent bg-transparent text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
+          "
+          :aria-pressed="sess.id === sessionId"
+          @click="handleSelectTab(sess.id)"
         >
-          <RefreshCw class="h-3 w-3" />
-          <span>재연결</span>
+          <span
+            class="h-2 w-2 shrink-0 rounded-badge"
+            :class="sessionTabDotClass(sess)"
+          />
+          <span>{{ sessionLabels.get(sess.id) ?? sess.mode.toUpperCase() }}</span>
+          <span class="text-fg-muted">{{ sess.id.slice(0, 6) }}</span>
         </button>
+        <span
+          v-if="sessions.length === 0 && sessionId"
+          class="rounded-control border border-border-subtle bg-surface px-2 py-1 font-mono text-code text-fg-primary"
+        >
+          {{ sessionId.slice(0, 8) }}
+        </span>
       </div>
 
-      <!-- xterm.js Canvas Container -->
-      <div class="min-h-0 flex-1 overflow-auto bg-code-bg p-2">
-        <div
-          ref="terminalContainerRef"
-          data-testid="terminal-canvas"
-          class="h-full w-full"
-        />
+      <div class="flex shrink-0 flex-wrap items-center gap-2 font-mono text-code">
+        <span class="inline-flex items-center gap-1.5 text-fg-secondary">
+          <span
+            class="h-2 w-2 rounded-badge"
+            :class="statusDotClass"
+          />
+          <span>{{ statusLabel }}</span>
+        </span>
+        <span class="text-fg-muted">
+          · {{ cols }}×{{ rows }} ({{ fitToWeb ? '웹 크기' : '호스트 크기' }})
+        </span>
+        <button
+          v-if="activeSession"
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 font-sans text-code font-medium text-status-info transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
+          @click="handleOpenSessionDetail(activeSession.id)"
+        >
+          <span>세션 상세</span>
+          <ExternalLink class="h-3 w-3" />
+        </button>
       </div>
-    </section>
-  </Teleport>
+    </header>
+
+    <!-- Control Toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-canvas px-3 py-1.5">
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Watch / Control Mode Toggle -->
+        <div
+          role="group"
+          aria-label="터미널 입력 모드"
+          class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
+        >
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              controlMode === 'watch'
+                ? 'bg-surface-active text-fg-primary'
+                : 'text-fg-muted hover:text-fg-primary'
+            "
+            :aria-pressed="controlMode === 'watch'"
+            @click="handleSetControlMode('watch')"
+          >
+            <Eye class="h-3.5 w-3.5" />
+            <span>관전 모드</span>
+          </button>
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              controlMode === 'control'
+                ? 'bg-status-info-bg text-status-info'
+                : 'text-fg-muted hover:text-fg-primary'
+            "
+            :aria-pressed="controlMode === 'control'"
+            @click="handleSetControlMode('control')"
+          >
+            <Keyboard class="h-3.5 w-3.5" />
+            <span>직접 제어</span>
+          </button>
+        </div>
+
+        <!-- Web Fit Toggle -->
+        <button
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border px-2 py-1 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+          :class="
+            fitToWeb
+              ? 'border-status-info-border bg-status-info-bg text-status-info'
+              : 'border-border-subtle bg-surface text-fg-secondary hover:border-border-strong hover:text-fg-primary'
+          "
+          :aria-pressed="fitToWeb"
+          @click="handleToggleFitToWeb"
+        >
+          <Maximize2 class="h-3.5 w-3.5" />
+          <span>웹 크기 맞춤</span>
+        </button>
+
+        <!-- Ctrl+C Button -->
+        <button
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-2 py-1 font-mono text-code font-medium text-status-blocked transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-focus-ring"
+          :disabled="!canSendControlInput"
+          :title="
+            controlMode === 'watch'
+              ? '직접 제어 모드에서 Ctrl+C를 전송할 수 있습니다'
+              : '실행 중인 프로세스에 Ctrl+C 인터럽트를 전송합니다'
+          "
+          @click="handleSendCtrlC"
+        >
+          <span>Ctrl+C</span>
+        </button>
+
+        <span
+          v-if="controlMode === 'watch'"
+          class="rounded-tag border border-border-subtle bg-surface px-2 py-0.5 text-code text-fg-muted"
+        >
+          읽기 전용 · 키 입력 잠금 (Esc로 닫기)
+        </span>
+        <span
+          v-else
+          class="rounded-tag border border-status-info-border bg-status-info-bg px-2 py-0.5 text-code font-medium text-status-info"
+        >
+          키 입력 실시간 전달 중 (Esc는 터미널로 전달)
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <!-- 3-Step Height Preset Switcher -->
+        <div
+          role="group"
+          aria-label="터미널 높이"
+          class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
+        >
+          <button
+            v-for="opt in HEIGHT_OPTIONS"
+            :key="opt.id"
+            type="button"
+            class="cursor-pointer rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              heightPreset === opt.id
+                ? 'bg-surface-active text-fg-primary'
+                : 'text-fg-muted hover:text-fg-primary'
+            "
+            :aria-pressed="heightPreset === opt.id"
+            @click="setHeightPreset(opt.id)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+
+        <!-- Reconnect Button -->
+        <button
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-1 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+          @click="handleReconnect"
+        >
+          <RefreshCw class="h-3.5 w-3.5" />
+          <span>재연결</span>
+        </button>
+
+        <!-- Close Button -->
+        <button
+          type="button"
+          aria-label="터미널 닫기"
+          class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+          @click="emit('close')"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Connecting / Error / Closed Status Banner -->
+    <div
+      v-if="connectionState === 'connecting'"
+      role="status"
+      class="flex items-center gap-2 border-b border-border-subtle bg-surface-subtle px-4 py-1.5 text-code text-fg-secondary"
+    >
+      <span>세션 터미널에 연결하는 중...</span>
+    </div>
+    <div
+      v-else-if="bannerMessage"
+      role="status"
+      class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-meta"
+      :class="
+        errorCode === 'unsupported_launcher' || connectionState === 'closed'
+          ? 'border-status-wait-border bg-status-wait-bg text-status-wait'
+          : 'border-status-blocked-border bg-status-blocked-bg text-status-blocked'
+      "
+    >
+      <span class="inline-flex items-center gap-1.5">
+        <AlertTriangle class="h-4 w-4 shrink-0" />
+        <span>{{ bannerMessage }}</span>
+      </span>
+      <button
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-surface px-2.5 py-0.5 text-code font-medium text-fg-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+        @click="handleReconnect"
+      >
+        <RefreshCw class="h-3 w-3" />
+        <span>재연결</span>
+      </button>
+    </div>
+
+    <!-- xterm.js Canvas Container -->
+    <div class="min-h-0 flex-1 overflow-auto bg-code-bg p-2">
+      <div
+        ref="terminalContainerRef"
+        data-testid="terminal-canvas"
+        class="h-full w-full"
+      />
+    </div>
+  </section>
 </template>

@@ -11,7 +11,6 @@ import {
   Inbox,
   Lock,
   Pause,
-  RefreshCw,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -32,15 +31,10 @@ import { classifyReferences } from '../../utils/references';
 import ReferenceChipList from './ReferenceChipList.vue';
 import StageArtifactCard from './StageArtifactCard.vue';
 
-const OUTPUT_PREVIEW_LINES = 6;
-const MAX_PROMPT_LENGTH = 2000;
-
 const props = defineProps<StageInspectorProps>();
 const emit = defineEmits<StageInspectorEmits>();
 
 const nowMs = ref<number>(Date.now());
-const outputExpanded = ref<boolean>(false);
-const quickPrompt = ref<string>('');
 const guardrailsSectionRef = ref<HTMLElement | null>(null);
 let elapsedTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -91,23 +85,6 @@ watch(
   },
 );
 
-watch(
-  [() => props.boundSession?.id ?? null, () => props.stage.step_id ?? props.stage.mode],
-  () => {
-    quickPrompt.value = '';
-    outputExpanded.value = false;
-  },
-);
-
-watch(
-  () => props.sendingPrompt,
-  (next, prev) => {
-    if (prev && !next && !props.promptError) {
-      quickPrompt.value = '';
-    }
-  },
-);
-
 function jumpToGuardrails(): void {
   guardrailsOpen.value = true;
   void nextTick(() => {
@@ -115,7 +92,7 @@ function jumpToGuardrails(): void {
   });
 }
 
-// --- Live Session Output & Quick Prompt ---
+// --- Compact Active Session Status Bar ---
 const showLiveSessionBar = computed<boolean>(
   () =>
     Boolean(props.stage.is_current) &&
@@ -146,16 +123,7 @@ const boundElapsed = computed<string>(() => {
   );
 });
 
-const allOutputLines = computed<string[]>(() => props.sessionOutput?.lines ?? []);
-
-const visibleOutputLines = computed<string[]>(() => {
-  if (outputExpanded.value || allOutputLines.value.length <= OUTPUT_PREVIEW_LINES) {
-    return allOutputLines.value;
-  }
-  return allOutputLines.value.slice(-OUTPUT_PREVIEW_LINES);
-});
-
-const fallbackRecentEvents = computed(() => {
+const recentToolCalls = computed(() => {
   if (!props.boundSession?.events || props.boundSession.events.length === 0) {
     return [];
   }
@@ -168,34 +136,6 @@ const progressRecentEvents = computed(() => {
   }
   return [...props.boundSession.events].reverse().slice(0, 5);
 });
-
-const outputUnavailableNotice = computed<string>(() => {
-  const reason = props.sessionOutput?.reason;
-  if (reason === 'unsupported_launcher') {
-    return '구버전 런처 세션 · 재시작 시 실시간 PTY 출력 활성화';
-  }
-  if (reason === 'socket_unavailable' || reason === 'no_active_session') {
-    return 'PTY 제어 소켓 미연결';
-  }
-  return '실시간 PTY 출력을 아직 불러오지 못했습니다';
-});
-
-const canSendPrompt = computed<boolean>(
-  () =>
-    showLiveSessionBar.value &&
-    props.sessionOutput?.can_prompt !== false,
-);
-
-function handleSendQuickPrompt(): void {
-  if (!props.boundSession || props.sendingPrompt) {
-    return;
-  }
-  const text = quickPrompt.value.trim();
-  if (!text) {
-    return;
-  }
-  emit('sendPrompt', props.boundSession.id, text);
-}
 
 // --- Left/Right Dual Artifact Resolution (6 Stage States) ---
 const incomingArtifact = computed<StageArtifact | null>(
@@ -500,11 +440,11 @@ function statusPillClass(status: GuardrailCheckStatus): string {
       </div>
     </div>
 
-    <!-- Live Session Output & Quick Prompt Bar -->
+    <!-- Compact Active Session Status Bar -->
     <div
       v-if="showLiveSessionBar && boundSession"
-      aria-label="라이브 세션 출력 미리보기"
-      class="flex flex-col gap-2.5 border-b border-border-subtle bg-canvas px-4 py-3"
+      aria-label="활성 세션 상태 바"
+      class="flex flex-col gap-2 border-b border-border-subtle bg-canvas px-4 py-2.5"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2 font-mono text-code">
@@ -548,23 +488,12 @@ function statusPillClass(status: GuardrailCheckStatus): string {
         <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-info-border bg-status-info-bg px-2 py-1 text-code font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-info-border bg-status-info-bg px-2.5 py-1 text-code font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :aria-label="`${boundSession.mode.toUpperCase()} 터미널 열기`"
             @click="emit('openTerminal', boundSession.id)"
           >
-            <Terminal class="h-3 w-3" />
-            <span>터미널 열기</span>
-          </button>
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-1 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :disabled="Boolean(sessionOutputLoading)"
-            @click="emit('refreshOutput', boundSession.id)"
-          >
-            <RefreshCw
-              class="h-3 w-3"
-              :class="sessionOutputLoading ? 'animate-spin' : ''"
-            />
-            <span>새로고침</span>
+            <Terminal class="h-3.5 w-3.5" />
+            <span>터미널</span>
           </button>
           <button
             v-if="!boundIsPaused"
@@ -580,121 +509,41 @@ function statusPillClass(status: GuardrailCheckStatus): string {
             class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-1 text-code font-medium text-status-info transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
             @click="emit('openSession', boundSession.id)"
           >
-            <span>세션</span>
+            <span>세션 상세</span>
             <ExternalLink class="h-3 w-3" />
           </button>
         </div>
       </div>
 
-      <!-- PTY Snapshot Box -->
-      <div class="flex flex-col gap-1.5 rounded-control border border-border-subtle bg-code-bg p-3 font-mono text-code">
-        <div class="flex items-center justify-between gap-2 text-fg-muted">
-          <span class="inline-flex items-center gap-1.5 font-sans text-code font-medium text-fg-secondary">
-            <Terminal class="h-3.5 w-3.5 text-fg-muted" />
-            <span>마지막 터미널 출력 (PTY 링버퍼 스냅샷)</span>
-          </span>
-          <div class="flex items-center gap-2">
-            <span v-if="sessionOutput?.updated_at">
-              {{ sessionOutput.updated_at }}
-            </span>
-            <button
-              v-if="sessionOutput?.available && allOutputLines.length > OUTPUT_PREVIEW_LINES"
-              type="button"
-              class="cursor-pointer font-sans text-code font-medium text-status-info hover:underline"
-              @click="outputExpanded = !outputExpanded"
-            >
-              {{ outputExpanded ? '접기' : `전체 펼치기 (${allOutputLines.length}줄)` }}
-            </button>
-          </div>
-        </div>
-
-        <template v-if="sessionOutput?.available">
-          <p
-            v-if="allOutputLines.length === 0"
-            class="py-1 font-sans text-meta text-fg-muted"
-          >
-            아직 캡처된 터미널 출력이 없습니다.
-          </p>
-          <pre
-            v-else
-            class="overflow-x-auto whitespace-pre-wrap break-words text-fg-primary"
-          >{{ visibleOutputLines.join('\n') }}</pre>
-        </template>
-
-        <p
-          v-else-if="sessionOutputLoading && !sessionOutput"
-          class="py-1 font-sans text-meta text-fg-muted"
-        >
-          터미널 출력을 불러오는 중...
-        </p>
-
-        <div
-          v-else
-          class="flex flex-col gap-2"
-        >
-          <p class="font-sans text-code text-fg-muted">
-            {{ outputUnavailableNotice }}
-          </p>
-          <div
-            v-if="fallbackRecentEvents.length > 0"
-            class="flex flex-col gap-1 border-t border-border-subtle pt-2"
-          >
-            <span class="font-sans text-code font-medium text-fg-secondary">
-              최근 도구 호출 (폴백 타임라인)
-            </span>
-            <div
-              v-for="(ev, idx) in fallbackRecentEvents"
-              :key="`${ev.timestamp}-${idx}`"
-              class="flex flex-wrap items-center gap-2 text-code"
-            >
-              <span
-                class="rounded-tag border px-1 py-0.5 uppercase"
-                :class="
-                  ev.decision.toLowerCase() === 'deny'
-                    ? 'border-border-subtle bg-surface-subtle text-fg-muted'
-                    : 'border-status-active-border bg-status-active-bg text-status-active'
-                "
-              >
-                {{ ev.decision }}
-              </span>
-              <span class="font-semibold text-fg-primary">{{ ev.tool }}</span>
-              <span class="truncate text-fg-secondary">{{ ev.target }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Quick Prompt Input Bar -->
       <div
-        v-if="canSendPrompt"
-        class="flex flex-col gap-1"
+        v-if="recentToolCalls.length > 0"
+        class="flex flex-wrap items-center gap-1.5 font-mono text-code"
       >
-        <div class="flex flex-wrap items-center gap-2">
-          <input
-            v-model="quickPrompt"
-            type="text"
-            :maxlength="MAX_PROMPT_LENGTH"
-            :disabled="Boolean(sendingPrompt)"
-            placeholder="에이전트에게 빠른 프롬프트 전송... (Enter)"
-            class="min-w-0 flex-1 rounded-control border border-border-strong bg-surface px-3 py-1.5 text-meta text-fg-primary focus:outline-none focus:ring-2 focus:ring-focus-ring disabled:opacity-60"
-            @keydown.enter.prevent="handleSendQuickPrompt"
-          >
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-control bg-action-primary px-3 py-1.5 text-meta font-medium text-fg-inverse transition-colors hover:bg-action-primary-hover disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :disabled="Boolean(sendingPrompt) || quickPrompt.trim() === ''"
-            @click="handleSendQuickPrompt"
-          >
-            <Send class="h-3.5 w-3.5" />
-            <span>{{ sendingPrompt ? '전송 중...' : '전송' }}</span>
-          </button>
-        </div>
-        <p
-          v-if="promptError"
-          class="text-code text-status-blocked"
+        <span class="font-sans text-code text-fg-muted">최근 도구</span>
+        <span
+          v-for="(ev, idx) in recentToolCalls"
+          :key="`${ev.timestamp}-${idx}`"
+          class="inline-flex max-w-xs items-center gap-1.5 rounded-tag border border-border-subtle bg-surface px-1.5 py-0.5"
+          :title="`${ev.decision.toUpperCase()} ${ev.tool} ${ev.target}`"
         >
-          {{ promptError }}
-        </p>
+          <span
+            class="uppercase"
+            :class="
+              ev.decision.toLowerCase() === 'deny'
+                ? 'text-fg-muted'
+                : 'text-status-active'
+            "
+          >
+            {{ ev.decision }}
+          </span>
+          <span class="font-semibold text-fg-primary">{{ ev.tool }}</span>
+          <span
+            v-if="ev.target"
+            class="truncate text-fg-secondary"
+          >
+            {{ ev.target }}
+          </span>
+        </span>
       </div>
     </div>
 

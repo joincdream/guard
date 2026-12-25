@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { Terminal } from 'lucide-vue-next';
 import type {
   SessionListPaneEmits,
   SessionListPaneProps,
@@ -87,11 +88,12 @@ function sessionActivityDetail(sess: SessionView): string {
       v-else
       class="grid grid-cols-1 gap-3 p-4 lg:grid-cols-2"
     >
-      <button
+      <div
         v-for="sess in sessions"
         :key="sess.id"
-        type="button"
-        class="flex flex-col gap-3 rounded-panel border bg-surface p-4 text-left transition-colors hover:border-border-strong hover:bg-surface-hover"
+        role="button"
+        tabindex="0"
+        class="flex cursor-pointer flex-col gap-3 rounded-panel border bg-surface p-4 text-left transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
         :class="
           isSessionPaused(sess)
             ? 'border-status-wait-border'
@@ -100,6 +102,8 @@ function sessionActivityDetail(sess: SessionView): string {
               : 'border-border-subtle'
         "
         @click="emit('selectSession', sess.id)"
+        @keydown.enter.self.prevent="emit('selectSession', sess.id)"
+        @keydown.space.self.prevent="emit('selectSession', sess.id)"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="flex min-w-0 items-center gap-2">
@@ -159,10 +163,23 @@ function sessionActivityDetail(sess: SessionView): string {
         </p>
 
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2 font-mono text-code text-fg-muted">
-          <span>PID: {{ sess.pid }}</span>
-          <span>로그 {{ sess.events.length }}건</span>
+          <div class="flex items-center gap-3">
+            <span>PID: {{ sess.pid }}</span>
+            <span>로그 {{ sess.events.length }}건</span>
+          </div>
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-info-border bg-status-info-bg px-2 py-0.5 font-sans text-code font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :aria-label="`${sess.mode.toUpperCase()} 터미널 열기`"
+            @click.stop="emit('openTerminal', sess.id)"
+            @keydown.enter.stop
+            @keydown.space.stop
+          >
+            <Terminal class="h-3.5 w-3.5" />
+            <span>터미널</span>
+          </button>
         </div>
-      </button>
+      </div>
     </div>
   </div>
 </template>

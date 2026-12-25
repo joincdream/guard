@@ -92,8 +92,8 @@ function findSidebarAllSessionsButton(wrapper: ReturnType<typeof mount>) {
 function findSessionCard(wrapper: ReturnType<typeof mount>, sessionId: string) {
   return wrapper
     .find('main')
-    .findAll('button')
-    .find((btn) => btn.text().includes(sessionId));
+    .findAll('[role="button"]')
+    .find((card) => card.text().includes(sessionId));
 }
 
 describe('AG-4 & AG-6 Session Activity UI (SidebarPane, SessionListPane, SessionDetailPane, StatusBadge)', () => {

@@ -181,9 +181,15 @@ function sessionDotClass(sess: SessionView): string {
           </button>
           <button
             type="button"
-            class="mr-1 shrink-0 cursor-pointer rounded-tag p-1 text-fg-muted transition-colors hover:bg-surface hover:text-status-info focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :aria-label="`${sessionLabels.get(sess.id) ?? sess.mode.toUpperCase()} 실시간 터미널 열기`"
-            title="실시간 터미널 열기"
+            class="mr-1 shrink-0 cursor-pointer rounded-tag p-1 transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              activeTerminalSessionId === sess.id
+                ? 'bg-status-info-bg text-status-info'
+                : 'text-fg-muted hover:bg-surface hover:text-status-info'
+            "
+            :aria-label="`${sessionLabels.get(sess.id) ?? sess.mode.toUpperCase()} 터미널 열기`"
+            :aria-pressed="activeTerminalSessionId === sess.id"
+            title="터미널 열기"
             @click.stop="emit('openTerminal', sess.id)"
           >
             <Terminal class="h-3.5 w-3.5" />

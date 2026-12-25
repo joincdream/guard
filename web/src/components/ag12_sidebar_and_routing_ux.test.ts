@@ -257,11 +257,14 @@ describe('AG-12 SidebarPane.vue Session Label & Tooltip Rendering', () => {
     expect(sessBtns[1]!.attributes('title')).toContain('bbbb2222');
     expect(sessBtns[1]!.text()).toContain('DEV #2');
 
-    // Verify selectedSessionId highlights ONLY the matching duplicate-mode session
+    // Verify selectedSessionId highlights ONLY the matching duplicate-mode session (on button or row wrapper)
     await wrapper.setProps({ activeView: 'session_detail', selectedSessionId: 'aaaa1111' });
     sessBtns = getSessionButtons();
-    expect(sessBtns[0]!.classes()).toContain('bg-surface-active');
-    expect(sessBtns[1]!.classes()).not.toContain('bg-surface-active');
+    const hasActiveHighlight = (btn: (typeof sessBtns)[number]) =>
+      btn.classes().includes('bg-surface-active') ||
+      (btn.element.parentElement?.className.includes('bg-surface-active') ?? false);
+    expect(hasActiveHighlight(sessBtns[0]!)).toBe(true);
+    expect(hasActiveHighlight(sessBtns[1]!)).toBe(false);
 
     // One DEV session terminates -> remaining single session drops '#2' back to plain 'DEV'
     await wrapper.setProps({ sessions: [devNewer] });

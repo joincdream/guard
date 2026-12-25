@@ -159,7 +159,7 @@ describe('AG-6 3-Axis IA, Cross-Axis Jumps & New Panes', () => {
     expect(listWrapper.text()).toContain('dev-99');
     expect(listWrapper.text()).toContain('Implement AG-6');
     expect(listWrapper.text()).toContain('DENY 1');
-    const cardBtn = listWrapper.findAll('button').find((b) => b.text().includes('dev-99'));
+    const cardBtn = listWrapper.findAll('[role="button"]').find((b) => b.text().includes('dev-99'));
     expect(cardBtn).toBeDefined();
     await cardBtn?.trigger('click');
     expect(listWrapper.emitted('selectSession')).toEqual([['dev-99']]);

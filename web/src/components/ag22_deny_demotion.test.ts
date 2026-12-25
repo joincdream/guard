@@ -297,13 +297,6 @@ describe('AG-22 DENY Demotion — Frontend Blackbox & Edge-Case QA', () => {
         stage: denyStage,
         threadStatus: 'open',
         boundSession: sessWorking,
-        sessionOutput: {
-          session_id: 'dev-12345678',
-          available: false,
-          reason: 'unsupported_launcher',
-          lines: [],
-          can_prompt: true,
-        },
       },
     });
 
@@ -338,18 +331,12 @@ describe('AG-22 DENY Demotion — Frontend Blackbox & Edge-Case QA', () => {
     expect(wrapper.emitted('openSession')).toEqual([['dev-12345678']]);
 
     // 5. Edge case: IDLE session with state=BLOCKED & violation_count=5 still has NO red dot,
-    //    AND when sessionOutput.available=true, right-column In-Progress deny tool chip also stays muted (NO status-blocked)!
+    //    AND right-column In-Progress + compact active session bar deny tool chips stay muted (NO status-blocked)!
     await wrapper.setProps({
       boundSession: makeSession({ id: 'dev-12345678', state: 'BLOCKED', activity_state: 'idle', paused: false, violation_count: 5 }),
-      sessionOutput: {
-        session_id: 'dev-12345678',
-        available: true,
-        lines: ['go test ./...'],
-        can_prompt: true,
-      },
     });
     expect(wrapper.find('.bg-status-blocked').exists()).toBe(false);
-    expect(wrapper.html(), 'StageInspector leaked status-blocked in right-column In-Progress tool events!').not.toContain('status-blocked');
+    expect(wrapper.html(), 'StageInspector leaked status-blocked in right-column In-Progress or compact bar tool events!').not.toContain('status-blocked');
 
     // 6. Edge case: deny_count=0 MUST NOT render "정책 차단 0건 (세션 감사)" link
     await wrapper.setProps({

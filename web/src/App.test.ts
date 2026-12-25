@@ -788,7 +788,10 @@ describe('App.vue (UI Integration Blackbox)', () => {
     expect(wrapper.find('main').text()).toContain('test-01');
 
     // Click dev-01 session card -> opens SessionDetailPane
-    const devCard = findMainButton(wrapper, /dev-01/);
+    const devCard = wrapper
+      .find('main')
+      .findAll('[role="button"]')
+      .find((el) => /dev-01/.test(el.text()));
     expect(devCard).toBeDefined();
     await devCard?.trigger('click');
     await flushPromises();
