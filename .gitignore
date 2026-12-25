@@ -1,9 +1,17 @@
 # Binaries
 /guard
+/guard-web
 bin/
 .bin/
 .build/
 dist/
+!internal/adapters/web/dist/
+internal/adapters/web/dist/*
+!internal/adapters/web/dist/embed_placeholder.txt
+
+# Frontend dependencies & local tool profiles
+node_modules/
+.jira-profile
 
 # Go build & test artifacts
 *.exe

@@ -73,6 +73,7 @@ web-build:
 	cd web && npm run build
 	rm -rf internal/adapters/web/dist
 	cp -r web/dist internal/adapters/web/dist
+	@printf 'Placeholder file for Go //go:embed dist compilation before running make build-web-full.\n' > internal/adapters/web/dist/embed_placeholder.txt
 	@echo "✅ Frontend synced to internal/adapters/web/dist"
 
 build-web-full: web-build build-web
