@@ -198,3 +198,23 @@
     font-family: var(--font-mono);
   }
 }
+
+/* === Terminal Split-Dock Dynamic Resize Tokens (AG-26) === */
+:root {
+  --terminal-drawer-height: 50%;
+  --terminal-drawer-width: 50%;
+}
+
+@layer utilities {
+  .terminal-dock-bottom {
+    height: var(--terminal-drawer-height, 50%);
+    min-height: 8.75rem; /* 140px */
+    max-height: calc(100% - 12.5rem); /* preserve >= 200px for main pane */
+  }
+
+  .terminal-dock-right {
+    width: var(--terminal-drawer-width, 50%);
+    min-width: 20rem; /* 320px */
+    max-width: calc(100% - 12.5rem); /* preserve >= 200px for main pane */
+  }
+}

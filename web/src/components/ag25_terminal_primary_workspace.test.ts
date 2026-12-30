@@ -23,6 +23,7 @@ interface MockTerminalInstance {
   options: Record<string, unknown>;
   cols: number;
   rows: number;
+  openedEl: HTMLElement | null;
   written: (string | Uint8Array)[];
   resizedCalls: Array<{ cols: number; rows: number }>;
   disposed: boolean;
@@ -49,6 +50,7 @@ vi.mock('@xterm/xterm', () => {
     rows = 24;
     written: (string | Uint8Array)[] = [];
     resizedCalls: Array<{ cols: number; rows: number }> = [];
+    openedEl: HTMLElement | null = null;
     disposed = false;
     focused = 0;
     dataListeners: Array<(data: string) => void> = [];
@@ -61,7 +63,10 @@ vi.mock('@xterm/xterm', () => {
     }
 
     loadAddon = vi.fn();
-    open = vi.fn();
+    open = vi.fn((el: HTMLElement) => {
+      this.openedEl = el;
+    });
+    refresh = vi.fn();
     write = vi.fn((chunk: string | Uint8Array) => {
       this.written.push(chunk);
     });
@@ -465,72 +470,57 @@ describe('AG-25 Extended Split Dock (Bottom/Right, 4-Step Ratio Presets, Compact
     expect(flexWrapper.className).toContain('flex-col');
     expect(flexWrapper.className).not.toContain('flex-row');
 
-    // Bottom dock: default medium = h-1/2 + border-t
+    // Bottom dock: default terminal-dock-bottom (50%) + border-t
     expect(drawer().classes()).toContain('shrink-0');
-    expect(drawer().classes()).toContain('h-1/2');
+    expect(drawer().classes()).toContain('terminal-dock-bottom');
     expect(drawer().html()).toMatch(/border-t/);
     expect(drawer().classes().some((c) => c.startsWith('border-l'))).toBe(false);
 
-    // Bottom small / large / full
-    const clickPreset = async (label: string) => {
-      const btn = drawer().findAll('button').find((b) => b.text().trim() === label);
-      expect(btn, `Missing size preset button "${label}"`).toBeDefined();
-      await btn!.trigger('click');
-      await flushPromises();
-    };
+    // Keyboard resize persists bottom size independently
+    const handle = () => drawer().find('[data-testid="terminal-resize-handle"]');
+    await handle().trigger('keydown', { key: 'ArrowUp' });
+    await flushPromises();
+    expect(handle().attributes('aria-valuenow')).toBe('55');
+    expect(localStorage.getItem('guard-web-terminal-bottom-size')).toBe('55');
 
-    await clickPreset('작게');
-    expect(drawer().classes()).toContain('h-1/3');
-    expect(localStorage.getItem('guard-web-terminal-height')).toBe('small');
-
-    await clickPreset('크게');
-    expect(drawer().classes()).toContain('h-2/3');
-    expect(localStorage.getItem('guard-web-terminal-height')).toBe('large');
-
-    await clickPreset('전체');
+    // Fullscreen toggle uses fixed inset-0 z-40 h-full
+    const fullBtn = () => drawer().find('[data-testid="terminal-fullscreen-toggle"]');
+    await fullBtn().trigger('click');
+    await flushPromises();
     expect(drawer().classes()).toContain('fixed');
     expect(drawer().classes()).toContain('inset-0');
     expect(drawer().classes()).toContain('z-40');
     expect(drawer().classes()).toContain('h-full');
-    expect(drawer().classes()).not.toContain('h-2/3');
 
-    await clickPreset('보통');
-    expect(drawer().classes()).toContain('h-1/2');
+    await fullBtn().trigger('click');
+    await flushPromises();
+    expect(drawer().classes()).toContain('terminal-dock-bottom');
     expect(drawer().classes()).not.toContain('fixed');
 
-    // Click '우측' dock button -> emits changeDockPosition('right')
-    const rightBtn = drawer().findAll('button').find((b) => b.text().trim() === '우측');
-    expect(rightBtn).toBeDefined();
-    await rightBtn!.trigger('click');
+    // Click single dock toggle button -> emits changeDockPosition('right')
+    const dockBtn = drawer().find('[data-testid="terminal-dock-toggle"]');
+    expect(dockBtn.exists()).toBe(true);
+    await dockBtn.trigger('click');
     expect(wrapper.emitted('updateDock')).toEqual([['right']]);
 
-    // Switch host prop to 'right' -> AppShell switches to flex-row and drawer uses border-l + w-2/5, w-1/2, w-3/5
+    // Switch host prop to 'right' -> AppShell switches to flex-row and drawer uses border-l + terminal-dock-right
     await wrapper.setProps({ dock: 'right' });
     await flushPromises();
     expect(flexWrapper.className).toContain('flex-row');
     expect(flexWrapper.className).not.toContain('flex-col');
 
-    // Right medium = w-1/2 + border-l (NO border-t, NO h-1/2)
     expect(drawer().classes()).toContain('shrink-0');
-    expect(drawer().classes()).toContain('w-1/2');
-    expect(drawer().classes()).not.toContain('h-1/2');
+    expect(drawer().classes()).toContain('terminal-dock-right');
+    expect(drawer().classes()).not.toContain('terminal-dock-bottom');
     expect(drawer().classes().some((c) => c.startsWith('border-l'))).toBe(true);
     expect(drawer().classes().some((c) => c.startsWith('border-t'))).toBe(false);
 
-    await clickPreset('작게');
-    expect(drawer().classes()).toContain('w-2/5');
-    expect(drawer().classes()).not.toContain('h-1/3');
-
-    await clickPreset('크게');
-    expect(drawer().classes()).toContain('w-3/5');
-    expect(drawer().classes()).not.toContain('h-2/3');
-
-    await clickPreset('전체');
+    await fullBtn().trigger('click');
+    await flushPromises();
     expect(drawer().classes()).toContain('fixed');
     expect(drawer().classes()).toContain('inset-0');
     expect(drawer().classes()).toContain('z-40');
     expect(drawer().classes()).toContain('h-full');
-    expect(drawer().classes()).not.toContain('w-3/5');
 
     wrapper.unmount();
   });
@@ -549,49 +539,41 @@ describe('AG-25 Extended Split Dock (Bottom/Right, 4-Step Ratio Presets, Compact
     await nextTick();
     await flushPromises();
 
+    const term = terminalInstances[terminalInstances.length - 1]!;
+    if (term.openedEl) {
+      Object.defineProperty(term.openedEl, 'clientWidth', { configurable: true, value: 900 });
+      Object.defineProperty(term.openedEl, 'clientHeight', { configurable: true, value: 400 });
+    }
+
     const ws = wsInstances[0]!;
     ws.simulateOpen();
     ws.simulateMessage({ type: 'ready', cols: 100, rows: 30 });
-    await flushPromises();
-
-    // Enable 웹 크기 맞춤
-    const fitBtn = wrapper.findAll('button').find((b) => b.text().includes('웹 크기 맞춤'));
-    await fitBtn!.trigger('click');
     await flushPromises();
 
     const fitAddon = fitAddonInstances[fitAddonInstances.length - 1]!;
     const callsBeforeDock = fitAddon.fitCalls;
     const resizeBeforeDock = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
 
-    // Switch dockPosition bottom -> right -> MUST trigger fit() + resize frame!
+    // Switch dockPosition bottom -> right in control mode -> MUST trigger fit() + resize frame!
     await wrapper.setProps({ dockPosition: 'right' });
     await nextTick();
     await flushPromises();
 
     const resizeAfterDock = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
-    expect(
-      fitAddon.fitCalls,
-      'DEFECT: Switching dockPosition (bottom -> right) while 웹 크기 맞춤 is active did NOT call fitAddon.fit()!',
-    ).toBeGreaterThan(callsBeforeDock);
-    expect(
-      resizeAfterDock,
-      'DEFECT: Switching dockPosition (bottom -> right) while 웹 크기 맞춤 is active did NOT send resize frame!',
-    ).toBeGreaterThan(resizeBeforeDock);
+    expect(fitAddon.fitCalls).toBeGreaterThan(callsBeforeDock);
+    expect(resizeAfterDock).toBeGreaterThan(resizeBeforeDock);
 
-    // Edge case: in 'full' preset, clicking '하단' dock button emits changeDockPosition('bottom') cleanly
-    const fullBtn = wrapper.findAll('button').find((b) => b.text().trim() === '전체');
-    await fullBtn!.trigger('click');
+    // Edge case: in fullscreen mode, clicking dock toggle emits changeDockPosition('bottom') cleanly
+    await wrapper.find('[data-testid="terminal-fullscreen-toggle"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[role="region"]').classes()).toContain('fixed');
 
-    const bottomBtn = wrapper.findAll('button').find((b) => b.text().trim() === '하단');
-    await bottomBtn!.trigger('click');
+    await wrapper.find('[data-testid="terminal-dock-toggle"]').trigger('click');
     await flushPromises();
     expect(wrapper.emitted('changeDockPosition')).toEqual([['bottom']]);
 
-    // ResizeObserver in right-dock mode: triggers fit+resize when fitToWeb=true, and ignores when fitToWeb=false
-    const medBtn = wrapper.findAll('button').find((b) => b.text().trim() === '보통');
-    await medBtn!.trigger('click');
+    // Exit fullscreen -> ResizeObserver triggers fit+resize in control mode, and ignores in watch mode
+    await wrapper.find('[data-testid="terminal-fullscreen-toggle"]').trigger('click');
     await flushPromises();
     expect(resizeObservers.length).toBeGreaterThanOrEqual(1);
     const activeRO = resizeObservers[resizeObservers.length - 1]!;
@@ -604,8 +586,8 @@ describe('AG-25 Extended Split Dock (Bottom/Right, 4-Step Ratio Presets, Compact
     expect(fitAddon.fitCalls).toBeGreaterThan(callsBeforeRO);
     expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length).toBeGreaterThan(resizeBeforeRO);
 
-    // Disable fitToWeb -> ResizeObserver MUST NOT trigger fit or send resize
-    await fitBtn!.trigger('click');
+    // Switch to watch mode -> ResizeObserver MUST NOT trigger fit or send resize
+    await wrapper.find('[data-testid="terminal-control-toggle"]').trigger('click');
     await flushPromises();
     const callsOff = fitAddon.fitCalls;
     const resizeOff = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
@@ -637,52 +619,29 @@ describe('AG-25 Extended Split Dock (Bottom/Right, 4-Step Ratio Presets, Compact
     const closeBtnInRow1 = headerRow.find('button[aria-label*="닫기"]');
     expect(closeBtnInRow1.exists(), 'Close button [✕] must be pinned in Row 1 <header>').toBe(true);
 
-    // 3. Before WS ready (connecting state): Row 1 must NOT show stale cols×rows or [창 맞춤] before dimensions are known
+    // 3. After ready, size badge shows cols×rows and clicking it re-fits in control mode
+    const term = terminalInstances[terminalInstances.length - 1]!;
+    if (term.openedEl) {
+      Object.defineProperty(term.openedEl, 'clientWidth', { configurable: true, value: 900 });
+      Object.defineProperty(term.openedEl, 'clientHeight', { configurable: true, value: 400 });
+    }
     const ws = wsInstances[0]!;
-    const quickFitBeforeReady = headerRow.findAll('button').find((b) => b.text().includes('창 맞춤'));
-    expect(
-      quickFitBeforeReady,
-      'DEFECT: [창 맞춤] button should not be shown before terminal connects and receives host cols×rows',
-    ).toBeUndefined();
-
-    // 4. After ready (fitToWeb=false): [창 맞춤] button appears in Row 1 with cols×rows
     ws.simulateOpen();
     ws.simulateMessage({ type: 'ready', cols: 112, rows: 34 });
     await flushPromises();
 
-    expect(headerRow.text()).toContain('112×34');
-    const quickFitBtn = headerRow.findAll('button').find((b) => b.text().includes('창 맞춤'));
-    expect(quickFitBtn, 'Row 1 must show 1-click [창 맞춤] prompt when fitToWeb=false').toBeDefined();
-
-    // 5. Clicking [창 맞춤] turns on fitToWeb=true, persists localStorage, sends resize, and hides [창 맞춤]!
-    await quickFitBtn!.trigger('click');
+    const sizeBadge = wrapper.find('[data-testid="terminal-size-badge"]');
+    expect(sizeBadge.exists()).toBe(true);
+    const countBeforeBadge = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
+    await sizeBadge.trigger('click');
     await flushPromises();
+    expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length).toBeGreaterThan(countBeforeBadge);
 
-    expect(localStorage.getItem('guard-web-terminal-fit-to-web')).toBe('true');
-    const resizeFrames = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize');
-    expect(resizeFrames.length).toBeGreaterThanOrEqual(1);
-    const quickFitAfter = headerRow.findAll('button').find((b) => b.text().includes('창 맞춤'));
-    expect(quickFitAfter, '[창 맞춤] button must hide once fitToWeb=true').toBeUndefined();
-
-    // 6. 2ND-ORDER AG25-DEF-2: Turn fitToWeb back OFF (so [창 맞춤] reappears), then simulate session exit -> [창 맞춤] MUST hide even though cols/rows > 0!
-    const fitToggleBtn = wrapper.findAll('button').find((b) => b.text().includes('웹 크기 맞춤'));
-    await fitToggleBtn!.trigger('click');
-    await flushPromises();
-    expect(headerRow.findAll('button').find((b) => b.text().includes('창 맞춤'))).toBeDefined();
-
-    ws.simulateMessage({ type: 'exit', reason: 'session_closed' });
-    await flushPromises();
-    expect(
-      headerRow.findAll('button').find((b) => b.text().includes('창 맞춤')),
-      '[창 맞춤] button must hide after session exits (closed state)',
-    ).toBeUndefined();
-
-    // 7. 2ND-ORDER border accent check: right-dock control vs watch mode swaps border-status-info cleanly without border-t
+    // 4. Right-dock control vs watch mode swaps border-status-info cleanly without border-t
     const region = wrapper.find('[role="region"]');
     expect(region.classes().some((c) => c.startsWith('border-l'))).toBe(true);
     expect(region.classes()).toContain('border-status-info');
-    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
-    await watchBtn!.trigger('click');
+    await wrapper.find('[data-testid="terminal-control-toggle"]').trigger('click');
     await flushPromises();
     expect(region.classes().some((c) => c.startsWith('border-l'))).toBe(true);
     expect(region.classes().some((c) => c.startsWith('border-t'))).toBe(false);
@@ -761,12 +720,13 @@ describe('AG-25 Control Mode, Focus Policy, Fit-to-Web Restoration & Cross-Vault
     await flushPromises();
     expect(ws2.sent).toHaveLength(1);
 
-    // 5. Switch to 관전 모드 -> persists 'watch' in localStorage, blocks input & Ctrl+C, enables Escape close, does NOT focus!
+    // 5. Switch to 관전 모드 via single toggle -> persists 'watch' in localStorage, blocks input & Ctrl+C, enables Escape close, does NOT focus!
     const focusBeforeWatch = termAfterTab.focused;
-    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
-    expect(watchBtn).toBeDefined();
-    await watchBtn!.trigger('click');
+    const controlToggle = wrapper.find('[data-testid="terminal-control-toggle"]');
+    expect(controlToggle.exists()).toBe(true);
+    await controlToggle.trigger('click');
     await flushPromises();
+    expect(controlToggle.text()).toContain('관전');
 
     expect(localStorage.getItem('guard-web-terminal-control-mode')).toBe('watch');
     expect(termAfterTab.focused).toBe(focusBeforeWatch);
@@ -803,14 +763,14 @@ describe('AG-25 Control Mode, Focus Policy, Fit-to-Web Restoration & Cross-Vault
     await flushPromises();
     expect(ws3.sent, 'Persisted watch preference must survive close & reopen').toHaveLength(0);
 
-    // 7. Clicking '직접 제어' button explicitly switches to control, persists 'control', AND focuses xterm!
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    expect(controlBtn).toBeDefined();
-    await controlBtn!.trigger('click');
+    // 7. Clicking control toggle explicitly switches to control, persists 'control', AND focuses xterm!
+    const controlToggle2 = wrapper.find('[data-testid="terminal-control-toggle"]');
+    expect(controlToggle2.exists()).toBe(true);
+    await controlToggle2.trigger('click');
     await flushPromises();
 
     expect(localStorage.getItem('guard-web-terminal-control-mode')).toBe('control');
-    expect(term3.focused, 'Explicit click on 직접 제어 button must focus xterm').toBeGreaterThanOrEqual(1);
+    expect(term3.focused, 'Explicit click on control toggle to enter control mode must focus xterm').toBeGreaterThanOrEqual(1);
 
     wrapper.unmount();
   });
@@ -850,9 +810,8 @@ describe('AG-25 Control Mode, Focus Policy, Fit-to-Web Restoration & Cross-Vault
       'Cross-vault safety reset must only reset in-memory state, not overwrite user localStorage preference',
     ).toBe('control');
 
-    // Re-enable control on vault-b
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    await controlBtn!.trigger('click');
+    // Re-enable control on vault-b via single toggle
+    await wrapper.find('[data-testid="terminal-control-toggle"]').trigger('click');
     await flushPromises();
 
     // Case B: App.vue real flow — drawer closes AND vaultId switches (vault-b -> vault-c), THEN user opens drawer on vault-c!
@@ -880,10 +839,7 @@ describe('AG-25 Control Mode, Focus Policy, Fit-to-Web Restoration & Cross-Vault
     wrapper.unmount();
   });
 
-  it('ADVERSARIAL: fitToWeb persists in localStorage, preserves true hostCols/hostRows across server size echo while fitToWeb=true, and restores (hostCols×hostRows) on true->false WITHOUT sending extra resize frame', async () => {
-    // 1. Pre-persisted fitToWeb='true' in localStorage!
-    localStorage.setItem('guard-web-terminal-fit-to-web', 'true');
-
+  it('ADVERSARIAL: control mode auto-fits on ready, syncs external size frame without echo loop, and watch mode never sends resize (AG-26)', async () => {
     const wrapper = mount(TerminalDrawer, {
       attachTo: document.body,
       props: { open: true, sessionId: 'dev-1111aaaa', sessions, vaultId: 'v1' },
@@ -892,86 +848,37 @@ describe('AG-25 Control Mode, Focus Policy, Fit-to-Web Restoration & Cross-Vault
     await nextTick();
     await flushPromises();
 
+    const term = terminalInstances[terminalInstances.length - 1]!;
+    if (term.openedEl) {
+      Object.defineProperty(term.openedEl, 'clientWidth', { configurable: true, value: 900 });
+      Object.defineProperty(term.openedEl, 'clientHeight', { configurable: true, value: 400 });
+    }
+
     const ws = wsInstances[0]!;
     ws.simulateOpen();
-    // Server sends initial host dimensions 96×28
     ws.simulateMessage({ type: 'ready', cols: 96, rows: 28 });
     await flushPromises();
 
-    // Because persisted fitToWeb=true, drawer MUST auto-fit and send resize frame right after ready!
+    // Control mode auto-fits & sends resize right after ready
     const initialResizes = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize');
-    expect(initialResizes.length, 'Persisted fitToWeb=true must auto-fit & send resize on ready').toBeGreaterThanOrEqual(1);
-    const fittedCols = initialResizes[0]!.cols as number;
-    const fittedRows = initialResizes[0]!.rows as number;
+    expect(initialResizes.length, 'control mode must auto-fit & send resize on ready').toBeGreaterThanOrEqual(1);
 
-    // Server echoes back the web-fitted size as a { type: 'size' } frame while fitToWeb=true!
-    ws.simulateMessage({ type: 'size', cols: fittedCols, rows: fittedRows });
-    await flushPromises();
-
-    // Now user toggles fitToWeb OFF (true -> false)
-    const resizeCountBeforeOff = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
-    const fitBtn = wrapper.findAll('button').find((b) => b.text().includes('웹 크기 맞춤'));
-    expect(fitBtn).toBeDefined();
-    await fitBtn!.trigger('click');
-    await flushPromises();
-
-    expect(localStorage.getItem('guard-web-terminal-fit-to-web')).toBe('false');
-
-    // MUST NOT send any extra resize frame to host when turning fitToWeb OFF!
-    const resizeCountAfterOff = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
-    expect(resizeCountAfterOff, 'Turning fitToWeb OFF must NOT send resize frame to host').toBe(resizeCountBeforeOff);
-
-    // MUST restore local xterm to original host dimensions (96×28), NOT the echoed fitted dimensions!
-    const term = terminalInstances[terminalInstances.length - 1]!;
-    expect(
-      term.resizedCalls[term.resizedCalls.length - 1],
-      `DEFECT: Turning fitToWeb OFF restored (${term.cols}×${term.rows}) instead of original host size (96×28) after server size echo!`,
-    ).toEqual({ cols: 96, rows: 28 });
-
-    // While fitToWeb=false, a genuine host resize { type: 'size', cols: 115, rows: 32 } updates hostCols/hostRows!
+    // External size frame from host updates xterm display WITHOUT sending echo resize back!
+    const countBeforeExternal = initialResizes.length;
     ws.simulateMessage({ type: 'size', cols: 115, rows: 32 });
     await flushPromises();
     expect(term.resizedCalls[term.resizedCalls.length - 1]).toEqual({ cols: 115, rows: 32 });
+    expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize')).toHaveLength(countBeforeExternal);
 
-    // Turn fitToWeb ON -> server echoes fitted size -> turn OFF -> restores NEW host size (115×32)!
-    await fitBtn!.trigger('click');
+    // Switching to watch mode MUST NOT send resize frame
+    await wrapper.find('[data-testid="terminal-control-toggle"]').trigger('click');
     await flushPromises();
-    const latestResize = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').pop()!;
-    ws.simulateMessage({ type: 'size', cols: latestResize.cols, rows: latestResize.rows });
-    await flushPromises();
-
-    await fitBtn!.trigger('click');
-    await flushPromises();
-    expect(term.resizedCalls[term.resizedCalls.length - 1]).toEqual({ cols: 115, rows: 32 });
-
-    // Switch to session 2 while fitToWeb=true -> ready(140×45) -> echo fitted size -> turn OFF -> restores Session 2's (140×45), NOT Session 1's (115×32)!
-    await fitBtn!.trigger('click');
-    await flushPromises();
-    await wrapper.setProps({ sessionId: 'test-2222bbbb' });
-    await flushPromises();
-    await nextTick();
-    await flushPromises();
-
-    const ws2 = wsInstances[1]!;
-    ws2.simulateOpen();
-    ws2.simulateMessage({ type: 'ready', cols: 140, rows: 45 });
-    await flushPromises();
-    const s2Resize = ws2.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').pop()!;
-    ws2.simulateMessage({ type: 'size', cols: s2Resize.cols, rows: s2Resize.rows });
-    await flushPromises();
-
-    await fitBtn!.trigger('click');
-    await flushPromises();
-    const term2 = terminalInstances[terminalInstances.length - 1]!;
-    expect(
-      term2.resizedCalls[term2.resizedCalls.length - 1],
-      'Turning fitToWeb OFF on Session 2 must restore Session 2 host size (140×45)',
-    ).toEqual({ cols: 140, rows: 45 });
+    expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize')).toHaveLength(countBeforeExternal);
 
     wrapper.unmount();
   });
 
-  it('ADVERSARIAL: throwing localStorage does not crash any AG-25 control/fit/preset/dock toggle and reconnect does not auto-focus', async () => {
+  it('ADVERSARIAL: throwing localStorage does not crash any AG-26 control/resize/dock toggle and reconnect does not auto-focus', async () => {
     vi.stubGlobal('localStorage', {
       getItem: () => {
         throw new DOMException('Blocked', 'SecurityError');
@@ -998,20 +905,18 @@ describe('AG-25 Control Mode, Focus Policy, Fit-to-Web Restoration & Cross-Vault
     ws1.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
-    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
-    const fitBtn = wrapper.findAll('button').find((b) => b.text().includes('웹 크기 맞춤'));
-    const largeBtn = wrapper.findAll('button').find((b) => b.text().trim() === '크게');
-    const reconnectBtn = wrapper.findAll('button').find((b) => b.text().includes('재연결'));
+    const controlToggle = wrapper.find('[data-testid="terminal-control-toggle"]');
+    const handle = wrapper.find('[data-testid="terminal-resize-handle"]');
+    const reconnectBtn = wrapper.find('button[aria-label="재연결"]');
 
-    await watchBtn!.trigger('click');
-    await fitBtn!.trigger('click');
-    await largeBtn!.trigger('click');
+    await controlToggle.trigger('click');
+    await handle.trigger('keydown', { key: 'ArrowUp' });
     await flushPromises();
 
-    expect(wrapper.find('[role="region"]').classes()).toContain('h-2/3');
+    expect(handle.attributes('aria-valuenow')).toBe('55');
 
     // Reconnect preserves watch mode & does NOT auto-focus xterm
-    await reconnectBtn!.trigger('click');
+    await reconnectBtn.trigger('click');
     await flushPromises();
     await nextTick();
     await flushPromises();
@@ -1261,9 +1166,9 @@ describe('AG-25 App.vue Integration (Sidebar Re-Click Toggle, Dock Persistence, 
 
     expect(w1.find('main').element.parentElement!.className).toContain('flex-col');
 
-    // Switch to '우측' -> updates AppShell to flex-row and persists localStorage
-    const rightBtn = w1.find('[role="region"][aria-label*="터미널"]').findAll('button').find((b) => b.text().trim() === '우측');
-    await rightBtn!.trigger('click');
+    // Switch to 'right' via single dock toggle -> updates AppShell to flex-row and persists localStorage
+    const dockBtn = w1.find('[role="region"][aria-label*="터미널"]').find('[data-testid="terminal-dock-toggle"]');
+    await dockBtn.trigger('click');
     await flushPromises();
     expect(localStorage.getItem('guard-web-terminal-dock')).toBe('right');
     expect(w1.find('main').element.parentElement!.className).toContain('flex-row');
@@ -1282,7 +1187,7 @@ describe('AG-25 App.vue Integration (Sidebar Re-Click Toggle, Dock Persistence, 
     await flushPromises();
 
     expect(w2.find('main').element.parentElement!.className).toContain('flex-row');
-    expect(w2.find('[role="region"][aria-label*="터미널"]').classes()).toContain('w-1/2');
+    expect(w2.find('[role="region"][aria-label*="터미널"]').classes()).toContain('terminal-dock-right');
     w2.unmount();
   });
 

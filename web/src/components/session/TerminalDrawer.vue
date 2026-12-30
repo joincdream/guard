@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { Terminal as XtermTerminal } from '@xterm/xterm';
 import type { FitAddon as XtermFitAddon } from '@xterm/addon-fit';
 import {
@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Keyboard,
   Maximize2,
+  Minimize2,
   PanelBottom,
   PanelRight,
   RefreshCw,
@@ -31,41 +32,113 @@ import {
 } from '../../utils/terminalClient';
 import type { TerminalClientFrame } from '../../utils/terminalClient';
 
-type DrawerHeightPreset = 'small' | 'medium' | 'large' | 'full';
 type TerminalControlMode = 'watch' | 'control';
 type TerminalConnectionState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
 
-const HEIGHT_STORAGE_KEY = 'guard-web-terminal-height';
+interface TerminalSessionRuntime {
+  sessionId: string;
+  socket: WebSocket | null;
+  terminal: XtermTerminal | null;
+  fitAddon: XtermFitAddon | null;
+  resizeObserver: ResizeObserver | null;
+  containerEl: HTMLElement | null;
+  connectGen: number;
+  connectionState: TerminalConnectionState;
+  cols: number;
+  rows: number;
+  errorCode: string | null;
+  bannerMessage: string | null;
+  hasUnread: boolean;
+  armedForUnread: boolean;
+}
+
+interface RuntimeUIState {
+  connectionState: TerminalConnectionState;
+  cols: number;
+  rows: number;
+  errorCode: string | null;
+  bannerMessage: string | null;
+  hasUnread: boolean;
+}
+
+const BOTTOM_SIZE_STORAGE_KEY = 'guard-web-terminal-bottom-size';
+const RIGHT_SIZE_STORAGE_KEY = 'guard-web-terminal-right-size';
+const LEGACY_HEIGHT_STORAGE_KEY = 'guard-web-terminal-height';
 const CONTROL_MODE_STORAGE_KEY = 'guard-web-terminal-control-mode';
-const FIT_TO_WEB_STORAGE_KEY = 'guard-web-terminal-fit-to-web';
 const MAX_INPUT_CHUNK_BYTES = 16384;
 
-const HEIGHT_OPTIONS: readonly { id: DrawerHeightPreset; label: string }[] = [
-  { id: 'small', label: '작게' },
-  { id: 'medium', label: '보통' },
-  { id: 'large', label: '크게' },
-  { id: 'full', label: '전체' },
-] as const;
+const MIN_DOCK_PCT = 20;
+const MAX_DOCK_PCT = 85;
+const DEFAULT_DOCK_PCT = 50;
+const MIN_MAIN_PX = 200;
+const MIN_BOTTOM_PX = 140;
+const MIN_RIGHT_PX = 320;
+const KEYBOARD_STEP_PCT = 5;
+const DRAG_FIT_THROTTLE_MS = 60;
 
 const props = defineProps<TerminalDrawerProps>();
 const emit = defineEmits<TerminalDrawerEmits>();
 
-function isValidHeightPreset(raw: string | null): raw is DrawerHeightPreset {
-  return raw === 'small' || raw === 'medium' || raw === 'large' || raw === 'full';
+function clampPctRange(value: number): number {
+  return Math.round(Math.min(MAX_DOCK_PCT, Math.max(MIN_DOCK_PCT, value)));
 }
 
-function readInitialHeightPreset(): DrawerHeightPreset {
+function clampDockPct(rawPct: number, parentDimPx: number, axis: TerminalDockPosition): number {
+  let minPct = MIN_DOCK_PCT;
+  let maxPct = MAX_DOCK_PCT;
+  if (parentDimPx > 0) {
+    const minTermPx = axis === 'right' ? MIN_RIGHT_PX : MIN_BOTTOM_PX;
+    const minByPx = (minTermPx / parentDimPx) * 100;
+    const maxByPx = ((parentDimPx - MIN_MAIN_PX) / parentDimPx) * 100;
+    if (maxByPx >= minByPx) {
+      const nextMin = Math.max(minPct, minByPx);
+      const nextMax = Math.min(maxPct, maxByPx);
+      if (nextMin <= nextMax) {
+        minPct = nextMin;
+        maxPct = nextMax;
+      }
+    }
+  }
+  return Math.round(Math.min(maxPct, Math.max(minPct, rawPct)));
+}
+
+function readInitialDockSize(axis: TerminalDockPosition): number {
+  const storageKey = axis === 'right' ? RIGHT_SIZE_STORAGE_KEY : BOTTOM_SIZE_STORAGE_KEY;
   try {
     if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
-      const saved = globalThis.localStorage.getItem(HEIGHT_STORAGE_KEY);
-      if (isValidHeightPreset(saved)) {
-        return saved;
+      const saved = globalThis.localStorage.getItem(storageKey);
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed)) {
+          return clampPctRange(parsed);
+        }
+      }
+      const legacy = globalThis.localStorage.getItem(LEGACY_HEIGHT_STORAGE_KEY);
+      if (legacy === 'small') {
+        return axis === 'right' ? 40 : 33;
+      }
+      if (legacy === 'large') {
+        return axis === 'right' ? 60 : 67;
+      }
+      if (legacy === 'medium' || legacy === 'full') {
+        return DEFAULT_DOCK_PCT;
       }
     }
   } catch {
-    // Fallback to medium when storage is unavailable or restricted.
+    // Fallback to default when storage is unavailable or restricted.
   }
-  return 'medium';
+  return DEFAULT_DOCK_PCT;
+}
+
+function persistDockSize(axis: TerminalDockPosition, pct: number): void {
+  const storageKey = axis === 'right' ? RIGHT_SIZE_STORAGE_KEY : BOTTOM_SIZE_STORAGE_KEY;
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      globalThis.localStorage.setItem(storageKey, String(pct));
+    }
+  } catch {
+    // Ignore storage write failures in restricted environments.
+  }
 }
 
 function readInitialControlMode(): TerminalControlMode {
@@ -82,35 +155,22 @@ function readInitialControlMode(): TerminalControlMode {
   return 'control';
 }
 
-function readInitialFitToWeb(): boolean {
-  try {
-    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
-      return globalThis.localStorage.getItem(FIT_TO_WEB_STORAGE_KEY) === 'true';
-    }
-  } catch {
-    // Fallback to false when storage is unavailable or restricted.
-  }
-  return false;
-}
-
-const heightPreset = ref<DrawerHeightPreset>(readInitialHeightPreset());
+const bottomSizePct = ref<number>(readInitialDockSize('bottom'));
+const rightSizePct = ref<number>(readInitialDockSize('right'));
+const isFullscreen = ref<boolean>(false);
+const isDragging = ref<boolean>(false);
 const controlMode = ref<TerminalControlMode>(readInitialControlMode());
-const fitToWeb = ref<boolean>(readInitialFitToWeb());
-const connectionState = ref<TerminalConnectionState>('idle');
-const cols = ref<number>(80);
-const rows = ref<number>(24);
-const hostCols = ref<number>(80);
-const hostRows = ref<number>(24);
-const errorCode = ref<string | null>(null);
-const bannerMessage = ref<string | null>(null);
-const terminalContainerRef = ref<HTMLElement | null>(null);
 
-let activeSocket: WebSocket | null = null;
-let xtermInstance: XtermTerminal | null = null;
-let fitAddonInstance: XtermFitAddon | null = null;
-let resizeObserver: ResizeObserver | null = null;
+const drawerRef = ref<HTMLElement | null>(null);
+const mountedSessionIds = ref<string[]>([]);
+const runtimeMeta = reactive<Record<string, RuntimeUIState>>({});
+
+const runtimes = new Map<string, TerminalSessionRuntime>();
+const containerEls = new Map<string, HTMLElement>();
+
 let themeObserver: MutationObserver | null = null;
-let connectGen = 0;
+let dragFitTimer: ReturnType<typeof setTimeout> | null = null;
+let globalConnectSeq = 0;
 
 const sessionLabels = computed(() => buildSidebarSessionLabels(props.sessions));
 
@@ -125,36 +185,47 @@ const effectiveDockPosition = computed<TerminalDockPosition>(() =>
   props.dockPosition === 'right' ? 'right' : 'bottom',
 );
 
+const isRightDocked = computed<boolean>(
+  () => !isFullscreen.value && effectiveDockPosition.value === 'right',
+);
+
+const currentDockSizePct = computed<number>(() =>
+  effectiveDockPosition.value === 'right' ? rightSizePct.value : bottomSizePct.value,
+);
+
+const activeMeta = computed<RuntimeUIState>(() => {
+  const sid = props.sessionId?.trim() ?? '';
+  const meta = sid ? runtimeMeta[sid] : undefined;
+  return (
+    meta ?? {
+      connectionState: 'idle',
+      cols: 80,
+      rows: 24,
+      errorCode: null,
+      bannerMessage: null,
+      hasUnread: false,
+    }
+  );
+});
+
+const connectionState = computed<TerminalConnectionState>(() => activeMeta.value.connectionState);
+const cols = computed<number>(() => activeMeta.value.cols);
+const rows = computed<number>(() => activeMeta.value.rows);
+const errorCode = computed<string | null>(() => activeMeta.value.errorCode);
+const bannerMessage = computed<string | null>(() => activeMeta.value.bannerMessage);
+
 const drawerLayoutClass = computed<string>(() => {
-  if (heightPreset.value === 'full') {
-    return 'fixed inset-0 z-40 h-full shadow-2xl';
+  if (isFullscreen.value) {
+    return 'fixed inset-0 z-40 h-full flex-col shadow-2xl';
   }
   if (effectiveDockPosition.value === 'right') {
-    switch (heightPreset.value) {
-      case 'small':
-        return 'shrink-0 w-2/5';
-      case 'large':
-        return 'shrink-0 w-3/5';
-      case 'medium':
-      default:
-        return 'shrink-0 w-1/2';
-    }
+    return 'shrink-0 flex-row terminal-dock-right';
   }
-  switch (heightPreset.value) {
-    case 'small':
-      return 'shrink-0 h-1/3';
-    case 'large':
-      return 'shrink-0 h-2/3';
-    case 'medium':
-    default:
-      return 'shrink-0 h-1/2';
-  }
+  return 'shrink-0 flex-col terminal-dock-bottom';
 });
 
 const drawerBorderClass = computed<string>(() => {
-  const isRightDocked =
-    heightPreset.value !== 'full' && effectiveDockPosition.value === 'right';
-  if (isRightDocked) {
+  if (isRightDocked.value) {
     return controlMode.value === 'control'
       ? 'border-l-2 border-status-info'
       : 'border-l border-border-strong';
@@ -199,27 +270,51 @@ const canSendControlInput = computed<boolean>(
   () => connectionState.value === 'connected' && controlMode.value === 'control',
 );
 
-function setHeightPreset(next: DrawerHeightPreset): void {
-  heightPreset.value = next;
-  try {
-    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
-      globalThis.localStorage.setItem(HEIGHT_STORAGE_KEY, next);
-    }
-  } catch {
-    // Ignore storage write failures in restricted environments.
+const canRefitActive = computed<boolean>(
+  () => connectionState.value === 'connected' && controlMode.value === 'control',
+);
+
+function hasUnreadForSession(sid: string): boolean {
+  return Boolean(runtimeMeta[sid]?.hasUnread);
+}
+
+function syncRuntimeMeta(runtime: TerminalSessionRuntime): void {
+  runtimeMeta[runtime.sessionId] = {
+    connectionState: runtime.connectionState,
+    cols: runtime.cols,
+    rows: runtime.rows,
+    errorCode: runtime.errorCode,
+    bannerMessage: runtime.bannerMessage,
+    hasUnread: runtime.hasUnread,
+  };
+}
+
+function applyDrawerSizeCssVars(): void {
+  const el = drawerRef.value;
+  if (!el) {
+    return;
   }
-  if (fitToWeb.value) {
-    void nextTick(() => {
-      syncWebFitSize();
-    });
+  el.style.setProperty('--terminal-drawer-height', `${bottomSizePct.value}%`);
+  el.style.setProperty('--terminal-drawer-width', `${rightSizePct.value}%`);
+}
+
+function setSessionContainerRef(sid: string, el: HTMLElement | null): void {
+  if (el) {
+    containerEls.set(sid, el);
+    const rt = runtimes.get(sid);
+    if (rt) {
+      rt.containerEl = el;
+    }
+  } else {
+    containerEls.delete(sid);
   }
 }
 
-function sendClientFrame(frame: TerminalClientFrame): void {
-  if (!activeSocket || activeSocket.readyState !== WebSocket.OPEN) {
+function sendClientFrame(runtime: TerminalSessionRuntime, frame: TerminalClientFrame): void {
+  if (!runtime.socket || runtime.socket.readyState !== WebSocket.OPEN) {
     return;
   }
-  activeSocket.send(JSON.stringify(frame));
+  runtime.socket.send(JSON.stringify(frame));
 }
 
 function encodeBytesBase64(bytes: Uint8Array): string {
@@ -230,13 +325,17 @@ function encodeBytesBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function sendRawInput(data: string): void {
-  if (!canSendControlInput.value || data === '') {
+function sendRawInputForSession(sid: string, data: string): void {
+  if (controlMode.value !== 'control' || data === '') {
+    return;
+  }
+  const runtime = runtimes.get(sid);
+  if (!runtime || runtime.connectionState !== 'connected') {
     return;
   }
   const bytes = new TextEncoder().encode(data);
   if (bytes.length <= MAX_INPUT_CHUNK_BYTES) {
-    sendClientFrame({
+    sendClientFrame(runtime, {
       type: 'input',
       data: encodeBase64Utf8(data),
     });
@@ -253,7 +352,7 @@ function sendRawInput(data: string): void {
         end = Math.min(offset + MAX_INPUT_CHUNK_BYTES, bytes.length);
       }
     }
-    sendClientFrame({
+    sendClientFrame(runtime, {
       type: 'input',
       data: encodeBytesBase64(bytes.subarray(offset, end)),
     });
@@ -262,25 +361,40 @@ function sendRawInput(data: string): void {
 }
 
 function handleSendCtrlC(): void {
-  if (!canSendControlInput.value) {
+  const sid = props.sessionId?.trim() ?? '';
+  if (!sid || !canSendControlInput.value) {
     return;
   }
-  sendRawInput('\x03');
-  xtermInstance?.focus();
+  sendRawInputForSession(sid, '\x03');
+  runtimes.get(sid)?.terminal?.focus();
 }
 
-function syncWebFitSize(): void {
-  if (!fitToWeb.value || !fitAddonInstance || !xtermInstance) {
+function syncWebFitSize(sid: string): void {
+  if (!props.open || sid !== props.sessionId || controlMode.value !== 'control') {
+    return;
+  }
+  const runtime = runtimes.get(sid);
+  if (
+    !runtime ||
+    runtime.connectionState !== 'connected' ||
+    !runtime.fitAddon ||
+    !runtime.terminal ||
+    !runtime.containerEl
+  ) {
+    return;
+  }
+  if (runtime.containerEl.clientWidth <= 0 || runtime.containerEl.clientHeight <= 0) {
     return;
   }
   try {
-    fitAddonInstance.fit();
-    const nextCols = xtermInstance.cols;
-    const nextRows = xtermInstance.rows;
+    runtime.fitAddon.fit();
+    const nextCols = runtime.terminal.cols;
+    const nextRows = runtime.terminal.rows;
     if (nextCols > 0 && nextRows > 0) {
-      cols.value = nextCols;
-      rows.value = nextRows;
-      sendClientFrame({
+      runtime.cols = nextCols;
+      runtime.rows = nextRows;
+      syncRuntimeMeta(runtime);
+      sendClientFrame(runtime, {
         type: 'resize',
         cols: nextCols,
         rows: nextRows,
@@ -291,73 +405,209 @@ function syncWebFitSize(): void {
   }
 }
 
-function setFitToWeb(next: boolean): void {
-  fitToWeb.value = next;
-  try {
-    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
-      globalThis.localStorage.setItem(FIT_TO_WEB_STORAGE_KEY, String(next));
-    }
-  } catch {
-    // Ignore storage write failures in restricted environments.
+function syncActiveWebFitSize(): void {
+  const sid = props.sessionId?.trim() ?? '';
+  if (!sid) {
+    return;
   }
-  if (next) {
-    void nextTick(() => {
-      syncWebFitSize();
-    });
+  syncWebFitSize(sid);
+}
+
+function clearDragFitTimer(): void {
+  if (dragFitTimer !== null) {
+    clearTimeout(dragFitTimer);
+    dragFitTimer = null;
+  }
+}
+
+function scheduleThrottledFit(): void {
+  if (controlMode.value !== 'control' || dragFitTimer !== null) {
+    return;
+  }
+  dragFitTimer = setTimeout(() => {
+    dragFitTimer = null;
+    syncActiveWebFitSize();
+  }, DRAG_FIT_THROTTLE_MS);
+}
+
+function setDockSizeForAxis(axis: TerminalDockPosition, pct: number, persist: boolean): void {
+  const clamped = clampPctRange(pct);
+  if (axis === 'right') {
+    rightSizePct.value = clamped;
   } else {
-    cols.value = hostCols.value;
-    rows.value = hostRows.value;
-    if (xtermInstance && hostCols.value > 0 && hostRows.value > 0) {
-      xtermInstance.resize(hostCols.value, hostRows.value);
-    }
+    bottomSizePct.value = clamped;
+  }
+  applyDrawerSizeCssVars();
+  if (persist) {
+    persistDockSize(axis, clamped);
   }
 }
 
-function handleToggleFitToWeb(): void {
-  setFitToWeb(!fitToWeb.value);
+function handleResizePointerMove(event: PointerEvent): void {
+  if (!isDragging.value || isFullscreen.value) {
+    return;
+  }
+  const parentRect = drawerRef.value?.parentElement?.getBoundingClientRect();
+  if (!parentRect) {
+    return;
+  }
+  const axis = effectiveDockPosition.value;
+  if (axis === 'right') {
+    if (parentRect.width <= 0) {
+      return;
+    }
+    const rawPct = ((parentRect.right - event.clientX) / parentRect.width) * 100;
+    const nextPct = clampDockPct(rawPct, parentRect.width, 'right');
+    rightSizePct.value = nextPct;
+  } else {
+    if (parentRect.height <= 0) {
+      return;
+    }
+    const rawPct = ((parentRect.bottom - event.clientY) / parentRect.height) * 100;
+    const nextPct = clampDockPct(rawPct, parentRect.height, 'bottom');
+    bottomSizePct.value = nextPct;
+  }
+  applyDrawerSizeCssVars();
+  scheduleThrottledFit();
 }
 
-function handleSetControlMode(mode: TerminalControlMode): void {
-  controlMode.value = mode;
+function stopResizeDrag(): void {
+  if (!isDragging.value) {
+    return;
+  }
+  isDragging.value = false;
+  globalThis.removeEventListener('pointermove', handleResizePointerMove);
+  globalThis.removeEventListener('pointerup', stopResizeDrag);
+  globalThis.removeEventListener('pointercancel', stopResizeDrag);
+  clearDragFitTimer();
+  const axis = effectiveDockPosition.value;
+  persistDockSize(axis, axis === 'right' ? rightSizePct.value : bottomSizePct.value);
+  void nextTick(() => {
+    syncActiveWebFitSize();
+  });
+}
+
+function handleResizePointerDown(event: PointerEvent): void {
+  if (isFullscreen.value) {
+    return;
+  }
+  if (event.button > 0) {
+    return;
+  }
+  event.preventDefault();
+  isDragging.value = true;
+  globalThis.addEventListener('pointermove', handleResizePointerMove);
+  globalThis.addEventListener('pointerup', stopResizeDrag);
+  globalThis.addEventListener('pointercancel', stopResizeDrag);
+}
+
+function handleResizeDoubleClick(): void {
+  if (isFullscreen.value) {
+    return;
+  }
+  const axis = effectiveDockPosition.value;
+  setDockSizeForAxis(axis, DEFAULT_DOCK_PCT, true);
+  void nextTick(() => {
+    syncActiveWebFitSize();
+  });
+}
+
+function handleResizeKeydown(event: KeyboardEvent): void {
+  if (isFullscreen.value) {
+    return;
+  }
+  const axis = effectiveDockPosition.value;
+  const current = axis === 'right' ? rightSizePct.value : bottomSizePct.value;
+  let next: number | null = null;
+
+  if (event.key === 'Enter' || event.key === 'Home') {
+    next = DEFAULT_DOCK_PCT;
+  } else if (axis === 'bottom') {
+    if (event.key === 'ArrowUp') {
+      next = current + KEYBOARD_STEP_PCT;
+    } else if (event.key === 'ArrowDown') {
+      next = current - KEYBOARD_STEP_PCT;
+    }
+  } else if (axis === 'right') {
+    if (event.key === 'ArrowLeft') {
+      next = current + KEYBOARD_STEP_PCT;
+    } else if (event.key === 'ArrowRight') {
+      next = current - KEYBOARD_STEP_PCT;
+    }
+  }
+
+  if (next === null) {
+    return;
+  }
+  event.preventDefault();
+  setDockSizeForAxis(axis, next, true);
+  void nextTick(() => {
+    syncActiveWebFitSize();
+  });
+}
+
+function handleToggleControlMode(): void {
+  const next: TerminalControlMode = controlMode.value === 'control' ? 'watch' : 'control';
+  controlMode.value = next;
   try {
     if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
-      globalThis.localStorage.setItem(CONTROL_MODE_STORAGE_KEY, mode);
+      globalThis.localStorage.setItem(CONTROL_MODE_STORAGE_KEY, next);
     }
   } catch {
     // Ignore storage write failures in restricted environments.
   }
-  if (mode === 'control') {
-    xtermInstance?.focus();
+  if (next === 'control') {
+    const sid = props.sessionId?.trim() ?? '';
+    if (sid) {
+      runtimes.get(sid)?.terminal?.focus();
+    }
+    void nextTick(() => {
+      syncActiveWebFitSize();
+    });
   }
+}
+
+function handleToggleDockPosition(): void {
+  const next: TerminalDockPosition = effectiveDockPosition.value === 'right' ? 'bottom' : 'right';
+  if (isFullscreen.value) {
+    isFullscreen.value = false;
+  }
+  emit('changeDockPosition', next);
+  void nextTick(() => {
+    applyDrawerSizeCssVars();
+    syncActiveWebFitSize();
+  });
+}
+
+function handleToggleFullscreen(): void {
+  isFullscreen.value = !isFullscreen.value;
+  void nextTick(() => {
+    applyDrawerSizeCssVars();
+    syncActiveWebFitSize();
+  });
 }
 
 function handleFocusTerminalCanvas(): void {
-  xtermInstance?.focus();
-}
-
-function handleChangeDockPosition(position: TerminalDockPosition): void {
-  if (effectiveDockPosition.value === position) {
+  const sid = props.sessionId?.trim() ?? '';
+  if (!sid) {
     return;
   }
-  emit('changeDockPosition', position);
-  if (fitToWeb.value) {
-    void nextTick(() => {
-      syncWebFitSize();
-    });
+  runtimes.get(sid)?.terminal?.focus();
+}
+
+function applyThemeToAllRuntimes(): void {
+  const theme = readTerminalTheme();
+  for (const runtime of runtimes.values()) {
+    if (runtime.terminal) {
+      runtime.terminal.options.theme = theme;
+    }
   }
 }
 
-function applyTerminalTheme(): void {
-  if (!xtermInstance) {
-    return;
-  }
-  xtermInstance.options.theme = readTerminalTheme();
-}
-
-function closeSocketOnly(): void {
-  if (activeSocket) {
-    const sock = activeSocket;
-    activeSocket = null;
+function closeRuntimeSocket(runtime: TerminalSessionRuntime): void {
+  if (runtime.socket) {
+    const sock = runtime.socket;
+    runtime.socket = null;
     sock.onopen = null;
     sock.onmessage = null;
     sock.onerror = null;
@@ -370,69 +620,108 @@ function closeSocketOnly(): void {
   }
 }
 
-function disposeTerminalResources(): void {
-  closeSocketOnly();
-  if (resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
+function disposeSessionRuntime(sid: string, removeFromMounted: boolean): void {
+  const runtime = runtimes.get(sid);
+  if (runtime) {
+    runtime.connectGen += 1;
+    closeRuntimeSocket(runtime);
+    if (runtime.resizeObserver) {
+      runtime.resizeObserver.disconnect();
+      runtime.resizeObserver = null;
+    }
+    if (runtime.terminal) {
+      runtime.terminal.dispose();
+      runtime.terminal = null;
+    }
+    runtime.fitAddon = null;
+    runtime.containerEl = null;
+    runtimes.delete(sid);
   }
-  if (themeObserver) {
-    themeObserver.disconnect();
-    themeObserver = null;
+  delete runtimeMeta[sid];
+  if (removeFromMounted) {
+    mountedSessionIds.value = mountedSessionIds.value.filter((id) => id !== sid);
+    containerEls.delete(sid);
   }
-  if (xtermInstance) {
-    xtermInstance.dispose();
-    xtermInstance = null;
-  }
-  fitAddonInstance = null;
 }
 
-async function connectSession(): Promise<void> {
-  const sid = props.sessionId?.trim() ?? '';
-  connectGen += 1;
-  const currentGen = connectGen;
+function disposeAllRuntimes(): void {
+  const ids = Array.from(runtimes.keys());
+  for (const sid of ids) {
+    disposeSessionRuntime(sid, false);
+  }
+  mountedSessionIds.value = [];
+  containerEls.clear();
+  for (const key of Object.keys(runtimeMeta)) {
+    delete runtimeMeta[key];
+  }
+}
 
-  disposeTerminalResources();
-  errorCode.value = null;
-  bannerMessage.value = null;
-
+async function connectSessionRuntime(sid: string): Promise<void> {
   if (!props.open || sid === '') {
-    connectionState.value = 'idle';
     return;
   }
 
-  connectionState.value = 'connecting';
+  disposeSessionRuntime(sid, false);
+
+  if (!mountedSessionIds.value.includes(sid)) {
+    mountedSessionIds.value = [...mountedSessionIds.value, sid];
+  }
+
+  globalConnectSeq += 1;
+  const currentGen = globalConnectSeq;
+  const runtime: TerminalSessionRuntime = {
+    sessionId: sid,
+    socket: null,
+    terminal: null,
+    fitAddon: null,
+    resizeObserver: null,
+    containerEl: null,
+    connectGen: currentGen,
+    connectionState: 'connecting',
+    cols: 80,
+    rows: 24,
+    errorCode: null,
+    bannerMessage: null,
+    hasUnread: false,
+    armedForUnread: false,
+  };
+  runtimes.set(sid, runtime);
+  syncRuntimeMeta(runtime);
+
   await nextTick();
-  if (currentGen !== connectGen || !props.open) {
+  if (runtimes.get(sid) !== runtime || runtime.connectGen !== currentGen || !props.open) {
     return;
   }
 
-  const container = terminalContainerRef.value;
+  const container = containerEls.get(sid) ?? null;
   if (!container) {
-    connectionState.value = 'error';
-    bannerMessage.value = '터미널 컨테이너를 초기화할 수 없습니다.';
+    runtime.connectionState = 'error';
+    runtime.bannerMessage = '터미널 컨테이너를 초기화할 수 없습니다.';
+    syncRuntimeMeta(runtime);
     return;
   }
+  runtime.containerEl = container;
 
   let modules;
   try {
     modules = await loadXtermModules();
   } catch {
-    if (currentGen !== connectGen) {
+    if (runtimes.get(sid) !== runtime || runtime.connectGen !== currentGen) {
       return;
     }
-    connectionState.value = 'error';
-    bannerMessage.value = 'xterm.js 모듈을 불러오지 못했습니다.';
+    runtime.connectionState = 'error';
+    runtime.bannerMessage = 'xterm.js 모듈을 불러오지 못했습니다.';
+    syncRuntimeMeta(runtime);
     return;
   }
 
-  if (currentGen !== connectGen || !props.open) {
+  if (runtimes.get(sid) !== runtime || runtime.connectGen !== currentGen || !props.open) {
     return;
   }
 
   const term = new modules.Terminal({
-    cols: cols.value,
-    rows: rows.value,
+    cols: runtime.cols,
+    rows: runtime.rows,
     cursorBlink: true,
     convertEol: false,
     scrollback: 5000,
@@ -444,29 +733,18 @@ async function connectSession(): Promise<void> {
   term.loadAddon(fitAddon);
   term.open(container);
   term.onData((data: string) => {
-    sendRawInput(data);
+    sendRawInputForSession(sid, data);
   });
 
-  xtermInstance = term;
-  fitAddonInstance = fitAddon;
+  runtime.terminal = term;
+  runtime.fitAddon = fitAddon;
 
   if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
-      if (fitToWeb.value) {
-        syncWebFitSize();
-      }
+    const observer = new ResizeObserver(() => {
+      syncWebFitSize(sid);
     });
-    resizeObserver.observe(container);
-  }
-
-  if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
-    themeObserver = new MutationObserver(() => {
-      applyTerminalTheme();
-    });
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme'],
-    });
+    observer.observe(container);
+    runtime.resizeObserver = observer;
   }
 
   const wsUrl = buildTerminalWebSocketUrl(sid, props.vaultId);
@@ -474,15 +752,20 @@ async function connectSession(): Promise<void> {
   try {
     ws = new WebSocket(wsUrl);
   } catch {
-    connectionState.value = 'error';
-    bannerMessage.value = '터미널 WebSocket 연결을 생성하지 못했습니다.';
+    runtime.connectionState = 'error';
+    runtime.bannerMessage = '터미널 WebSocket 연결을 생성하지 못했습니다.';
+    syncRuntimeMeta(runtime);
     return;
   }
 
-  activeSocket = ws;
+  runtime.socket = ws;
 
   ws.onmessage = (event: MessageEvent) => {
-    if (currentGen !== connectGen || typeof event.data !== 'string') {
+    if (
+      runtimes.get(sid) !== runtime ||
+      runtime.connectGen !== currentGen ||
+      typeof event.data !== 'string'
+    ) {
       return;
     }
     const frame = parseTerminalServerFrame(event.data);
@@ -491,82 +774,111 @@ async function connectSession(): Promise<void> {
     }
     switch (frame.type) {
       case 'ready':
-        connectionState.value = 'connected';
-        errorCode.value = null;
-        bannerMessage.value = null;
-        hostCols.value = frame.cols;
-        hostRows.value = frame.rows;
-        if (fitToWeb.value) {
-          syncWebFitSize();
-        } else {
-          cols.value = frame.cols;
-          rows.value = frame.rows;
-          if (xtermInstance) {
-            xtermInstance.resize(frame.cols, frame.rows);
-          }
+        runtime.connectionState = 'connected';
+        runtime.errorCode = null;
+        runtime.bannerMessage = null;
+        runtime.cols = frame.cols;
+        runtime.rows = frame.rows;
+        runtime.terminal?.resize(frame.cols, frame.rows);
+        syncRuntimeMeta(runtime);
+        if (controlMode.value === 'control' && props.open && sid === props.sessionId) {
+          syncWebFitSize(sid);
         }
         break;
       case 'output':
-        if (xtermInstance && frame.data !== '') {
+        if (runtime.terminal && frame.data !== '') {
           try {
-            xtermInstance.write(decodeBase64ToBytes(frame.data));
+            const decoded = decodeBase64ToBytes(frame.data);
+            if (decoded.length > 0) {
+              runtime.terminal.write(decoded);
+              if (sid !== props.sessionId && runtime.armedForUnread && !runtime.hasUnread) {
+                runtime.hasUnread = true;
+                syncRuntimeMeta(runtime);
+              }
+            }
           } catch {
             // Ignore malformed base64 chunk.
           }
         }
         break;
       case 'size':
-        if (!fitToWeb.value) {
-          hostCols.value = frame.cols;
-          hostRows.value = frame.rows;
-          cols.value = frame.cols;
-          rows.value = frame.rows;
-          if (xtermInstance) {
-            xtermInstance.resize(frame.cols, frame.rows);
-          }
-        }
+        runtime.cols = frame.cols;
+        runtime.rows = frame.rows;
+        runtime.terminal?.resize(frame.cols, frame.rows);
+        syncRuntimeMeta(runtime);
         break;
       case 'exit':
-        connectionState.value = 'closed';
-        bannerMessage.value = '세션이 종료되었습니다. 마지막 터미널 화면이 유지됩니다.';
+        runtime.connectionState = 'closed';
+        runtime.bannerMessage = '세션이 종료되었습니다. 마지막 터미널 화면이 유지됩니다.';
+        syncRuntimeMeta(runtime);
         break;
       case 'error':
-        connectionState.value = 'error';
-        errorCode.value = frame.code ?? 'error';
+        runtime.connectionState = 'error';
+        runtime.errorCode = frame.code ?? 'error';
         if (frame.code === 'unsupported_launcher') {
-          bannerMessage.value =
+          runtime.bannerMessage =
             '구버전 guard 런처로 실행된 세션입니다. 세션을 재시작하면 실시간 웹 터미널을 사용할 수 있습니다.';
         } else {
-          bannerMessage.value = frame.message ?? '세션 터미널 연결 중 오류가 발생했습니다.';
+          runtime.bannerMessage = frame.message ?? '세션 터미널 연결 중 오류가 발생했습니다.';
         }
+        syncRuntimeMeta(runtime);
         break;
     }
   };
 
   ws.onerror = () => {
-    if (currentGen !== connectGen) {
+    if (runtimes.get(sid) !== runtime || runtime.connectGen !== currentGen) {
       return;
     }
-    if (connectionState.value !== 'error') {
-      connectionState.value = 'error';
-      bannerMessage.value = '터미널 WebSocket 연결에 실패했습니다.';
+    if (runtime.connectionState !== 'error') {
+      runtime.connectionState = 'error';
+      runtime.bannerMessage = '터미널 WebSocket 연결에 실패했습니다.';
+      syncRuntimeMeta(runtime);
     }
   };
 
   ws.onclose = () => {
-    if (currentGen !== connectGen) {
+    if (runtimes.get(sid) !== runtime || runtime.connectGen !== currentGen) {
       return;
     }
-    activeSocket = null;
-    if (connectionState.value !== 'error' && connectionState.value !== 'closed') {
-      connectionState.value = 'closed';
-      bannerMessage.value = '연결이 종료되었습니다.';
+    runtime.socket = null;
+    if (runtime.connectionState !== 'error' && runtime.connectionState !== 'closed') {
+      runtime.connectionState = 'closed';
+      runtime.bannerMessage = '연결이 종료되었습니다.';
+      syncRuntimeMeta(runtime);
     }
   };
 }
 
+function activateOrConnectSession(sid: string): void {
+  if (!props.open || sid === '') {
+    return;
+  }
+  const existing = runtimes.get(sid);
+  if (!existing) {
+    void connectSessionRuntime(sid);
+    return;
+  }
+  if (existing.hasUnread) {
+    existing.hasUnread = false;
+    syncRuntimeMeta(existing);
+  }
+  void nextTick(() => {
+    if (existing.terminal && typeof existing.terminal.refresh === 'function' && existing.terminal.rows > 0) {
+      existing.terminal.refresh(0, existing.terminal.rows - 1);
+    }
+    if (controlMode.value === 'control' && existing.connectionState === 'connected') {
+      syncWebFitSize(sid);
+    }
+  });
+}
+
 function handleReconnect(): void {
-  void connectSession();
+  const sid = props.sessionId?.trim() ?? '';
+  if (!sid || !props.open) {
+    return;
+  }
+  void connectSessionRuntime(sid);
 }
 
 function handleSelectTab(sessionId: string): void {
@@ -577,8 +889,8 @@ function handleSelectTab(sessionId: string): void {
 }
 
 function handleOpenSessionDetail(sessionId: string): void {
-  if (heightPreset.value === 'full') {
-    setHeightPreset('medium');
+  if (isFullscreen.value) {
+    isFullscreen.value = false;
   }
   emit('openSessionDetail', sessionId);
 }
@@ -604,337 +916,586 @@ function sessionTabDotClass(sess: SessionView): string {
 
 watch(
   [() => props.open, () => props.sessionId, () => props.vaultId],
-  ([nextOpen, , nextVaultId], [prevOpen, , prevVaultId]) => {
+  ([nextOpen, nextSessionId, nextVaultId], [prevOpen, prevSessionId, prevVaultId]) => {
     const vaultChanged =
       prevVaultId !== undefined &&
       nextVaultId !== prevVaultId &&
       (prevVaultId !== null || Boolean(prevOpen));
+
     if (vaultChanged) {
       controlMode.value = 'watch';
+      disposeAllRuntimes();
     }
-    if (nextOpen) {
-      void connectSession();
-    } else {
-      connectGen += 1;
-      disposeTerminalResources();
-      connectionState.value = 'idle';
-      errorCode.value = null;
-      bannerMessage.value = null;
+
+    if (!nextOpen) {
+      stopResizeDrag();
+      disposeAllRuntimes();
+      return;
+    }
+
+    const reopened = prevOpen === false && nextOpen === true;
+    if (reopened) {
+      isFullscreen.value = false;
+    }
+
+    const prevSid = prevSessionId?.trim() ?? '';
+    const nextSid = nextSessionId?.trim() ?? '';
+
+    if (prevOpen && prevSid !== '' && prevSid !== nextSid) {
+      const prevRuntime = runtimes.get(prevSid);
+      if (prevRuntime && prevRuntime.connectionState === 'connected') {
+        prevRuntime.armedForUnread = true;
+      }
+    }
+
+    void nextTick(() => {
+      applyDrawerSizeCssVars();
+    });
+
+    if (nextSid !== '') {
+      activateOrConnectSession(nextSid);
     }
   },
   { immediate: true },
 );
 
 watch(
+  () => props.sessions,
+  (sessions) => {
+    if (!props.open) {
+      return;
+    }
+    const activeIds = new Set(sessions.map((s) => s.id));
+    const currentSid = props.sessionId?.trim() ?? '';
+    for (const [sid, runtime] of runtimes.entries()) {
+      if (
+        sid !== currentSid &&
+        !activeIds.has(sid) &&
+        (runtime.connectionState === 'closed' || runtime.connectionState === 'error')
+      ) {
+        disposeSessionRuntime(sid, true);
+      }
+    }
+  },
+);
+
+watch(
   () => props.dockPosition,
   () => {
-    if (props.open && fitToWeb.value) {
-      void nextTick(() => {
-        syncWebFitSize();
-      });
+    if (!props.open) {
+      return;
     }
+    void nextTick(() => {
+      applyDrawerSizeCssVars();
+      syncActiveWebFitSize();
+    });
   },
 );
 
 watch(
   () => props.theme,
   () => {
-    applyTerminalTheme();
+    applyThemeToAllRuntimes();
   },
 );
 
 onMounted(() => {
   globalThis.addEventListener('keydown', handleKeydown);
+  if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
+    themeObserver = new MutationObserver(() => {
+      applyThemeToAllRuntimes();
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+  }
+  applyDrawerSizeCssVars();
 });
 
 onBeforeUnmount(() => {
   globalThis.removeEventListener('keydown', handleKeydown);
-  connectGen += 1;
-  disposeTerminalResources();
+  stopResizeDrag();
+  clearDragFitTimer();
+  if (themeObserver) {
+    themeObserver.disconnect();
+    themeObserver = null;
+  }
+  disposeAllRuntimes();
 });
 </script>
 
 <template>
   <section
     v-if="open"
+    ref="drawerRef"
     role="region"
     aria-label="실시간 세션 웹 터미널"
-    class="flex flex-col bg-surface"
-    :class="[drawerLayoutClass, drawerBorderClass]"
+    class="flex bg-surface"
+    :class="[drawerLayoutClass, drawerBorderClass, isDragging ? 'select-none' : '']"
   >
-    <!-- Row 1: Session Switcher Tabs & Connection Status + Pinned Close -->
-    <header class="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-2.5 py-1">
-      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-        <span class="inline-flex shrink-0 items-center gap-1 pr-1 text-code font-semibold text-fg-secondary">
-          <Terminal class="h-3.5 w-3.5 text-status-info" />
-          <span>터미널</span>
-        </span>
-        <button
-          v-for="sess in sessions"
-          :key="sess.id"
-          type="button"
-          class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-0.5 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-          :class="
-            sess.id === sessionId
-              ? 'border-border-strong bg-surface font-semibold text-fg-primary shadow-xs'
-              : 'border-transparent bg-transparent text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
-          "
-          :aria-pressed="sess.id === sessionId"
-          @click="handleSelectTab(sess.id)"
-        >
+    <!-- Split-Dock Resize Handle (Hidden in Fullscreen) -->
+    <div
+      v-if="!isFullscreen"
+      role="separator"
+      tabindex="0"
+      data-testid="terminal-resize-handle"
+      aria-label="터미널 크기 조절"
+      :aria-orientation="isRightDocked ? 'vertical' : 'horizontal'"
+      :aria-valuemin="MIN_DOCK_PCT"
+      :aria-valuemax="MAX_DOCK_PCT"
+      :aria-valuenow="currentDockSizePct"
+      title="드래그하여 크기 조절 (더블클릭 시 50% 복원)"
+      class="group flex shrink-0 select-none items-center justify-center transition-colors focus-visible:bg-status-info focus-visible:outline-none"
+      :class="[
+        isRightDocked ? 'h-full w-1.5 cursor-col-resize' : 'h-1.5 w-full cursor-row-resize',
+        isDragging ? 'bg-status-info' : 'bg-transparent hover:bg-status-info',
+      ]"
+      @pointerdown="handleResizePointerDown"
+      @dblclick="handleResizeDoubleClick"
+      @keydown="handleResizeKeydown"
+    >
+      <span
+        aria-hidden="true"
+        class="rounded-badge transition-colors"
+        :class="[
+          isRightDocked ? 'h-8 w-0.5' : 'h-0.5 w-8',
+          isDragging
+            ? 'bg-fg-on-accent'
+            : 'bg-border-strong group-hover:bg-fg-on-accent group-focus-visible:bg-fg-on-accent',
+        ]"
+      />
+    </div>
+
+    <!-- Main Terminal Drawer Content -->
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+      <!-- Adaptive Header: Bottom Dock / Fullscreen (1-Row Slim) -->
+      <header
+        v-if="!isRightDocked"
+        class="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-2.5 py-1"
+      >
+        <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <span
+            class="inline-flex shrink-0 items-center pr-0.5 text-status-info"
+            aria-hidden="true"
+          >
+            <Terminal class="h-3.5 w-3.5" />
+          </span>
+          <button
+            v-for="sess in sessions"
+            :key="sess.id"
+            type="button"
+            class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-0.5 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              sess.id === sessionId
+                ? 'border-border-strong bg-surface font-semibold text-fg-primary shadow-xs'
+                : 'border-transparent bg-transparent text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
+            "
+            :aria-pressed="sess.id === sessionId"
+            @click="handleSelectTab(sess.id)"
+          >
+            <span
+              class="h-2 w-2 shrink-0 rounded-badge"
+              :class="sessionTabDotClass(sess)"
+            />
+            <span>{{ sessionLabels.get(sess.id) ?? sess.mode.toUpperCase() }}</span>
+            <span class="text-fg-muted">{{ sess.id.slice(0, 6) }}</span>
+            <span
+              v-if="hasUnreadForSession(sess.id)"
+              data-testid="terminal-unread-dot"
+              title="새 출력 수신"
+              aria-label="새 출력 있음"
+              class="h-1.5 w-1.5 shrink-0 rounded-badge bg-status-info"
+            />
+          </button>
+          <span
+            v-if="sessions.length === 0 && sessionId"
+            class="rounded-control border border-border-subtle bg-surface px-2 py-0.5 font-mono text-code text-fg-primary"
+          >
+            {{ sessionId.slice(0, 8) }}
+          </span>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-1.5">
+          <!-- Connection Dot & Cols×Rows -->
           <span
             class="h-2 w-2 shrink-0 rounded-badge"
-            :class="sessionTabDotClass(sess)"
-          />
-          <span>{{ sessionLabels.get(sess.id) ?? sess.mode.toUpperCase() }}</span>
-          <span class="text-fg-muted">{{ sess.id.slice(0, 6) }}</span>
-        </button>
-        <span
-          v-if="sessions.length === 0 && sessionId"
-          class="rounded-control border border-border-subtle bg-surface px-2 py-0.5 font-mono text-code text-fg-primary"
-        >
-          {{ sessionId.slice(0, 8) }}
-        </span>
-      </div>
-
-      <div class="flex shrink-0 items-center gap-1.5 font-mono text-code">
-        <span
-          class="inline-flex items-center gap-1 text-fg-secondary"
-          :title="statusLabel"
-        >
-          <span
-            class="h-2 w-2 rounded-badge"
             :class="statusDotClass"
+            :title="statusLabel"
+            :aria-label="statusLabel"
           />
-          <span class="hidden sm:inline">{{ statusLabel }}</span>
-        </span>
-        <span class="text-fg-muted">
-          {{ cols }}×{{ rows }}
-        </span>
-        <button
-          v-if="connectionState === 'connected' && !fitToWeb && cols > 0 && rows > 0"
-          type="button"
-          class="inline-flex cursor-pointer items-center rounded-tag border border-status-info-border bg-status-info-bg px-1.5 py-0.5 font-sans text-code font-medium text-status-info transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-focus-ring"
-          title="웹 터미널 창 크기에 맞게 열/행 동기화"
-          @click="setFitToWeb(true)"
-        >
-          창 맞춤
-        </button>
-        <button
-          v-if="activeSession"
-          type="button"
-          aria-label="세션 상세"
-          title="세션 상세"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-1.5 py-0.5 font-sans text-code font-medium text-status-info transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
-          @click="handleOpenSessionDetail(activeSession.id)"
-        >
-          <span class="hidden md:inline">세션 상세</span>
-          <ExternalLink class="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="터미널 닫기"
-          title="터미널 닫기"
-          class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
-          @click="emit('close')"
-        >
-          <X class="h-4 w-4" />
-        </button>
-      </div>
-    </header>
+          <button
+            v-if="canRefitActive"
+            type="button"
+            data-testid="terminal-size-badge"
+            class="cursor-pointer rounded-tag px-1 py-0.5 font-mono text-code text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            title="현재 웹 터미널 크기에 다시 맞춤"
+            @click="syncActiveWebFitSize"
+          >
+            {{ cols }}×{{ rows }}
+          </button>
+          <span
+            v-else
+            data-testid="terminal-size-badge"
+            class="px-1 font-mono text-code text-fg-muted"
+          >
+            {{ cols }}×{{ rows }}
+          </span>
 
-    <!-- Row 2: Control & Layout Bar -->
-    <div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-border-subtle bg-canvas px-2.5 py-1">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <!-- Control / Watch Mode Toggle -->
-        <div
-          role="group"
-          aria-label="터미널 입력 모드"
-          class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
-        >
+          <!-- Single Control / Watch Pill Toggle -->
           <button
             type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            data-testid="terminal-control-toggle"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-control border px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
             :class="
               controlMode === 'control'
-                ? 'bg-status-info-bg text-status-info'
-                : 'text-fg-muted hover:text-fg-primary'
+                ? 'border-status-info-border bg-status-info-bg text-status-info'
+                : 'border-border-subtle bg-surface-active text-fg-primary'
             "
             :aria-pressed="controlMode === 'control'"
-            title="키 입력을 세션 PTY로 실시간 전달 (Esc는 터미널로 전달)"
-            @click="handleSetControlMode('control')"
+            :title="
+              controlMode === 'control'
+                ? '직접 제어 활성 — 클릭하여 관전 모드로 전환 (Esc는 터미널로 전달)'
+                : '관전 모드 활성 — 클릭하여 직접 제어 모드로 전환 (Esc로 닫기)'
+            "
+            @click="handleToggleControlMode"
           >
-            <Keyboard class="h-3.5 w-3.5" />
-            <span>직접 제어</span>
+            <Keyboard
+              v-if="controlMode === 'control'"
+              class="h-3.5 w-3.5"
+            />
+            <Eye
+              v-else
+              class="h-3.5 w-3.5"
+            />
+            <span>{{ controlMode === 'control' ? '제어' : '관전' }}</span>
           </button>
+
+          <!-- Ctrl+C Button -->
           <button
             type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :class="
+            class="inline-flex cursor-pointer items-center rounded-control border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-medium text-status-blocked transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :disabled="!canSendControlInput"
+            :title="
               controlMode === 'watch'
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-muted hover:text-fg-primary'
+                ? '직접 제어 모드에서 Ctrl+C를 전송할 수 있습니다'
+                : '실행 중인 프로세스에 Ctrl+C 인터럽트를 전송합니다'
             "
-            :aria-pressed="controlMode === 'watch'"
-            title="읽기 전용 · 키 입력 잠금 (Esc로 닫기)"
-            @click="handleSetControlMode('watch')"
+            @click="handleSendCtrlC"
           >
-            <Eye class="h-3.5 w-3.5" />
-            <span>관전 모드</span>
+            <span>Ctrl+C</span>
+          </button>
+
+          <span
+            class="h-3.5 w-px shrink-0 bg-border-subtle"
+            aria-hidden="true"
+          />
+
+          <!-- Single Dock Position Toggle -->
+          <button
+            type="button"
+            data-testid="terminal-dock-toggle"
+            :aria-label="effectiveDockPosition === 'right' ? '하단 분할로 전환' : '우측 분할로 전환'"
+            :title="effectiveDockPosition === 'right' ? '하단 분할로 전환' : '우측 분할로 전환'"
+            class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="handleToggleDockPosition"
+          >
+            <PanelBottom
+              v-if="effectiveDockPosition === 'right'"
+              class="h-3.5 w-3.5"
+            />
+            <PanelRight
+              v-else
+              class="h-3.5 w-3.5"
+            />
+          </button>
+
+          <!-- Fullscreen Toggle -->
+          <button
+            type="button"
+            data-testid="terminal-fullscreen-toggle"
+            aria-label="전체 화면 전환"
+            :aria-pressed="isFullscreen"
+            :title="isFullscreen ? '분할 화면으로 복귀' : '전체 화면으로 확대'"
+            class="cursor-pointer rounded-control p-1 transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+            :class="
+              isFullscreen
+                ? 'bg-surface-active text-fg-primary'
+                : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
+            "
+            @click="handleToggleFullscreen"
+          >
+            <Minimize2
+              v-if="isFullscreen"
+              class="h-3.5 w-3.5"
+            />
+            <Maximize2
+              v-else
+              class="h-3.5 w-3.5"
+            />
+          </button>
+
+          <!-- Reconnect Button -->
+          <button
+            type="button"
+            aria-label="재연결"
+            title="터미널 재연결"
+            class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="handleReconnect"
+          >
+            <RefreshCw class="h-3.5 w-3.5" />
+          </button>
+
+          <!-- Session Detail Link -->
+          <button
+            v-if="activeSession"
+            type="button"
+            aria-label="세션 상세"
+            title="세션 상세"
+            class="cursor-pointer rounded-control p-1 text-status-info transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="handleOpenSessionDetail(activeSession.id)"
+          >
+            <ExternalLink class="h-3.5 w-3.5" />
+          </button>
+
+          <!-- Pinned Close Button -->
+          <button
+            type="button"
+            aria-label="터미널 닫기"
+            title="터미널 닫기"
+            class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="emit('close')"
+          >
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      <!-- Adaptive Header: Right Dock (Compact 2-Row Fixed) -->
+      <header
+        v-else
+        class="flex flex-col border-b border-border-subtle"
+      >
+        <!-- Row 1: Session Tabs (overflow-x-auto) + Pinned Top-Right Close -->
+        <div class="flex items-center justify-between gap-1.5 border-b border-border-subtle bg-surface-subtle px-2 py-1">
+          <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            <span
+              class="inline-flex shrink-0 items-center pr-0.5 text-status-info"
+              aria-hidden="true"
+            >
+              <Terminal class="h-3.5 w-3.5" />
+            </span>
+            <button
+              v-for="sess in sessions"
+              :key="sess.id"
+              type="button"
+              class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-0.5 font-mono text-code transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+              :class="
+                sess.id === sessionId
+                  ? 'border-border-strong bg-surface font-semibold text-fg-primary shadow-xs'
+                  : 'border-transparent bg-transparent text-fg-secondary hover:bg-surface-hover hover:text-fg-primary'
+              "
+              :aria-pressed="sess.id === sessionId"
+              @click="handleSelectTab(sess.id)"
+            >
+              <span
+                class="h-2 w-2 shrink-0 rounded-badge"
+                :class="sessionTabDotClass(sess)"
+              />
+              <span>{{ sessionLabels.get(sess.id) ?? sess.mode.toUpperCase() }}</span>
+              <span class="text-fg-muted">{{ sess.id.slice(0, 6) }}</span>
+              <span
+                v-if="hasUnreadForSession(sess.id)"
+                data-testid="terminal-unread-dot"
+                title="새 출력 수신"
+                aria-label="새 출력 있음"
+                class="h-1.5 w-1.5 shrink-0 rounded-badge bg-status-info"
+              />
+            </button>
+            <span
+              v-if="sessions.length === 0 && sessionId"
+              class="rounded-control border border-border-subtle bg-surface px-2 py-0.5 font-mono text-code text-fg-primary"
+            >
+              {{ sessionId.slice(0, 8) }}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            aria-label="터미널 닫기"
+            title="터미널 닫기"
+            class="shrink-0 cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+            @click="emit('close')"
+          >
+            <X class="h-4 w-4" />
           </button>
         </div>
 
-        <!-- Web Fit Toggle -->
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-          :class="
-            fitToWeb
-              ? 'border-status-info-border bg-status-info-bg text-status-info'
-              : 'border-border-subtle bg-surface text-fg-secondary hover:border-border-strong hover:text-fg-primary'
-          "
-          :aria-pressed="fitToWeb"
-          title="웹 터미널 크기에 맞춰 PTY 열/행 동기화"
-          @click="handleToggleFitToWeb"
-        >
-          <Maximize2 class="h-3.5 w-3.5" />
-          <span>웹 크기 맞춤</span>
-        </button>
+        <!-- Row 2: Status & Input Control (Left) + Layout & Utility Actions (Right) -->
+        <div class="flex items-center justify-between gap-1.5 bg-canvas px-2 py-1">
+          <div class="flex min-w-0 items-center gap-1.5">
+            <span
+              class="h-2 w-2 shrink-0 rounded-badge"
+              :class="statusDotClass"
+              :title="statusLabel"
+              :aria-label="statusLabel"
+            />
+            <button
+              v-if="canRefitActive"
+              type="button"
+              data-testid="terminal-size-badge"
+              class="cursor-pointer rounded-tag px-1 py-0.5 font-mono text-code text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+              title="현재 웹 터미널 크기에 다시 맞춤"
+              @click="syncActiveWebFitSize"
+            >
+              {{ cols }}×{{ rows }}
+            </button>
+            <span
+              v-else
+              data-testid="terminal-size-badge"
+              class="px-1 font-mono text-code text-fg-muted"
+            >
+              {{ cols }}×{{ rows }}
+            </span>
 
-        <!-- Ctrl+C Button -->
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-status-blocked-border bg-status-blocked-bg px-2 py-0.5 font-mono text-code font-medium text-status-blocked transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-focus-ring"
-          :disabled="!canSendControlInput"
-          :title="
-            controlMode === 'watch'
-              ? '직접 제어 모드에서 Ctrl+C를 전송할 수 있습니다'
-              : '실행 중인 프로세스에 Ctrl+C 인터럽트를 전송합니다'
-          "
-          @click="handleSendCtrlC"
-        >
-          <span>Ctrl+C</span>
-        </button>
+            <button
+              type="button"
+              data-testid="terminal-control-toggle"
+              class="inline-flex cursor-pointer items-center gap-1 rounded-control border px-2 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
+              :class="
+                controlMode === 'control'
+                  ? 'border-status-info-border bg-status-info-bg text-status-info'
+                  : 'border-border-subtle bg-surface-active text-fg-primary'
+              "
+              :aria-pressed="controlMode === 'control'"
+              :title="
+                controlMode === 'control'
+                  ? '직접 제어 활성 — 클릭하여 관전 모드로 전환 (Esc는 터미널로 전달)'
+                  : '관전 모드 활성 — 클릭하여 직접 제어 모드로 전환 (Esc로 닫기)'
+              "
+              @click="handleToggleControlMode"
+            >
+              <Keyboard
+                v-if="controlMode === 'control'"
+                class="h-3.5 w-3.5"
+              />
+              <Eye
+                v-else
+                class="h-3.5 w-3.5"
+              />
+              <span>{{ controlMode === 'control' ? '제어' : '관전' }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center rounded-control border border-status-blocked-border bg-status-blocked-bg px-1.5 py-0.5 font-mono text-code font-medium text-status-blocked transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-focus-ring"
+              :disabled="!canSendControlInput"
+              :title="
+                controlMode === 'watch'
+                  ? '직접 제어 모드에서 Ctrl+C를 전송할 수 있습니다'
+                  : '실행 중인 프로세스에 Ctrl+C 인터럽트를 전송합니다'
+              "
+              @click="handleSendCtrlC"
+            >
+              <span>Ctrl+C</span>
+            </button>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="terminal-dock-toggle"
+              aria-label="하단 분할로 전환"
+              title="하단 분할로 전환"
+              class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+              @click="handleToggleDockPosition"
+            >
+              <PanelBottom class="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="terminal-fullscreen-toggle"
+              aria-label="전체 화면 전환"
+              :aria-pressed="isFullscreen"
+              title="전체 화면으로 확대"
+              class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+              @click="handleToggleFullscreen"
+            >
+              <Maximize2 class="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="재연결"
+              title="터미널 재연결"
+              class="cursor-pointer rounded-control p-1 text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+              @click="handleReconnect"
+            >
+              <RefreshCw class="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              v-if="activeSession"
+              type="button"
+              aria-label="세션 상세"
+              title="세션 상세"
+              class="cursor-pointer rounded-control p-1 text-status-info transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+              @click="handleOpenSessionDetail(activeSession.id)"
+            >
+              <ExternalLink class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Connecting / Error / Closed Status Banner (Active Session) -->
+      <div
+        v-if="connectionState === 'connecting'"
+        role="status"
+        class="flex items-center gap-2 border-b border-border-subtle bg-surface-subtle px-4 py-1.5 text-code text-fg-secondary"
+      >
+        <span>세션 터미널에 연결하는 중...</span>
       </div>
-
-      <div class="flex flex-wrap items-center gap-1.5">
-        <!-- Dock Position Toggle (Bottom / Right) -->
-        <div
-          role="group"
-          aria-label="터미널 도킹 위치"
-          class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
-        >
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-1.5 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :class="
-              effectiveDockPosition === 'bottom'
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-muted hover:text-fg-primary'
-            "
-            :aria-pressed="effectiveDockPosition === 'bottom'"
-            title="하단 분할 도킹"
-            @click="handleChangeDockPosition('bottom')"
-          >
-            <PanelBottom class="h-3.5 w-3.5" />
-            <span>하단</span>
-          </button>
-          <button
-            type="button"
-            class="inline-flex cursor-pointer items-center gap-1 rounded-tag px-1.5 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :class="
-              effectiveDockPosition === 'right'
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-muted hover:text-fg-primary'
-            "
-            :aria-pressed="effectiveDockPosition === 'right'"
-            title="우측 분할 도킹"
-            @click="handleChangeDockPosition('right')"
-          >
-            <PanelRight class="h-3.5 w-3.5" />
-            <span>우측</span>
-          </button>
-        </div>
-
-        <!-- 4-Step Size Preset Switcher -->
-        <div
-          role="group"
-          aria-label="터미널 높이"
-          class="inline-flex items-center rounded-control border border-border-subtle bg-surface p-0.5"
-        >
-          <button
-            v-for="opt in HEIGHT_OPTIONS"
-            :key="opt.id"
-            type="button"
-            class="cursor-pointer rounded-tag px-1.5 py-0.5 text-code font-medium transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring"
-            :class="
-              heightPreset === opt.id
-                ? 'bg-surface-active text-fg-primary'
-                : 'text-fg-muted hover:text-fg-primary'
-            "
-            :aria-pressed="heightPreset === opt.id"
-            @click="setHeightPreset(opt.id)"
-          >
-            {{ opt.label }}
-          </button>
-        </div>
-
-        <!-- Reconnect Button -->
+      <div
+        v-else-if="bannerMessage"
+        role="status"
+        class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-meta"
+        :class="
+          errorCode === 'unsupported_launcher' || connectionState === 'closed'
+            ? 'border-status-wait-border bg-status-wait-bg text-status-wait'
+            : 'border-status-blocked-border bg-status-blocked-bg text-status-blocked'
+        "
+      >
+        <span class="inline-flex items-center gap-1.5">
+          <AlertTriangle class="h-4 w-4 shrink-0" />
+          <span>{{ bannerMessage }}</span>
+        </span>
         <button
           type="button"
-          aria-label="재연결"
-          title="터미널 재연결"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-0.5 text-code font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-focus-ring"
+          class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-surface px-2.5 py-0.5 text-code font-medium text-fg-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
           @click="handleReconnect"
         >
-          <RefreshCw class="h-3.5 w-3.5" />
-          <span class="hidden sm:inline">재연결</span>
+          <RefreshCw class="h-3 w-3" />
+          <span>재연결</span>
         </button>
       </div>
-    </div>
 
-    <!-- Connecting / Error / Closed Status Banner -->
-    <div
-      v-if="connectionState === 'connecting'"
-      role="status"
-      class="flex items-center gap-2 border-b border-border-subtle bg-surface-subtle px-4 py-1.5 text-code text-fg-secondary"
-    >
-      <span>세션 터미널에 연결하는 중...</span>
-    </div>
-    <div
-      v-else-if="bannerMessage"
-      role="status"
-      class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-meta"
-      :class="
-        errorCode === 'unsupported_launcher' || connectionState === 'closed'
-          ? 'border-status-wait-border bg-status-wait-bg text-status-wait'
-          : 'border-status-blocked-border bg-status-blocked-bg text-status-blocked'
-      "
-    >
-      <span class="inline-flex items-center gap-1.5">
-        <AlertTriangle class="h-4 w-4 shrink-0" />
-        <span>{{ bannerMessage }}</span>
-      </span>
-      <button
-        type="button"
-        class="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-surface px-2.5 py-0.5 text-code font-medium text-fg-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
-        @click="handleReconnect"
-      >
-        <RefreshCw class="h-3 w-3" />
-        <span>재연결</span>
-      </button>
-    </div>
-
-    <!-- xterm.js Canvas Container (Always High-Contrast Dark Palette) -->
-    <div
-      class="min-h-0 flex-1 overflow-auto bg-terminal-bg p-2"
-      @click="handleFocusTerminalCanvas"
-    >
+      <!-- Multi-Instance Keep-Alive xterm.js Canvas Containers (Always High-Contrast Dark Palette) -->
       <div
-        ref="terminalContainerRef"
-        data-testid="terminal-canvas"
-        class="h-full w-full"
-      />
+        class="min-h-0 flex-1 overflow-auto bg-terminal-bg p-2"
+        @click="handleFocusTerminalCanvas"
+      >
+        <div
+          v-for="sid in mountedSessionIds"
+          v-show="sid === sessionId"
+          :key="sid"
+          :ref="(el) => setSessionContainerRef(sid, el as HTMLElement | null)"
+          data-testid="terminal-canvas"
+          :data-session-id="sid"
+          class="h-full w-full"
+        />
+      </div>
     </div>
   </section>
 </template>

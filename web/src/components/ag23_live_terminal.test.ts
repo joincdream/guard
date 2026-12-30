@@ -394,21 +394,24 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
       .join('');
     expect(writtenCombined).toContain('안녕하세요 AG-23');
 
-    // Switch to 관전 모드 -> keyboard input & Ctrl+C MUST be blocked!
-    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
-    expect(watchBtn).toBeDefined();
-    await watchBtn!.trigger('click');
+    // Switch to 관전 모드 via single control toggle -> keyboard input & Ctrl+C MUST be blocked!
+    const controlToggle = wrapper.find('[data-testid="terminal-control-toggle"]');
+    expect(controlToggle.exists()).toBe(true);
+    expect(controlToggle.text()).toContain('제어');
+    await controlToggle.trigger('click');
     await flushPromises();
+    expect(controlToggle.text()).toContain('관전');
 
+    const sentBeforeWatch = ws.sent.length;
     term.emitData('rm -rf /\r');
     await flushPromises();
-    expect(ws.sent).toHaveLength(0);
+    expect(ws.sent).toHaveLength(sentBeforeWatch);
 
     const ctrlCBtn = wrapper.findAll('button').find((b) => b.text().includes('Ctrl+C'));
     expect(ctrlCBtn).toBeDefined();
     await ctrlCBtn!.trigger('click');
     await flushPromises();
-    expect(ws.sent).toHaveLength(0);
+    expect(ws.sent).toHaveLength(sentBeforeWatch);
 
     wrapper.unmount();
   });
@@ -422,20 +425,20 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     const term = terminalInstances[terminalInstances.length - 1]!;
 
     // 1. Switch to 관전 모드 -> Escape MUST emit close
-    const watchBtnFirst = wrapper.findAll('button').find((b) => b.text().includes('관전'));
-    expect(watchBtnFirst).toBeDefined();
-    await watchBtnFirst!.trigger('click');
+    const controlToggle = wrapper.find('[data-testid="terminal-control-toggle"]');
+    expect(controlToggle.exists()).toBe(true);
+    await controlToggle.trigger('click');
     await flushPromises();
+    expect(controlToggle.text()).toContain('관전');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await flushPromises();
     expect(wrapper.emitted('close')).toHaveLength(1);
 
-    // 2. Switch to 직접 제어
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    expect(controlBtn).toBeDefined();
-    await controlBtn!.trigger('click');
+    // 2. Switch back to 직접 제어
+    await controlToggle.trigger('click');
     await flushPromises();
+    expect(controlToggle.text()).toContain('제어');
 
     // 3. In 직접 제어, Escape MUST NOT emit close!
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -443,10 +446,12 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     expect(wrapper.emitted('close')).toHaveLength(1); // still 1 (unchanged!)
 
     // 4. Keyboard input (including Korean UTF-8) IS forwarded as base64 input frame
+    const baseInputCount = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'input').length;
     term.emitData('한글입력\r');
     await flushPromises();
-    expect(ws.sent).toHaveLength(1);
-    const sentFrame = JSON.parse(ws.sent[0]!);
+    const inputFrames1 = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'input');
+    expect(inputFrames1).toHaveLength(baseInputCount + 1);
+    const sentFrame = inputFrames1[inputFrames1.length - 1]!;
     expect(sentFrame.type).toBe('input');
     expect(fromBase64Utf8(sentFrame.data)).toBe('한글입력\r');
 
@@ -455,84 +460,85 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     expect(ctrlCBtn).toBeDefined();
     await ctrlCBtn!.trigger('click');
     await flushPromises();
-    expect(ws.sent).toHaveLength(2);
-    const ctrlCFrame = JSON.parse(ws.sent[1]!);
+    const inputFrames2 = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'input');
+    expect(inputFrames2).toHaveLength(baseInputCount + 2);
+    const ctrlCFrame = inputFrames2[inputFrames2.length - 1]!;
     expect(ctrlCFrame.type).toBe('input');
     expect(fromBase64Utf8(ctrlCFrame.data)).toBe('\x03');
 
     // 6. Toggle back to 관전 모드 -> keyboard input blocked again
-    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
-    expect(watchBtn).toBeDefined();
-    await watchBtn!.trigger('click');
+    await controlToggle.trigger('click');
     await flushPromises();
     term.emitData('should-not-send');
     await flushPromises();
-    expect(ws.sent).toHaveLength(2); // unchanged!
+    const inputFrames3 = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'input');
+    expect(inputFrames3).toHaveLength(baseInputCount + 2); // unchanged!
 
     wrapper.unmount();
   });
 
-  it('toggles 웹 크기 맞춤 to call fitAddon.fit() and send resize frame, and restores host size when toggled off', async () => {
+  it('auto-fits in control mode on size-badge click and never sends resize in watch mode (AG-26)', async () => {
     const wrapper = await mountOpenDrawer();
     const ws = wsInstances[0]!;
+    const term = terminalInstances[terminalInstances.length - 1]!;
+    if (term.openedEl) {
+      Object.defineProperty(term.openedEl, 'clientWidth', { configurable: true, value: 900 });
+      Object.defineProperty(term.openedEl, 'clientHeight', { configurable: true, value: 400 });
+    }
     ws.simulateOpen();
     ws.simulateMessage({ type: 'ready', cols: 90, rows: 28 });
     await flushPromises();
 
-    const fitBtn = wrapper.findAll('button').find((b) => b.text().includes('웹 크기 맞춤'));
-    expect(fitBtn).toBeDefined();
-    await fitBtn!.trigger('click');
+    // Clicking cols×rows badge in control mode re-fits and sends resize
+    const sizeBadge = wrapper.find('[data-testid="terminal-size-badge"]');
+    expect(sizeBadge.exists()).toBe(true);
+    await sizeBadge.trigger('click');
     await flushPromises();
 
     const resizeFrames = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize');
     expect(resizeFrames.length).toBeGreaterThanOrEqual(1);
-    expect(resizeFrames[0]).toMatchObject({ type: 'resize', cols: 132, rows: 36 });
+    expect(resizeFrames[resizeFrames.length - 1]).toMatchObject({ type: 'resize', cols: 132, rows: 36 });
 
-    // Toggle off -> restores host size (90x28)
-    await fitBtn!.trigger('click');
+    // Switch to watch mode -> host size frame updates display without sending resize
+    await wrapper.find('[data-testid="terminal-control-toggle"]').trigger('click');
     await flushPromises();
-    const term = terminalInstances[terminalInstances.length - 1]!;
+    const countInWatch = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
+    ws.simulateMessage({ type: 'size', cols: 90, rows: 28 });
+    await flushPromises();
     expect(term.resizedCalls[term.resizedCalls.length - 1]).toEqual({ cols: 90, rows: 28 });
+    expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize')).toHaveLength(countInWatch);
 
     wrapper.unmount();
   });
 
-  it('persists 4 height presets (작게 h-1/3, 보통 h-1/2, 크게 h-2/3, 전체 inset-0 h-full) in localStorage and survives corrupted value', async () => {
-    // Corrupted localStorage value must fall back gracefully to default 보통 (h-1/2)
-    localStorage.setItem('guard-web-terminal-height', 'invalid_corrupt_value');
+  it('persists bottom resize percentage in localStorage, toggles non-persistent fullscreen, and survives corrupted value (AG-26)', async () => {
+    // Corrupted localStorage value must fall back gracefully to default 50%
+    localStorage.setItem('guard-web-terminal-bottom-size', 'invalid_corrupt_value');
     const wrapper = await mountOpenDrawer();
-    expect(wrapper.html()).toContain('h-1/2');
+    const handle = wrapper.find('[data-testid="terminal-resize-handle"]');
+    expect(handle.exists()).toBe(true);
+    expect(handle.attributes('aria-valuenow')).toBe('50');
 
-    const smallBtn = wrapper.findAll('button').find((b) => b.text().trim() === '작게');
-    const largeBtn = wrapper.findAll('button').find((b) => b.text().trim() === '크게');
-    const fullBtn = wrapper.findAll('button').find((b) => b.text().trim() === '전체');
-    expect(smallBtn).toBeDefined();
-    expect(largeBtn).toBeDefined();
-    expect(fullBtn).toBeDefined();
-
-    await smallBtn!.trigger('click');
+    // Keyboard resize persists to guard-web-terminal-bottom-size
+    await handle.trigger('keydown', { key: 'ArrowUp' });
     await flushPromises();
-    expect(wrapper.html()).toContain('h-1/3');
-    expect(localStorage.getItem('guard-web-terminal-height')).toBe('small');
+    expect(handle.attributes('aria-valuenow')).toBe('55');
+    expect(localStorage.getItem('guard-web-terminal-bottom-size')).toBe('55');
 
-    await largeBtn!.trigger('click');
-    await flushPromises();
-    expect(wrapper.html()).toContain('h-2/3');
-    expect(localStorage.getItem('guard-web-terminal-height')).toBe('large');
-
-    await fullBtn!.trigger('click');
+    // Fullscreen toggle uses fixed inset-0 h-full and is non-persistent across remount
+    await wrapper.find('[data-testid="terminal-fullscreen-toggle"]').trigger('click');
     await flushPromises();
     expect(wrapper.html()).toContain('h-full');
-    expect(localStorage.getItem('guard-web-terminal-height')).toBe('full');
+    expect(wrapper.find('section').classes()).toContain('fixed');
     wrapper.unmount();
 
-    // Remount restores 'full' preset
+    // Remount restores split dock at persisted 55% (NOT fullscreen)
     const w2 = await mountOpenDrawer();
-    expect(w2.html()).toContain('h-full');
+    expect(w2.find('[data-testid="terminal-resize-handle"]').attributes('aria-valuenow')).toBe('55');
     w2.unmount();
   });
 
-  it('switches session tabs, closes stale WS, ignores late messages from stale WS, and handles unsupported_launcher & disconnect without clearing screen', async () => {
+  it('switches session tabs with Keep-Alive, isolates session outputs, and handles unsupported_launcher & disconnect without clearing screen', async () => {
     const wrapper = await mountOpenDrawer();
     const ws1 = wsInstances[0]!;
     ws1.simulateOpen();
@@ -546,27 +552,27 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     await testTab!.trigger('click');
     expect(wrapper.emitted('selectSession')).toEqual([['test-2222']]);
 
-    // Parent updates sessionId prop -> closes ws1 and opens ws2
+    // Parent updates sessionId prop -> keeps ws1 alive (AG-26 Keep-Alive) and opens ws2
     await wrapper.setProps({ sessionId: 'test-2222' });
     await flushPromises();
     await nextTick();
     await flushPromises();
 
-    expect(ws1.closeCalls).toBeGreaterThanOrEqual(1);
+    expect(ws1.closeCalls).toBe(0);
     expect(wsInstances).toHaveLength(2);
     const ws2 = wsInstances[1]!;
     expect(ws2.url).toContain('/api/sessions/test-2222/terminal');
 
-    // Adversarial: late message on stale ws1 MUST NOT write into ws2's terminal!
-    const term = terminalInstances[terminalInstances.length - 1]!;
-    const countBeforeStale = term.written.length;
-    ws1.simulateMessage({ type: 'output', data: toBase64Utf8('STALE_SESSION_1_LEAK') });
+    // Message on ws1 MUST NOT leak into ws2's terminal!
+    const term2 = terminalInstances[terminalInstances.length - 1]!;
+    const countBeforeOther = term2.written.length;
+    ws1.simulateMessage({ type: 'output', data: toBase64Utf8('SESSION_1_BG_OUTPUT') });
     await flushPromises();
-    const afterStale = term.written
-      .slice(countBeforeStale)
+    const afterOther = term2.written
+      .slice(countBeforeOther)
       .map((c) => (typeof c === 'string' ? c : new TextDecoder().decode(c)))
       .join('');
-    expect(afterStale).not.toContain('STALE_SESSION_1_LEAK');
+    expect(afterOther).not.toContain('SESSION_1_BG_OUTPUT');
 
     // Test unsupported_launcher banner
     ws2.simulateOpen();
@@ -579,25 +585,26 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     expect(wrapper.text()).toContain('구버전');
 
     // Reconnect button creates a new WS (ws3)
-    const reconnectBtn = wrapper.findAll('button').find((b) => b.text().includes('재연결'));
-    expect(reconnectBtn).toBeDefined();
-    await reconnectBtn!.trigger('click');
+    const reconnectBtn = wrapper.find('button[aria-label="재연결"]');
+    expect(reconnectBtn.exists()).toBe(true);
+    await reconnectBtn.trigger('click');
     await flushPromises();
     expect(wsInstances).toHaveLength(3);
 
     const ws3 = wsInstances[2]!;
+    const term3 = terminalInstances[terminalInstances.length - 1]!;
     ws3.simulateOpen();
     ws3.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     ws3.simulateMessage({ type: 'output', data: toBase64Utf8('LAST_SCREEN_MUST_STAY') });
     await flushPromises();
-    const clearBeforeExit = term.cleared;
-    const resetBeforeExit = term.resetCount;
+    const clearBeforeExit = term3.cleared;
+    const resetBeforeExit = term3.resetCount;
 
     // Session exit: MUST keep last screen (no clear/reset) and show reconnect UI
     ws3.simulateMessage({ type: 'exit', reason: 'session_closed' });
     await flushPromises();
-    expect(term.cleared).toBe(clearBeforeExit);
-    expect(term.resetCount).toBe(resetBeforeExit);
+    expect(term3.cleared).toBe(clearBeforeExit);
+    expect(term3.resetCount).toBe(resetBeforeExit);
     expect(wrapper.text()).toContain('종료');
 
     wrapper.unmount();
@@ -648,12 +655,12 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     expect(() => ws.simulateMessage({ type: 'unknown_future_frame' })).not.toThrow();
     await flushPromises();
 
-    // 3. Height preset click with throwing localStorage must still switch class without throwing
-    const smallBtn = wrapper.findAll('button').find((b) => b.text().trim() === '작게');
-    expect(smallBtn).toBeDefined();
-    await smallBtn!.trigger('click');
+    // 3. Keyboard resize with throwing localStorage must still adjust size without throwing
+    const handle = wrapper.find('[data-testid="terminal-resize-handle"]');
+    expect(handle.exists()).toBe(true);
+    await handle.trigger('keydown', { key: 'ArrowDown' });
     await flushPromises();
-    expect(wrapper.html()).toContain('h-1/3');
+    expect(handle.attributes('aria-valuenow')).toBe('45');
 
     // 4. Closing drawer via open=false must close WebSocket (no background leak)
     await wrapper.setProps({ open: false });
@@ -769,10 +776,11 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     await flushPromises();
 
     // Explicitly switch to 관전 모드 while open (persisted in localStorage per AG-25)
-    const watchBtn = wrapper.findAll('button').find((b) => b.text().includes('관전'));
-    expect(watchBtn).toBeDefined();
-    await watchBtn!.trigger('click');
+    const controlToggle = wrapper.find('[data-testid="terminal-control-toggle"]');
+    expect(controlToggle.exists()).toBe(true);
+    await controlToggle.trigger('click');
     await flushPromises();
+    expect(controlToggle.text()).toContain('관전');
 
     // Close drawer
     await wrapper.setProps({ open: false });
@@ -809,10 +817,8 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     ws.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
-    // Enter 직접 제어
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    await controlBtn!.trigger('click');
-    await flushPromises();
+    // Already defaults to 직접 제어 (verify toggle shows 제어)
+    expect(wrapper.find('[data-testid="terminal-control-toggle"]').text()).toContain('제어');
 
     // Paste 20 KiB text
     const term = terminalInstances[terminalInstances.length - 1]!;
@@ -856,10 +862,8 @@ describe('AG-23 TerminalDrawer.vue — Core UX & Adversarial Edge Cases', () => 
     ws1.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
-    // Enable 직접 제어 on session 1
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    await controlBtn!.trigger('click');
-    await flushPromises();
+    // Already in 직접 제어 on session 1
+    expect(wrapper.find('[data-testid="terminal-control-toggle"]').text()).toContain('제어');
 
     // Switch to session 2 in SAME Vault -> keeps controlMode (AG-25)
     await wrapper.setProps({ sessionId: 'test-2222' });

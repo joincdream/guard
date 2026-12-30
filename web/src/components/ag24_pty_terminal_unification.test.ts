@@ -23,6 +23,7 @@ interface MockTerminalInstance {
   options: Record<string, unknown>;
   cols: number;
   rows: number;
+  openedEl: HTMLElement | null;
   written: (string | Uint8Array)[];
   resizedCalls: Array<{ cols: number; rows: number }>;
   disposed: boolean;
@@ -49,6 +50,7 @@ vi.mock('@xterm/xterm', () => {
     rows = 24;
     written: (string | Uint8Array)[] = [];
     resizedCalls: Array<{ cols: number; rows: number }> = [];
+    openedEl: HTMLElement | null = null;
     disposed = false;
     focused = 0;
     dataListeners: Array<(data: string) => void> = [];
@@ -61,7 +63,10 @@ vi.mock('@xterm/xterm', () => {
     }
 
     loadAddon = vi.fn();
-    open = vi.fn();
+    open = vi.fn((el: HTMLElement) => {
+      this.openedEl = el;
+    });
+    refresh = vi.fn();
     write = vi.fn((chunk: string | Uint8Array) => {
       this.written.push(chunk);
     });
@@ -370,39 +375,37 @@ describe('AG-24 Split Dock Layout (AppShell + TerminalDrawer)', () => {
     expect(mainParent!.className).toContain('flex-col');
     expect(mainParent!.contains(drawerInShell.element), 'TerminalDrawer must be in the same vertical flex container as <main>').toBe(true);
 
-    // 3. Default preset ('medium' = h-1/2): docked (shrink-0, NO fixed/inset-x-0/bottom-0)
+    // 3. Default docked bottom: shrink-0 + terminal-dock-bottom (NO fixed/inset-x-0/bottom-0)
     const mediumClasses = drawerInShell.classes();
-    expect(mediumClasses).toContain('h-1/2');
+    expect(mediumClasses).toContain('terminal-dock-bottom');
     expect(mediumClasses).toContain('shrink-0');
     expect(mediumClasses).not.toContain('fixed');
     expect(mediumClasses).not.toContain('inset-x-0');
     expect(mediumClasses).not.toContain('bottom-0');
 
-    // 4. '작게' preset (h-1/3): still docked (shrink-0, NO fixed)
-    const smallBtn = wrapper.findAll('button').find((b) => b.text().trim() === '작게');
-    expect(smallBtn).toBeDefined();
-    await smallBtn!.trigger('click');
+    // 4. Keyboard resize on handle adjusts percentage while staying docked (shrink-0, NO fixed)
+    const handle = wrapper.find('[data-testid="terminal-resize-handle"]');
+    expect(handle.exists()).toBe(true);
+    await handle.trigger('keydown', { key: 'ArrowDown' });
     await flushPromises();
-    expect(drawerInShell.classes()).toContain('h-1/3');
+    expect(handle.attributes('aria-valuenow')).toBe('45');
     expect(drawerInShell.classes()).toContain('shrink-0');
     expect(drawerInShell.classes()).not.toContain('fixed');
 
-    // 5. '전체' preset: expands to fixed inset-0 z-40 h-full
-    const fullBtn = wrapper.findAll('button').find((b) => b.text().trim() === '전체');
-    expect(fullBtn).toBeDefined();
-    await fullBtn!.trigger('click');
+    // 5. Fullscreen toggle: expands to fixed inset-0 z-40 h-full
+    const fullBtn = wrapper.find('[data-testid="terminal-fullscreen-toggle"]');
+    expect(fullBtn.exists()).toBe(true);
+    await fullBtn.trigger('click');
     await flushPromises();
     expect(drawerInShell.classes()).toContain('fixed');
     expect(drawerInShell.classes()).toContain('inset-0');
     expect(drawerInShell.classes()).toContain('z-40');
     expect(drawerInShell.classes()).toContain('h-full');
 
-    // 6. Returning from '전체' to '보통' MUST strip fixed/inset-0 and restore shrink-0
-    const medBtn = wrapper.findAll('button').find((b) => b.text().trim() === '보통');
-    expect(medBtn).toBeDefined();
-    await medBtn!.trigger('click');
+    // 6. Toggling fullscreen off MUST strip fixed/inset-0 and restore shrink-0 + terminal-dock-bottom
+    await fullBtn.trigger('click');
     await flushPromises();
-    expect(drawerInShell.classes()).toContain('h-1/2');
+    expect(drawerInShell.classes()).toContain('terminal-dock-bottom');
     expect(drawerInShell.classes()).toContain('shrink-0');
     expect(drawerInShell.classes()).not.toContain('fixed');
     expect(drawerInShell.classes()).not.toContain('inset-0');
@@ -417,7 +420,7 @@ describe('AG-24 Split Dock Layout (AppShell + TerminalDrawer)', () => {
     wrapper.unmount();
   });
 
-  it('re-fits terminal and sends resize frame on ResizeObserver & height preset changes ONLY while 웹 크기 맞춤 is enabled', async () => {
+  it('re-fits terminal and sends resize frame on ResizeObserver & keyboard resize in control mode, and blocks resize in watch mode (AG-26)', async () => {
     const wrapper = mount(TerminalDrawer, {
       attachTo: document.body,
       props: {
@@ -431,6 +434,11 @@ describe('AG-24 Split Dock Layout (AppShell + TerminalDrawer)', () => {
     await nextTick();
     await flushPromises();
 
+    const term = terminalInstances[terminalInstances.length - 1]!;
+    expect(term.openedEl).not.toBeNull();
+    Object.defineProperty(term.openedEl!, 'clientWidth', { configurable: true, value: 900 });
+    Object.defineProperty(term.openedEl!, 'clientHeight', { configurable: true, value: 400 });
+
     const ws = wsInstances[0]!;
     ws.simulateOpen();
     ws.simulateMessage({ type: 'ready', cols: 100, rows: 30 });
@@ -440,55 +448,35 @@ describe('AG-24 Split Dock Layout (AppShell + TerminalDrawer)', () => {
     expect(resizeObservers.length).toBeGreaterThanOrEqual(1);
     const activeObserver = resizeObservers[resizeObservers.length - 1]!;
 
-    // 1. Default fitToWeb=false (호스트 크기 유지): ResizeObserver trigger MUST NOT call fit() or send resize frame!
-    const fitCallsHost = fitAddon.fitCalls;
-    activeObserver.trigger();
-    await nextTick();
-    await flushPromises();
-    expect(fitAddon.fitCalls, 'fitToWeb=false must ignore ResizeObserver').toBe(fitCallsHost);
-    expect(
-      ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize'),
-      'fitToWeb=false must NOT send resize frame on container resize',
-    ).toHaveLength(0);
-
-    // 2. Enable 웹 크기 맞춤
-    const fitBtn = wrapper.findAll('button').find((b) => b.text().includes('웹 크기 맞춤'));
-    expect(fitBtn).toBeDefined();
-    await fitBtn!.trigger('click');
-    await flushPromises();
-
-    // 2a. Trigger ResizeObserver while fitToWeb=true -> MUST call fit() & send resize frame!
+    // 1. Control mode (default): ResizeObserver trigger MUST call fit() & send resize frame!
     const callsBeforeRO = fitAddon.fitCalls;
     const resizeBeforeRO = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
     activeObserver.trigger();
     await nextTick();
     await flushPromises();
-    expect(
-      fitAddon.fitCalls,
-      'ResizeObserver trigger with 웹 크기 맞춤 active must call fitAddon.fit()',
-    ).toBeGreaterThan(callsBeforeRO);
-    expect(
-      ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length,
-      'ResizeObserver trigger with 웹 크기 맞춤 active must send resize frame',
-    ).toBeGreaterThan(resizeBeforeRO);
+    expect(fitAddon.fitCalls).toBeGreaterThan(callsBeforeRO);
+    expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length).toBeGreaterThan(resizeBeforeRO);
 
-    // 2b. Switch height preset to '작게' -> in Split Dock, preset change MUST trigger fit() + resize frame!
-    const callsBeforePreset = fitAddon.fitCalls;
-    const resizeBeforePreset = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
-    const smallBtn = wrapper.findAll('button').find((b) => b.text().trim() === '작게');
-    await smallBtn!.trigger('click');
+    // 2. Keyboard resize on handle in control mode MUST trigger fit() + resize frame!
+    const callsBeforeKey = fitAddon.fitCalls;
+    const resizeBeforeKey = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
+    await wrapper.find('[data-testid="terminal-resize-handle"]').trigger('keydown', { key: 'ArrowDown' });
     await nextTick();
     await flushPromises();
+    expect(fitAddon.fitCalls).toBeGreaterThan(callsBeforeKey);
+    expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length).toBeGreaterThan(resizeBeforeKey);
 
-    const resizeAfterPreset = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
-    expect(
-      fitAddon.fitCalls,
-      'Split Dock preset change with 웹 크기 맞춤 active must re-run fitAddon.fit()',
-    ).toBeGreaterThan(callsBeforePreset);
-    expect(
-      resizeAfterPreset,
-      'Split Dock preset change with 웹 크기 맞춤 active must send updated resize frame',
-    ).toBeGreaterThan(resizeBeforePreset);
+    // 3. Switch to watch mode -> ResizeObserver & keyboard resize MUST NOT call fit() or send resize!
+    await wrapper.find('[data-testid="terminal-control-toggle"]').trigger('click');
+    await flushPromises();
+    const fitCallsWatch = fitAddon.fitCalls;
+    const resizeWatch = ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize').length;
+    activeObserver.trigger();
+    await wrapper.find('[data-testid="terminal-resize-handle"]').trigger('keydown', { key: 'ArrowUp' });
+    await nextTick();
+    await flushPromises();
+    expect(fitAddon.fitCalls, 'watch mode must ignore ResizeObserver').toBe(fitCallsWatch);
+    expect(ws.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'resize')).toHaveLength(resizeWatch);
 
     wrapper.unmount();
   });
@@ -1009,14 +997,14 @@ describe('AG-24 App.vue Full Integration (Split Dock, 4 Entry Points, Zero /outp
 
     expect(wsInstances[wsInstances.length - 1]!.url).toContain('/api/sessions/dev-app-01/terminal');
 
-    // 5. Switch to 관전 모드 then close drawer via Escape -> clears Sidebar active highlight!
-    const drawerWatchBtn = wrapper
+    // 5. Switch to 관전 모드 via single control toggle then close drawer via Escape -> clears Sidebar active highlight!
+    const drawerControlToggle = wrapper
       .find('[role="region"][aria-label*="터미널"]')
-      .findAll('button')
-      .find((b) => b.text().includes('관전'));
-    expect(drawerWatchBtn).toBeDefined();
-    await drawerWatchBtn!.trigger('click');
+      .find('[data-testid="terminal-control-toggle"]');
+    expect(drawerControlToggle.exists()).toBe(true);
+    await drawerControlToggle.trigger('click');
     await flushPromises();
+    expect(drawerControlToggle.text()).toContain('관전');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await flushPromises();
     expect(sidebarTermBtns()[0]!.attributes('aria-pressed')).toBe('false');
@@ -1104,9 +1092,9 @@ describe('AG-24 App.vue Full Integration (Split Dock, 4 Entry Points, Zero /outp
 
     const drawerRegion = () =>
       wrapper.find('[role="region"][aria-label*="터미널"], section[aria-label*="터미널"]');
-    const fullBtn = drawerRegion().findAll('button').find((b) => b.text().trim() === '전체');
-    expect(fullBtn).toBeDefined();
-    await fullBtn!.trigger('click');
+    const fullBtn = drawerRegion().find('[data-testid="terminal-fullscreen-toggle"]');
+    expect(fullBtn.exists()).toBe(true);
+    await fullBtn.trigger('click');
     await flushPromises();
     expect(drawerRegion().classes()).toContain('fixed');
 
@@ -1216,9 +1204,8 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     ws.simulateMessage({ type: 'ready', cols: 80, rows: 24 });
     await flushPromises();
 
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    await controlBtn!.trigger('click');
-    await flushPromises();
+    // Already in 직접 제어 (default)
+    expect(wrapper.find('[data-testid="terminal-control-toggle"]').text()).toContain('제어');
 
     const term = terminalInstances[terminalInstances.length - 1]!;
     const cases: Array<{ name: string; payload: string; expectedFrames: number | null }> = [
@@ -1275,9 +1262,8 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     await flushPromises();
 
     // Enable 직접 제어 on session 1
-    const controlBtn = wrapper.findAll('button').find((b) => b.text().includes('직접 제어'));
-    await controlBtn!.trigger('click');
-    await flushPromises();
+    // Already in 직접 제어 (default)
+    expect(wrapper.find('[data-testid="terminal-control-toggle"]').text()).toContain('제어');
 
     // Switch sessionId -> session 2 (same Vault preserves controlMode per AG-25)
     await wrapper.setProps({ sessionId: 'test-2222bbbb' });
@@ -1322,7 +1308,7 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
   });
 
   it('2ND-ORDER DEF-4 & DEF-3: openSessionDetail preserves small preset (h-1/3) without forcing medium, and clicking inner text span of SessionListPane card still emits selectSession', async () => {
-    // 1. TerminalDrawer in 'small' preset: clicking 세션 상세 keeps 'h-1/3'
+    // 1. TerminalDrawer resized to 40%: clicking 세션 상세 preserves 40% without resetting to 50%
     const drawer = mount(TerminalDrawer, {
       attachTo: document.body,
       props: {
@@ -1336,19 +1322,18 @@ describe('AG-24 2nd-Order Edge-Case Probes (UTF-8 Chunking, Control Reset, Prese
     await nextTick();
     await flushPromises();
 
-    const smallBtn = drawer.findAll('button').find((b) => b.text().trim() === '작게');
-    await smallBtn!.trigger('click');
+    const handle = drawer.find('[data-testid="terminal-resize-handle"]');
+    await handle.trigger('keydown', { key: 'ArrowDown' });
+    await handle.trigger('keydown', { key: 'ArrowDown' });
     await flushPromises();
-    expect(drawer.html()).toContain('h-1/3');
+    expect(handle.attributes('aria-valuenow')).toBe('40');
 
-    const detailBtn = drawer
-      .findAll('button')
-      .find((b) => b.text().includes('세션 상세') || (b.attributes('title') ?? '').includes('세션 상세'));
-    expect(detailBtn).toBeDefined();
-    await detailBtn!.trigger('click');
+    const detailBtn = drawer.find('button[aria-label="세션 상세"]');
+    expect(detailBtn.exists()).toBe(true);
+    await detailBtn.trigger('click');
     await flushPromises();
     expect(drawer.emitted('openSessionDetail')).toEqual([['dev-1111aaaa']]);
-    expect(drawer.html()).toContain('h-1/3');
+    expect(handle.attributes('aria-valuenow')).toBe('40');
     drawer.unmount();
 
     // 2. SessionListPane: clicking inner span inside card emits selectSession
